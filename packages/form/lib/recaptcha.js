@@ -47,7 +47,13 @@ module.exports = function(self) {
           }
         });
 
-        if (!response.success) {
+        // A v3 token is valid even when Google scores it as a bot, so the
+        // score and the action the frontend requested must be checked too
+        if (
+          !response.success ||
+          (response.action !== 'submit') ||
+          !(response.score >= self.options.recaptchaMinScore)
+        ) {
           formErrors.push({
             global: true,
             error: 'recaptcha',

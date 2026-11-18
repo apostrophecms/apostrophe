@@ -160,6 +160,7 @@ Configure `@apostrophecms/form` with these options:
 | `emailSubmissions` | Boolean | Set to `false` to hide email notification fields. Default: `true` |
 | `recaptchaSecret` | String | Secret key from reCAPTCHA site configuration |
 | `recaptchaSite` | String | Site key for reCAPTCHA integration |
+| `recaptchaMinScore` | Number | Lowest reCAPTCHA v3 score accepted, from `0.0` (very likely a bot) to `1.0` (very likely a human). Default: `0.5` |
 | `classPrefix` | String | Namespace for CSS classes on form elements |
 | `uploadLimits` | Object | Limits for multipart form submissions, merged with the defaults: `fileSize` (bytes per file, default: the `maxSize` option of `@apostrophecms/attachment` if set, otherwise 20MB), `files` (default: `20`), `fields` (default: `50`) and `fieldSize` (bytes per non-file field, default: 1MB). Files are only accepted for forms that have a matching file field |
 
@@ -349,6 +350,21 @@ export default {
 **Option 2: Allow editors to configure in UI**
 
 If you don't hard-code both keys, a global settings UI appears where admins can enter them. Once configured, each form has a checkbox to enable reCAPTCHA independently.
+
+### Minimum score
+
+reCAPTCHA v3 doesn't challenge visitors. Google scores each submission from `0.0` (very likely a bot) to `1.0` (very likely a human), and submissions scoring below `recaptchaMinScore` are rejected, as are tokens issued for a different action. The default of `0.5` is Google's recommended starting point. The reCAPTCHA admin console shows the score distribution for your site: lower the threshold if legitimate visitors are being rejected, raise it if spam still gets through. The threshold applies whether the keys are set in code or in the global settings UI.
+
+```javascript
+// modules/@apostrophecms/form/index.js
+export default {
+  options: {
+    recaptchaSecret: process.env.RECAPTCHA_SECRET,
+    recaptchaSite: process.env.RECAPTCHA_SITE,
+    recaptchaMinScore: 0.5
+  }
+};
+```
 
 ## Styling
 

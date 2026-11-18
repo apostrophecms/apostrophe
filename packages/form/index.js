@@ -14,6 +14,8 @@ module.exports = {
     quickCreate: true,
     seoFields: false,
     openGraph: false,
+    // Lowest reCAPTCHA v3 score accepted, from 0.0 (bot) to 1.0 (human)
+    recaptchaMinScore: 0.5,
     i18n: {
       ns: 'aposForm',
       browser: true
