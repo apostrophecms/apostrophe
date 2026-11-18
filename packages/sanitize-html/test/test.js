@@ -3172,4 +3172,132 @@ describe('sanitizeHtml', function() {
       );
     });
   });
+
+  describe('GHSA-4m5f-qw5x-r9c8: case-preserved attribute and tag names', function() {
+    // With `lowerCaseAttributeNames: false` (or `lowerCaseTags: false`), names
+    // keep the spelling of the input, but browsers fold them to lower case, so
+    // `HREF` is `href` and `<IFRAME>` is `<iframe>`. The security checks must
+    // apply whatever the spelling, while the output keeps the original case.
+    const attributeParser = { lowerCaseAttributeNames: false };
+    const caseParser = {
+      lowerCaseTags: false,
+      lowerCaseAttributeNames: false
+    };
+
+    it('should scheme check an upper-case URL attribute', function() {
+      [
+        { a: [ 'HREF', 'href' ] },
+        { a: [ '*' ] },
+        false
+      ].forEach(function(allowedAttributes) {
+        assert.strictEqual(
+          sanitizeHtml('<a HREF="javascript:alert(1)">x</a><a HREF="https://ok.example/">y</a>', {
+            allowedTags: [ 'a' ],
+            allowedAttributes,
+            parser: attributeParser
+          }),
+          '<a>x</a><a HREF="https://ok.example/">y</a>'
+        );
+      });
+    });
+
+    it('should scheme check upper-case srcset and xlink:href', function() {
+      assert.strictEqual(
+        sanitizeHtml('<img SRCSET="javascript:alert(1) 1x"><svg><a XLINK:HREF="javascript:alert(1)">x</a></svg>', {
+          allowedTags: [ 'img', 'svg', 'a' ],
+          allowedAttributes: false,
+          parser: attributeParser
+        }),
+        '<img /><svg><a>x</a></svg>'
+      );
+    });
+
+    it('should apply the iframe host allowlist to an upper-case src', function() {
+      const options = {
+        allowedTags: [ 'iframe' ],
+        allowedAttributes: { iframe: [ 'SRC', 'src' ] },
+        allowedIframeHostnames: [ 'trusted.example' ],
+        parser: attributeParser
+      };
+      assert.strictEqual(
+        sanitizeHtml('<iframe SRC="javascript:alert(1)"></iframe><iframe SRC="https://attacker.example/x"></iframe><iframe SRC="/relative"></iframe>', options),
+        '<iframe></iframe><iframe></iframe><iframe></iframe>'
+      );
+      assert.strictEqual(
+        sanitizeHtml('<iframe SRC="https://trusted.example/x"></iframe>', options),
+        '<iframe SRC="https://trusted.example/x"></iframe>'
+      );
+    });
+
+    it('should apply the script host allowlist to an upper-case src', function() {
+      assert.strictEqual(
+        sanitizeHtml('<script SRC="https://attacker.example/x.js"></script>', {
+          allowedTags: [ 'script' ],
+          allowVulnerableTags: true,
+          allowedAttributes: { script: [ 'SRC' ] },
+          allowedScriptHostnames: [ 'trusted.example' ],
+          parser: attributeParser
+        }),
+        '<script></script>'
+      );
+    });
+
+    it('should filter upper-case style and class attributes', function() {
+      assert.strictEqual(
+        sanitizeHtml('<p STYLE="color:red;position:fixed" CLASS="ok evil">x</p>', {
+          allowedTags: [ 'p' ],
+          allowedAttributes: { p: [ 'STYLE', 'CLASS' ] },
+          allowedStyles: { p: { color: [ /^red$/ ] } },
+          allowedClasses: { p: [ 'ok' ] },
+          parser: attributeParser
+        }),
+        '<p STYLE="color:red" CLASS="ok">x</p>'
+      );
+    });
+
+    it('should apply the iframe host allowlist to an upper-case iframe tag', function() {
+      assert.strictEqual(
+        sanitizeHtml('<IFRAME src="https://attacker.example/x"></IFRAME>', {
+          allowedTags: false,
+          allowedAttributes: false,
+          allowedIframeHostnames: [ 'trusted.example' ],
+          parser: caseParser
+        }),
+        '<IFRAME></IFRAME>'
+      );
+    });
+
+    it('should not emit a tag from style content inside an upper-case svg', function() {
+      assert.strictEqual(
+        sanitizeHtml('<SVG><style><img src=x onerror=alert(1)></style></SVG>', {
+          allowedTags: false,
+          allowVulnerableTags: true,
+          parser: caseParser
+        }),
+        '<SVG><style>\\3c img src=x onerror=alert(1)></style></SVG>'
+      );
+    });
+
+    it('should discard the content of an upper-case nonTextTags element', function() {
+      assert.strictEqual(
+        sanitizeHtml('<p>a</p><NOSCRIPT><p>b</p></NOSCRIPT><SCRIPT>alert(1)</SCRIPT><p>c</p>', {
+          allowedTags: [ 'p' ],
+          nonTextTags: [ 'script', 'style', 'textarea', 'option', 'noscript' ],
+          parser: caseParser
+        }),
+        '<p>a</p><p>c</p>'
+      );
+    });
+
+    it('should keep the case of allowed SVG attribute names', function() {
+      assert.strictEqual(
+        sanitizeHtml('<svg viewBox="0 0 10 10"><linearGradient gradientTransform="rotate(90)"></linearGradient><a HREF="#x">x</a></svg>', {
+          allowedTags: [ 'svg', 'linearGradient', 'a' ],
+          allowedAttributes: false,
+          parser: caseParser
+        }),
+        '<svg viewBox="0 0 10 10"><linearGradient gradientTransform="rotate(90)"></linearGradient><a HREF="#x">x</a></svg>'
+      );
+    });
+  });
 });

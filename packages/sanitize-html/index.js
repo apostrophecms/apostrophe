@@ -218,13 +218,18 @@ function sanitizeHtml(html, options, _fallback) {
   // so markup inside is parsed as text on input but would otherwise be
   // re-emitted unescaped via the `ontext` branch below, allowing XSS bypass
   // when `xmp` is disallowed (which is the default).
-  const nonTextTagsArray = options.nonTextTags || [
+  const nonTextTagsArray = (options.nonTextTags || [
     'script',
     'style',
     'textarea',
     'option',
     'xmp'
-  ];
+  ]).map(tag => tag.toLowerCase());
+  // Browsers fold tag and attribute names to lower case, so the checks below
+  // compare lowercased names even when the parser options preserve their
+  // case (GHSA-4m5f-qw5x-r9c8).
+  const schemeCheckedAttributes = (options.allowedSchemesAppliedToAttributes || [])
+    .map(attribute => attribute.toLowerCase());
   let allowedAttributesMap;
   let allowedAttributesGlobMap;
   if (options.allowedAttributes) {
@@ -363,11 +368,12 @@ function sanitizeHtml(html, options, _fallback) {
         }
       }
 
+      const lowerName = (name || '').toLowerCase();
       if (!tagAllowed(name) || animatesUrlAttribute(name, attribs) || (options.disallowedTagsMode === 'recursiveEscape' && !isEmptyObject(skipMap)) || (options.nestingLimit != null && depth >= options.nestingLimit)) {
         skip = true;
         skipMap[depth] = true;
         if (options.disallowedTagsMode === 'discard' || options.disallowedTagsMode === 'completelyDiscard') {
-          if (nonTextTagsArray.indexOf(name) !== -1) {
+          if (nonTextTagsArray.indexOf(lowerName) !== -1) {
             skipText = true;
             skipTextDepth = 1;
             if (frame.tag.toLowerCase() === 'noscript') {
@@ -396,7 +402,7 @@ function sanitizeHtml(html, options, _fallback) {
       }
       result += '<' + name;
 
-      if (name === 'script') {
+      if (lowerName === 'script') {
         if (options.allowedScriptHostnames || options.allowedScriptDomains) {
           frame.innerText = '';
         }
@@ -465,7 +471,8 @@ function sanitizeHtml(html, options, _fallback) {
             }
           }
           if (passedAllowedAttributesMapCheck) {
-            if (options.allowedSchemesAppliedToAttributes.indexOf(a) !== -1) {
+            const lowerA = a.toLowerCase();
+            if (schemeCheckedAttributes.indexOf(lowerA) !== -1) {
               if (naughtyHref(name, value)) {
                 delete frame.attribs[a];
                 return;
@@ -475,12 +482,12 @@ function sanitizeHtml(html, options, _fallback) {
             // `<meta http-equiv="refresh" content="0;url=...">` navigates to a
             // URL embedded in `content`, so scheme check that URL too
             // (GHSA-cv27-6wvh-8x7j). Other meta `content` values are left alone.
-            if (name === 'meta' && a.toLowerCase() === 'content' && isRefresh(attribs) && naughtyRefresh(value)) {
+            if (lowerName === 'meta' && lowerA === 'content' && isRefresh(attribs) && naughtyRefresh(value)) {
               delete frame.attribs[a];
               return;
             }
 
-            if (name === 'script' && a === 'src') {
+            if (lowerName === 'script' && lowerA === 'src') {
 
               let allowed = true;
 
@@ -508,7 +515,7 @@ function sanitizeHtml(html, options, _fallback) {
               }
             }
 
-            if (name === 'iframe' && a === 'src') {
+            if (lowerName === 'iframe' && lowerA === 'src') {
               let allowed = true;
               try {
                 const parsed = parseUrl(value);
@@ -542,7 +549,7 @@ function sanitizeHtml(html, options, _fallback) {
                 return;
               }
             }
-            if (a === 'srcset' || a === 'imagesrcset') {
+            if (lowerA === 'srcset' || lowerA === 'imagesrcset') {
               try {
                 let parsed = parseSrcset(value);
                 parsed.forEach(function(value) {
@@ -568,7 +575,7 @@ function sanitizeHtml(html, options, _fallback) {
                 return;
               }
             }
-            if (a === 'class') {
+            if (lowerA === 'class') {
               const allowedSpecificClasses = allowedClassesMap[name];
               const allowedWildcardClasses = allowedClassesMap['*'];
               const allowedSpecificClassesGlob = allowedClassesGlobMap[name];
@@ -601,7 +608,7 @@ function sanitizeHtml(html, options, _fallback) {
                 return;
               }
             }
-            if (a === 'style') {
+            if (lowerA === 'style') {
               if (options.parseStyleAttributes) {
                 try {
                   const abstractSyntaxTree = postcssParse(name + ' {' + value + '}', { map: false });
@@ -697,7 +704,7 @@ function sanitizeHtml(html, options, _fallback) {
         // which means the same in a stylesheet and is plain text in markup.
         // Other stylesheets are left alone (GHSA-6wrv-5cp6-h3c5).
         result += stack.some(frame => [ frame.tag, frame.name ].some(
-          name => name === 'svg' || name === 'math'
+          name => /^(svg|math)$/i.test(name)
         ))
           ? text.replace(/</g, '\\3c ')
           : text;
@@ -1049,7 +1056,6 @@ function sanitizeHtml(html, options, _fallback) {
     if (!nameParts(name).some(part => svgAnimationTags.includes(part))) {
       return false;
     }
-    const schemeCheckedAttributes = options.allowedSchemesAppliedToAttributes || [];
     return Object.keys(attribs || {}).some(function(attributeName) {
       if (!nameParts(attributeName).includes('attributename')) {
         return false;
