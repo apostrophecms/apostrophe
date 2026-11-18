@@ -272,6 +272,37 @@ describe('Login throttle', function () {
         assert.equal(result.message, tooManyAttempts);
         assert(!result.token);
       });
+
+      it('counts every one of many simultaneous increments', async function () {
+        const results = await Promise.all(
+          Array.from({ length: 20 }, () => apos.cache.incr('counters', 'simultaneous', 60))
+        );
+        assert.equal(Math.max(...results), 20);
+        assert.equal(await apos.cache.get('counters', 'simultaneous'), 20);
+      });
+
+      it('does not verify more than the allowed number of simultaneous attempts', async function () {
+        const original = apos.login.verifyLogin;
+        let verified = 0;
+        apos.login.verifyLogin = (...args) => {
+          verified++;
+          return original(...args);
+        };
+        try {
+          await apos.cache.clear('@apostrophecms/loginAttempt');
+          await Promise.all(
+            Array.from({ length: allowedAttempts * 3 }, () => login(
+              apos,
+              'elsewhere',
+              'wrong-password'
+            ))
+          );
+          assert(verified >= 1);
+          assert(verified <= allowedAttempts);
+        } finally {
+          apos.login.verifyLogin = original;
+        }
+      });
     });
   }
 });
