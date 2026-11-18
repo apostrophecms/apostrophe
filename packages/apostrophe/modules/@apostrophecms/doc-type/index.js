@@ -2057,21 +2057,22 @@ module.exports = {
             const add = [];
             const remove = [];
 
+            // MongoDB allows `_id: 0` in an inclusion projection, so it does
+            // not make the projection an exclusion projection
+            const entries = Object.entries(projection);
+            const isInclusion = entries.some(([ key, value ]) => value) &&
+              !entries.some(([ key, value ]) => !value && (key !== '_id'));
+
             // Add fundamentals by default to allow Apostrophe's core
             // operations to find what they expect (determining document type,
             // distinguishing documents from widgets)
-            const hasExclusion = Object.values(projection).some(value => !value);
-            if (!_.isEmpty(projection) && !hasExclusion) {
+            if (isInclusion) {
               add.push('type');
               add.push('metaType');
             }
 
             // Add relationships storage fields in projection
-            if (
-              Array.isArray(relationships) &&
-              Object.keys(projection).length &&
-              !Object.values(projection).some((val) => !val)
-            ) {
+            if (Array.isArray(relationships) && isInclusion) {
               // Didn't find any other way, should work
               const type = query.get('type');
               const manager = self.apos.doc.getManager(type);
