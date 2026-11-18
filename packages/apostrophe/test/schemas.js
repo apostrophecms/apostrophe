@@ -5,6 +5,7 @@ const t = require('../test-lib/test.js');
 describe('Schemas', function() {
 
   let apos;
+  let adminJar;
 
   const simpleFields = [
     {
@@ -395,6 +396,9 @@ describe('Schemas', function() {
         }
       }
     });
+    // The choices route is only available to logged in users
+    await t.createAdmin(apos, { username: 'choices-admin' });
+    adminJar = await t.loginAs(apos, 'choices-admin');
   });
 
   after(function() {
@@ -2335,7 +2339,7 @@ describe('Schemas', function() {
       }
     };
 
-    const res = await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=externalCondition()', {});
+    const res = await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=externalCondition()', { jar: adminJar });
     assert(res.result === 'yes');
   });
 
@@ -2348,7 +2352,7 @@ describe('Schemas', function() {
       }
     };
 
-    const res = await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=externalCondition(letsNotArgue)', {});
+    const res = await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=externalCondition(letsNotArgue)', { jar: adminJar });
 
     assert(warnMessages.pop() === 'The method "externalCondition" defined in the "someField" field should be written without argument: "externalCondition()".');
     assert(res.result === 'yes');
@@ -2361,7 +2365,7 @@ describe('Schemas', function() {
     };
 
     try {
-      await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=externalCondition()', {});
+      await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=externalCondition()', { jar: adminJar });
     } catch (error) {
       assert(error.status = 400);
       assert.strictEqual(error.body.message, 'externalCondition() is not registered as an external condition.');
@@ -2377,7 +2381,7 @@ describe('Schemas', function() {
     };
 
     try {
-      await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=unknownMethod()', {});
+      await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=unknownMethod()', { jar: adminJar });
     } catch (error) {
       assert(error.status = 400);
       assert.strictEqual(error.body.message, 'unknownMethod() is not registered as an external condition.');
@@ -2397,7 +2401,7 @@ describe('Schemas', function() {
       choices: 'getChoices'
     };
 
-    const res = await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', {});
+    const res = await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', { jar: adminJar });
     assert.deepEqual(res.choices, [
       {
         label: 'One',
@@ -2425,7 +2429,7 @@ describe('Schemas', function() {
       choices: 'choices:getChoices()'
     };
 
-    const res = await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', {});
+    const res = await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', { jar: adminJar });
 
     assert.deepEqual(res.choices, [
       {
@@ -2454,7 +2458,7 @@ describe('Schemas', function() {
       choices: 'choices:getChoices(letsNotArgue)'
     };
 
-    const res = await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', {});
+    const res = await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', { jar: adminJar });
 
     assert(warnMessages.pop() === 'The method "choices:getChoices" defined in the "someField" field should be written without argument: "choices:getChoices()".');
     assert.deepEqual(res.choices, [
@@ -2485,7 +2489,7 @@ describe('Schemas', function() {
     };
 
     try {
-      await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', {});
+      await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', { jar: adminJar });
     } catch (error) {
       assert(error.status = 400);
       assert(error.body.message === 'The "unknown-module" module defined in the "someField" field does not exist.');
@@ -2506,7 +2510,7 @@ describe('Schemas', function() {
     };
 
     try {
-      await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', {});
+      await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', { jar: adminJar });
     } catch (error) {
       assert(error.status = 400);
       assert(error.body.message === 'The "unknownMethod" method from "choices" module defined in the "someField" field does not exist.');
