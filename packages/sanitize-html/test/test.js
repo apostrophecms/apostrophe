@@ -3300,4 +3300,50 @@ describe('sanitizeHtml', function() {
       );
     });
   });
+
+  describe('GHSA-6378-xpwf-68gg: style content in discarded iframe fallback inside svg or math', function() {
+    // The fallback markup of a discarded <iframe> is re-sanitized by a nested
+    // call. Inside svg or math, style content in that fallback must be escaped
+    // just as it is in the enclosing document (GHSA-6wrv-5cp6-h3c5).
+    const img = '<img src=x onerror="alert(1)">';
+    const escapedImg = '\\3c img src=x onerror="alert(1)">';
+    const svgOptions = {
+      allowedTags: [ 'svg', 'style' ],
+      allowVulnerableTags: true
+    };
+
+    it('should escape style content in iframe fallback inside svg', function() {
+      assert.strictEqual(
+        sanitizeHtml('<svg><foreignObject><iframe><style>' + img + '</style></iframe></foreignObject></svg>', svgOptions),
+        '<svg><style>' + escapedImg + '</style></svg>'
+      );
+    });
+
+    it('should escape style content in iframe fallback inside math', function() {
+      assert.strictEqual(
+        sanitizeHtml('<math><mtext><iframe><style>' + img + '</style></iframe></mtext></math>', {
+          allowedTags: [ 'math', 'style' ],
+          allowVulnerableTags: true
+        }),
+        '<math><style>' + escapedImg + '</style></math>'
+      );
+    });
+
+    it('should escape style content in nested iframe fallback inside svg', function() {
+      assert.strictEqual(
+        sanitizeHtml('<svg><foreignObject><iframe><iframe><style>' + img + '</style></iframe></iframe></foreignObject></svg>', svgOptions),
+        '<svg><style>' + escapedImg + '</style></svg>'
+      );
+    });
+
+    it('should leave style content in iframe fallback outside svg and math unchanged', function() {
+      assert.strictEqual(
+        sanitizeHtml('<div><iframe><style>a > b::before { content: "<"; }</style></iframe></div>', {
+          allowedTags: [ 'div', 'style' ],
+          allowVulnerableTags: true
+        }),
+        '<div><style>a > b::before { content: "<"; }</style></div>'
+      );
+    });
+  });
 });
