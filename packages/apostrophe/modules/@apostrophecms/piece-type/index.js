@@ -19,13 +19,16 @@ module.exports = {
     // (null means "no opinion"). If set to `true` in your
     // subclass it is selected by default, if set to `false`
     // it is not offered at all
-    relatedDocument: null
+    relatedDocument: null,
     // By default there is no public REST API, but you can configure a
     // projection to enable one:
     // publicApiProjection: {
     //   title: 1,
     //   _url: 1,
     // },
+    // The largest `perPage` a request limited to the `publicApiProjection`
+    // may ask for. Larger values are reduced to this
+    publicApiMaxPerPage: 100
     // By default the manager modal only fetches these fields:
     // {
     //   _id: 1,
@@ -1173,6 +1176,10 @@ module.exports = {
               cacheInvalidatedAt: 1
             });
             query.set('publicApiProjection', self.options.publicApiProjection);
+            const maxPerPage = self.options.publicApiMaxPerPage;
+            if (query.get('perPage') > maxPerPage) {
+              query.perPage(maxPerPage);
+            }
           }
         }
         return query;
