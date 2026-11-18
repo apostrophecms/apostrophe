@@ -103,6 +103,55 @@ describe('Apostrophe cache implementation in Redis', function() {
     const value = await apos.cache.get('cache-one', 'timeout');
     assert(!value);
   });
+
+  it('can increment a counter', async function() {
+    await apos.cache.delete('counters', 'simple');
+    assert.strictEqual(await apos.cache.incr('counters', 'simple'), 1);
+    assert.strictEqual(await apos.cache.incr('counters', 'simple'), 2);
+    assert.strictEqual(await apos.cache.get('counters', 'simple'), 2);
+  });
+
+  it('counts every one of many simultaneous increments', async function() {
+    await apos.cache.delete('counters', 'simultaneous');
+    const results = await Promise.all(
+      range(0, 20).map(() => apos.cache.incr('counters', 'simultaneous', 60))
+    );
+    assert.strictEqual(Math.max(...results), 20);
+    assert.strictEqual(await apos.cache.get('counters', 'simultaneous'), 20);
+  });
+
+  it('sets the lifetime of a counter only when it starts', async function() {
+    this.timeout(5000);
+    await apos.cache.delete('counters', 'timeout');
+    assert.strictEqual(await apos.cache.incr('counters', 'timeout', 1), 1);
+    assert.strictEqual(await apos.cache.incr('counters', 'timeout', 60), 2);
+
+    await pause(2000);
+
+    assert.strictEqual(await apos.cache.get('counters', 'timeout'), undefined);
+    assert.strictEqual(await apos.cache.incr('counters', 'timeout', 60), 1);
+  });
+
+  it('lets the login throttle reach its limit', async function() {
+    const { allowedAttempts } = apos.login.options.throttle;
+    const username = 'redis-throttled';
+    await apos.cache.clear('@apostrophecms/loginAttempt');
+    let message;
+    for (let i = 0; i <= allowedAttempts; i++) {
+      try {
+        await apos.http.post('/api/v1/@apostrophecms/login/login', {
+          body: {
+            username,
+            password: 'wrong-password'
+          }
+        });
+      } catch (e) {
+        message = e.body?.message;
+      }
+    }
+    assert.strictEqual(message, 'Too many attempts. You may try again in a minute.');
+    await apos.cache.clear('@apostrophecms/loginAttempt');
+  });
 });
 
 async function pause (delay) {
