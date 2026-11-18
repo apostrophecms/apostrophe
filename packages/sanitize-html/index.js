@@ -133,8 +133,8 @@ const VALID_HTML_ATTRIBUTE_NAME = /^[^\0\t\n\f\r /<=>]+$/;
 const MAX_IFRAME_FALLBACK_DEPTH = 8;
 
 // `_fallback` is internal: it is set when re-sanitizing the fallback markup
-// of a discarded <iframe>, to carry the current nesting depth into the
-// recursive call.
+// of a discarded <iframe>, to carry the current nesting depth, and whether
+// the iframe is inside svg or math, into the recursive call.
 
 function sanitizeHtml(html, options, _fallback) {
   if (html == null) {
@@ -142,6 +142,7 @@ function sanitizeHtml(html, options, _fallback) {
   }
   const baseDepth = (_fallback && _fallback.depth) || 0;
   const iframeFallbackDepth = (_fallback && _fallback.iframeFallbackDepth) || 0;
+  const inheritedForeignContent = !!(_fallback && _fallback.foreignContent);
   if (typeof html === 'number') {
     html = html.toString();
   }
@@ -696,9 +697,7 @@ function sanitizeHtml(html, options, _fallback) {
         // content, so a `<` could open a tag. There, write it as a CSS escape,
         // which means the same in a stylesheet and is plain text in markup.
         // Other stylesheets are left alone (GHSA-6wrv-5cp6-h3c5).
-        result += stack.some(frame => [ frame.tag, frame.name ].some(
-          name => name === 'svg' || name === 'math'
-        ))
+        result += inForeignContent()
           ? text.replace(/</g, '\\3c ')
           : text;
       } else if (tag && tagAllowed(tag) && (options.disallowedTagsMode === 'discard' || options.disallowedTagsMode === 'completelyDiscard') && (tag === 'textarea' || tag === 'xmp')) {
@@ -749,7 +748,8 @@ function sanitizeHtml(html, options, _fallback) {
       ) {
         result += sanitizeHtml(text, options, {
           depth,
-          iframeFallbackDepth: iframeFallbackDepth + 1
+          iframeFallbackDepth: iframeFallbackDepth + 1,
+          foreignContent: inForeignContent()
         });
       } else if (!addedText) {
         const escaped = escapeHtml(text, false);
@@ -891,6 +891,14 @@ function sanitizeHtml(html, options, _fallback) {
     skipTextDepth = 0;
     rawTextEnd = null;
     skipRawText = false;
+  }
+
+  // True inside svg or math, including those enclosing a discarded <iframe>
+  // whose fallback markup this call is sanitizing (GHSA-6378-xpwf-68gg).
+  function inForeignContent() {
+    return inheritedForeignContent || stack.some(frame => [ frame.tag, frame.name ].some(
+      name => name === 'svg' || name === 'math'
+    ));
   }
 
   // Leave the raw text region once the parser reaches the offset where the
