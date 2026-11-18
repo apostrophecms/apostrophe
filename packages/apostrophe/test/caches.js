@@ -54,3 +54,67 @@ describe('Caches', function() {
     }
   });
 });
+
+describe('Cache counters', function() {
+  this.timeout(t.timeout);
+
+  let apos;
+
+  before(async function() {
+    apos = await t.create({
+      root: module
+    });
+  });
+
+  after(async function() {
+    return t.destroy(apos);
+  });
+
+  it('starts a counter at 1 and increments it', async function() {
+    assert.strictEqual(await apos.cache.incr('counters', 'simple'), 1);
+    assert.strictEqual(await apos.cache.incr('counters', 'simple'), 2);
+    assert.strictEqual(await apos.cache.get('counters', 'simple'), 2);
+  });
+
+  it('increments a value stored with set', async function() {
+    await apos.cache.set('counters', 'stored', 5);
+    assert.strictEqual(await apos.cache.incr('counters', 'stored'), 6);
+  });
+
+  it('counts every one of many simultaneous increments', async function() {
+    const results = await Promise.all(
+      Array.from({ length: 20 }, () => apos.cache.incr('counters', 'simultaneous', 60))
+    );
+    assert.strictEqual(Math.max(...results), 20);
+    assert.strictEqual(await apos.cache.get('counters', 'simultaneous'), 20);
+  });
+
+  it('sets the lifetime only when the counter starts', async function() {
+    await apos.cache.incr('counters', 'lifetime', 60);
+    const { expires } = await apos.cache.cacheCollection.findOne({
+      namespace: 'counters',
+      key: 'lifetime'
+    });
+    assert(expires > new Date(Date.now() + 50000));
+    await apos.cache.incr('counters', 'lifetime', 3600);
+    const after = await apos.cache.cacheCollection.findOne({
+      namespace: 'counters',
+      key: 'lifetime'
+    });
+    assert.strictEqual(after.expires.getTime(), expires.getTime());
+  });
+
+  it('starts over when the counter has expired', async function() {
+    await apos.cache.set('counters', 'expired', 10, 60);
+    await apos.cache.cacheCollection.updateOne({
+      namespace: 'counters',
+      key: 'expired'
+    }, {
+      $set: {
+        expires: new Date(Date.now() - 1000)
+      }
+    });
+    assert.strictEqual(await apos.cache.incr('counters', 'expired', 60), 1);
+    assert.strictEqual(await apos.cache.get('counters', 'expired'), 1);
+  });
+});
