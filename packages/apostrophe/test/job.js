@@ -614,6 +614,129 @@ describe('Job module', function() {
     });
   });
 
+  describe('notification messages from the request body', function() {
+    it('an object-valued progress message cannot choose the recipient or event', async function() {
+      // CSRF cookie
+      await apos.http.get('/', { jar: editorJar });
+      const { jobId } = await apos.http.post('/api/v1/article/publish', {
+        jar: editorJar,
+        body: {
+          _ids: [],
+          type: 'article',
+          messages: {
+            progress: {
+              userId: admin._id,
+              bus: true,
+              message: 'Injected progress',
+              event: {
+                name: 'revert-published-to-previous',
+                data: {
+                  action: '@apostrophecms/page',
+                  _id: 'any'
+                }
+              }
+            },
+            completed: {
+              userId: admin._id,
+              message: 'Injected completed',
+              event: {
+                name: 'injected-event'
+              }
+            }
+          }
+        }
+      });
+      await waitForEnded(jobId);
+      await delay(500);
+
+      const toAdmin = await apos.notification.db
+        .find({ userId: admin._id })
+        .toArray();
+      const withEvents = await apos.notification.db
+        .find({ event: { $ne: null } })
+        .toArray();
+
+      assert.deepEqual({
+        toAdmin,
+        withEvents
+      }, {
+        toAdmin: [],
+        withEvents: []
+      });
+    });
+
+    it('non-string icon and resultsEventName are ignored', async function() {
+      const req = apos.task.getReq({
+        body: {
+          messages: {
+            progress: 'Icon check...',
+            completed: 'Icon check done.',
+            icon: { injected: true },
+            resultsEventName: { name: 'injected-event' }
+          }
+        }
+      });
+
+      const { jobId } = await jobModule.run(req, async function(_req, reporting) {
+        reporting.setTotal(1);
+        reporting.success();
+        reporting.setResults({ ok: true });
+      });
+      await waitForEnded(jobId);
+      const notifications = await waitForNotifications({
+        'context._id': jobId,
+        message: 'Icon check done.'
+      });
+
+      assert.deepEqual(notifications.map(({ icon, event }) => ({
+        icon,
+        event
+      })), [
+        {
+          icon: 'database-export-icon',
+          event: null
+        }
+      ]);
+    });
+
+    it('string messages and resultsEventName still work', async function() {
+      const req = apos.task.getReq({
+        body: {
+          messages: {
+            progress: 'String check...',
+            completed: 'String check done.',
+            icon: 'check-icon',
+            resultsEventName: 'string-check-results'
+          }
+        }
+      });
+
+      const { jobId } = await jobModule.run(req, async function(_req, reporting) {
+        reporting.setTotal(1);
+        reporting.success();
+        reporting.setResults({ ok: true });
+      });
+      await waitForEnded(jobId);
+      const notifications = await waitForNotifications({
+        'context._id': jobId,
+        message: 'String check done.'
+      });
+
+      assert.deepEqual(notifications.map(({ icon, event }) => ({
+        icon,
+        event
+      })), [
+        {
+          icon: 'check-icon',
+          event: {
+            name: 'string-check-results',
+            data: { ok: true }
+          }
+        }
+      ]);
+    });
+  });
+
   function padInteger (i, places) {
     let s = i + '';
     while (s.length < places) {
