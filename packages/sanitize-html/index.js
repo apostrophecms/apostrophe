@@ -331,6 +331,12 @@ function sanitizeHtml(html, options, _fallback) {
       }
       if (skipText) {
         skipTextDepth++;
+        // A <noscript> inside the discarded element is raw text in the
+        // browser too, which may outlast the discarded element
+        // (GHSA-8mgp-5mfc-m69w).
+        if (rawTextEnd === null && name.toLowerCase() === 'noscript') {
+          rawTextEnd = findRawTextEnd('noscript', parser.endIndex + 1);
+        }
         return;
       }
       const frame = new Frame(name, attribs);
