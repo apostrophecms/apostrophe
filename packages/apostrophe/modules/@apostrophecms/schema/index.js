@@ -2821,13 +2821,18 @@ still output the value of this field with a regular template expression.`);
         return result;
       },
 
-      // Serves the admin UI, so only logged in users may call it, and only
-      // for fields their `viewPermission` allows them to see.
-      async choicesRoute(req) {
-        if (!req.user) {
+      // The choices and external condition routes serve the admin UI, so
+      // only logged in users may call them, and only for fields their
+      // `viewPermission` allows them to see. Throws `forbidden` otherwise.
+      checkFieldRouteAccess(req, fieldId) {
+        if (!req.user || !self.canViewFieldById(req, fieldId)) {
           throw self.apos.error('forbidden');
         }
+      },
+
+      async choicesRoute(req) {
         const fieldId = self.apos.launder.string(req.query.fieldId);
+        self.checkFieldRouteAccess(req, fieldId);
         const docId = self.apos.launder.string(req.query.docId);
         const followingData = req.body?.following || {};
         const following = {};
@@ -2839,9 +2844,6 @@ still output the value of this field with a regular template expression.`);
           !(field.choices && typeof field.choices === 'string')
         ) {
           throw self.apos.error('invalid');
-        }
-        if (!self.canViewFieldById(req, fieldId)) {
-          throw self.apos.error('forbidden');
         }
         if (field.following) {
           for (const follows of field.following) {
@@ -2898,6 +2900,7 @@ still output the value of this field with a regular template expression.`);
         },
         async evaluateExternalCondition(req) {
           const fieldId = self.apos.launder.string(req.query.fieldId);
+          self.checkFieldRouteAccess(req, fieldId);
           const docId = self.apos.launder.string(req.query.docId, null);
           const conditionKey = self.apos.launder.string(req.query.conditionKey);
 

@@ -2339,7 +2339,7 @@ describe('Schemas', function() {
       }
     };
 
-    const res = await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=externalCondition()', {});
+    const res = await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=externalCondition()', { jar: adminJar });
     assert(res.result === 'yes');
   });
 
@@ -2352,7 +2352,7 @@ describe('Schemas', function() {
       }
     };
 
-    const res = await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=externalCondition(letsNotArgue)', {});
+    const res = await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=externalCondition(letsNotArgue)', { jar: adminJar });
 
     assert(warnMessages.pop() === 'The method "externalCondition" defined in the "someField" field should be written without argument: "externalCondition()".');
     assert(res.result === 'yes');
@@ -2365,7 +2365,7 @@ describe('Schemas', function() {
     };
 
     try {
-      await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=externalCondition()', {});
+      await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=externalCondition()', { jar: adminJar });
     } catch (error) {
       assert(error.status = 400);
       assert.strictEqual(error.body.message, 'externalCondition() is not registered as an external condition.');
@@ -2381,7 +2381,7 @@ describe('Schemas', function() {
     };
 
     try {
-      await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=unknownMethod()', {});
+      await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=unknownMethod()', { jar: adminJar });
     } catch (error) {
       assert(error.status = 400);
       assert.strictEqual(error.body.message, 'unknownMethod() is not registered as an external condition.');
