@@ -1752,6 +1752,35 @@ module.exports = {
         );
       },
 
+      // Returns a copy of the laundered `sort` object without any keys that
+      // refer to fields the current user may not view according to their
+      // `viewPermission`, so that sorting cannot be used to learn the relative
+      // values of those fields. Returns `undefined` if no keys remain, so that
+      // the default sort applies. Non-object sorts (e.g. `'search'`) are
+      // returned unchanged. The type-agnostic managers find docs of every
+      // type, so for them the fields of every doc type are considered.
+      sortAllowedByViewPermission(req, sort) {
+        if (!sort || (typeof sort !== 'object')) {
+          return sort;
+        }
+        const managers = [
+          '@apostrophecms/any-doc-type',
+          '@apostrophecms/any-page-type'
+        ].includes(self.__meta.name)
+          ? Object.values(self.apos.doc.managers)
+          : [ self ];
+        const result = {};
+        for (const [ key, value ] of Object.entries(sort)) {
+          const name = key.replace(/Sortified$/, '');
+          if (managers.every(
+            manager => manager.choicesFieldAllowedByViewPermission(req, name)
+          )) {
+            result[key] = value;
+          }
+        }
+        return Object.keys(result).length ? result : undefined;
+      },
+
       composeFilters() {
         // TODO: keep in sync with page/index.js composeFilters
         self.filters = Object.entries(self.filters)
@@ -3393,10 +3422,11 @@ module.exports = {
         // this is `req.query`), skipping all builders without a `launder`
         // method. Never trust a browser.
         //
-        // If `options.publicApiProjection` is set, builders that filter on
-        // schema fields excluded by that projection are skipped, and sort
-        // keys excluded by it are dropped, so that they cannot be used to
-        // learn the values of hidden fields.
+        // Builders that filter on schema fields the current user may not
+        // view (`viewPermission`) are skipped, and sort keys on such fields
+        // are dropped. If `options.publicApiProjection` is set, the same is
+        // done for fields excluded by that projection. This way they cannot
+        // be used to learn the values of hidden fields.
 
         applyBuildersSafely(params, { publicApiProjection } = {}) {
           for (let [ name, value ] of Object.entries(params)) {
@@ -3409,9 +3439,15 @@ module.exports = {
             if (!self.choicesFieldAllowedByProjection(name, publicApiProjection)) {
               continue;
             }
+            if (!self.choicesFieldAllowedByViewPermission(query.req, name)) {
+              continue;
+            }
             value = query.builders[name].launder(value);
-            if ((name === 'sort') && publicApiProjection) {
-              value = self.sortAllowedByProjection(value, publicApiProjection);
+            if (name === 'sort') {
+              if (publicApiProjection) {
+                value = self.sortAllowedByProjection(value, publicApiProjection);
+              }
+              value = self.sortAllowedByViewPermission(query.req, value);
             }
             query[name](value);
           }
