@@ -265,6 +265,20 @@ describe('launder', function() {
     it('should reject javascript: smuggled past simple checks with HTML comments', function() {
       assert(launder.url('java<!---->script:alert(1)', 'http://www.apostrophenow.org') === 'http://www.apostrophenow.org');
     });
+    it('should reject javascript: smuggled with comments that only appear once inner comments are removed', function() {
+      assert(launder.url('java<!<!---->---->script:alert(1)', 'http://www.apostrophenow.org') === 'http://www.apostrophenow.org');
+      assert(launder.url('java<!-<!---->--->script:alert(1)', 'http://www.apostrophenow.org') === 'http://www.apostrophenow.org');
+      assert(launder.url('java<<!---->!---->script:alert(1)', 'http://www.apostrophenow.org') === 'http://www.apostrophenow.org');
+    });
+    it('should remove a large number of HTML comments in linear time', function() {
+      this.timeout(30000);
+      const url = 'http://example.com/' + '<!--x-->'.repeat(128 * 1024);
+      const start = Date.now();
+      const result = launder.url(url, 'http://www.apostrophenow.org');
+      const elapsed = Date.now() - start;
+      assert.strictEqual(result, 'http://example.com/');
+      assert(elapsed < 1000, `took ${elapsed}ms`);
+    });
     it('should reject data: urls', function() {
       assert(launder.url('data:text/html,<script>alert(1)</script>', 'http://www.apostrophenow.org') === 'http://www.apostrophenow.org');
     });
@@ -291,6 +305,9 @@ describe('launder', function() {
     });
     it('should report HTML-comment-smuggled javascript: as naughty', function() {
       assert(launder.naughtyHref('java<!---->script:alert(1)') === true);
+    });
+    it('should report javascript: smuggled with nested HTML comments as naughty', function() {
+      assert(launder.naughtyHref('java<!<!---->---->script:alert(1)') === true);
     });
     it('should accept allowed schemes', function() {
       assert(launder.naughtyHref('https://example.com') === false);

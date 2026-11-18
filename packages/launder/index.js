@@ -12,18 +12,33 @@ function cleanHref(href) {
   // Clobber any comments in URLs, which the browser might
   // interpret inside an XML data island, allowing
   // a javascript: URL to be snuck through
-  while (true) {
-    const firstIndex = href.indexOf('<!--');
-    if (firstIndex === -1) {
-      break;
-    }
-    const lastIndex = href.indexOf('-->', firstIndex + 4);
-    if (lastIndex === -1) {
-      break;
-    }
-    href = href.substring(0, firstIndex) + href.substring(lastIndex + 3);
+  if (!href.includes('<!--')) {
+    return href;
   }
-  return href;
+  // Single pass. Comments that only form once an inner comment is
+  // removed (e.g. `<!<!---->---->`) are still caught, because the
+  // `<!--` check runs on the output, which spans the removal point
+  const out = [];
+  let i = 0;
+  while (i < href.length) {
+    out.push(href[i++]);
+    const n = out.length;
+    if (
+      (n >= 4) &&
+      (out[n - 4] === '<') &&
+      (out[n - 3] === '!') &&
+      (out[n - 2] === '-') &&
+      (out[n - 1] === '-')
+    ) {
+      const end = href.indexOf('-->', i);
+      if (end === -1) {
+        return out.join('') + href.substring(i);
+      }
+      out.length = n - 4;
+      i = end + 3;
+    }
+  }
+  return out.join('');
 }
 
 // Returns true if `href` should be rejected as unsafe. Used to block
