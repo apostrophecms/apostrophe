@@ -152,6 +152,46 @@ describe('Apostrophe cache implementation in Redis', function() {
     assert.strictEqual(message, 'Too many attempts. You may try again in a minute.');
     await apos.cache.clear('@apostrophecms/loginAttempt');
   });
+
+  it('counts login attempts per account and simultaneous attempts on Redis', async function() {
+    const { allowedAttempts } = apos.login.options.throttle;
+    await testUtil.createUser(apos, 'editor', {
+      username: 'redis-account',
+      password: 'right-password',
+      email: 'redis-account@example.com'
+    });
+    const login = async (username, password) => {
+      try {
+        return await apos.http.post('/api/v1/@apostrophecms/login/login', {
+          body: {
+            username,
+            password
+          }
+        });
+      } catch (e) {
+        return e.body;
+      }
+    };
+    await apos.cache.clear('@apostrophecms/loginAttempt');
+    const original = apos.login.verifyLogin;
+    let verified = 0;
+    apos.login.verifyLogin = (...args) => {
+      verified++;
+      return original(...args);
+    };
+    try {
+      await Promise.all(
+        range(0, allowedAttempts * 3).map(() => login('redis-account', 'wrong-password'))
+      );
+    } finally {
+      apos.login.verifyLogin = original;
+    }
+    assert(verified >= 1);
+    assert(verified <= allowedAttempts);
+    const result = await login('redis-account@example.com', 'right-password');
+    assert.strictEqual(result.message, 'Too many attempts. You may try again in a minute.');
+    await apos.cache.clear('@apostrophecms/loginAttempt');
+  });
 });
 
 async function pause (delay) {
