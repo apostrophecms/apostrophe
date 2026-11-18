@@ -361,15 +361,19 @@ module.exports = {
       // - {{ count }}: The count of total document IDs in the req.body._ids
       //   array
       // No messages are required, but they provide helpful information to
-      // end users.
+      // end users. Since `req.body.messages` comes from the browser, only
+      // string values are honored for the messages, `icon` and
+      // `resultsEventName`.
       async triggerNotification(req, stage, options = {}, results) {
-        if (!req?.body?.messages?.[stage]) {
+        const messages = req?.body?.messages;
+        const string = value => (typeof value === 'string') && value;
+        if (!string(messages?.[stage])) {
           return {};
         }
 
-        const event = req.body.messages.resultsEventName && results
+        const event = string(messages.resultsEventName) && results
           ? {
-            name: req.body.messages.resultsEventName,
+            name: messages.resultsEventName,
             data: { ...results }
           }
           : null;
@@ -380,11 +384,11 @@ module.exports = {
           ? await self.db.findOne({ _id: options.contextId })
           : {};
 
-        let message = req.body.messages[stage];
-        if (stage === 'completed' && req.body.messages.failed && bad > 0 && good === 0) {
-          message = req.body.messages.failed;
-        } else if (stage === 'completed' && req.body.messages.completedWithFailures && bad > 0 && good > 0) {
-          message = req.body.messages.completedWithFailures;
+        let message = messages[stage];
+        if (stage === 'completed' && string(messages.failed) && bad > 0 && good === 0) {
+          message = messages.failed;
+        } else if (stage === 'completed' && string(messages.completedWithFailures) && bad > 0 && good > 0) {
+          message = messages.completedWithFailures;
         }
 
         return self.apos.notification.trigger(req, message, {
@@ -409,7 +413,7 @@ module.exports = {
           },
           event,
           classes: options.classes,
-          icon: req.body.messages.icon || 'database-export-icon',
+          icon: string(messages.icon) || 'database-export-icon',
           type: options.type || 'success'
         });
       },
