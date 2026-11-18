@@ -157,7 +157,12 @@ module.exports = {
             if (older) {
               older._virtual = true;
             }
-            return manager.loadIfSuitable(req, older ? [ widget, older ] : [ widget ]);
+            const widgets = older ? [ widget, older ] : [ widget ];
+            await manager.loadIfSuitable(req, widgets);
+            // The widget is rendered with its related documents, so first
+            // remove the fields the user may not view, as `renderDocsAreas`
+            // does
+            self.apos.doc.removeForbiddenFieldsDeep(req, widgets);
           }
           async function render() {
             if (req.aposExternalFront) {
