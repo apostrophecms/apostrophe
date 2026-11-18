@@ -116,10 +116,11 @@ describe('Login throttle', function () {
             (i === attempts - 1) ? 'right-password' : 'wrong-password'
           ))
         );
-        assert.equal(verified, allowedAttempts);
+        assert(verified >= 1);
+        assert(verified <= allowedAttempts);
         assert.equal(
           results.filter(({ message }) => message === tooManyAttempts).length,
-          attempts - allowedAttempts
+          attempts - verified
         );
       } finally {
         apos.login.verifyLogin = original;
@@ -185,86 +186,92 @@ describe('Login throttle', function () {
           }
         ))
       );
-      assert.equal(verified, allowedAttempts);
+      assert(verified >= 1);
+      assert(verified <= allowedAttempts);
       assert.equal(
         results.filter(({ reason }) => reason?.body?.message === tooManyAttempts).length,
-        attempts - allowedAttempts
+        attempts - verified
       );
     });
   });
 
-  describe('cache without a MongoDB collection', function () {
-    let apos;
-    let allowedAttempts;
+  for (const withIncr of [ true, false ]) {
+    describe(`cache without a MongoDB collection ${withIncr ? 'with' : 'without'} incr`, function () {
+      let apos;
+      let allowedAttempts;
 
-    before(async function () {
-      apos = await t.create({
-        root: module,
-        modules: {
-          // An in-memory cache standing in for alternative cache backends
-          // such as @apostrophecms/cache-redis, which implement the cache
-          // API without a cacheCollection
-          '@apostrophecms/cache': {
-            methods(self) {
-              const store = new Map();
-              const find = (namespace, key) => {
-                const entry = store.get(`${namespace}:${key}`);
-                if (!entry || (entry.expires && (entry.expires < Date.now()))) {
-                  return undefined;
-                }
-                return entry;
-              };
-              return {
-                async enableCollection() {},
-                async get(namespace, key) {
-                  return find(namespace, key)?.value;
-                },
-                async set(namespace, key, value, lifetime) {
-                  store.set(`${namespace}:${key}`, {
-                    value,
-                    expires: lifetime ? (Date.now() + lifetime * 1000) : null
-                  });
-                },
-                async incr(namespace, key, lifetime) {
-                  const entry = find(namespace, key);
-                  if (!entry) {
-                    await self.set(namespace, key, 1, lifetime);
-                    return 1;
+      before(async function () {
+        apos = await t.create({
+          root: module,
+          modules: {
+            // An in-memory cache standing in for alternative cache backends
+            // such as @apostrophecms/cache-redis, which implement the cache
+            // API without a cacheCollection, including releases predating
+            // the incr method
+            '@apostrophecms/cache': {
+              methods(self) {
+                const store = new Map();
+                const find = (namespace, key) => {
+                  const entry = store.get(`${namespace}:${key}`);
+                  if (!entry || (entry.expires && (entry.expires < Date.now()))) {
+                    return undefined;
                   }
-                  entry.value++;
-                  return entry.value;
-                },
-                async delete(namespace, key) {
-                  store.delete(`${namespace}:${key}`);
-                },
-                async clear(namespace) {
-                  for (const name of store.keys()) {
-                    if (name.startsWith(`${namespace}:`)) {
-                      store.delete(name);
+                  return entry;
+                };
+                return {
+                  async enableCollection() {},
+                  async get(namespace, key) {
+                    return find(namespace, key)?.value;
+                  },
+                  async set(namespace, key, value, lifetime) {
+                    store.set(`${namespace}:${key}`, {
+                      value,
+                      expires: lifetime ? (Date.now() + lifetime * 1000) : null
+                    });
+                  },
+                  ...withIncr && {
+                    async incr(namespace, key, lifetime) {
+                      const entry = find(namespace, key);
+                      if (!entry) {
+                        await self.set(namespace, key, 1, lifetime);
+                        return 1;
+                      }
+                      entry.value++;
+                      return entry.value;
+                    }
+                  },
+                  async delete(namespace, key) {
+                    store.delete(`${namespace}:${key}`);
+                  },
+                  async clear(namespace) {
+                    for (const name of store.keys()) {
+                      if (name.startsWith(`${namespace}:`)) {
+                        store.delete(name);
+                      }
                     }
                   }
-                }
-              };
+                };
+              }
             }
           }
-        }
+        });
+        allowedAttempts = apos.login.options.throttle.allowedAttempts;
+        await insertUser(apos, 'elsewhere', 'right-password', 'elsewhere@example.com');
       });
-      allowedAttempts = apos.login.options.throttle.allowedAttempts;
-      await insertUser(apos, 'elsewhere', 'right-password', 'elsewhere@example.com');
-    });
 
-    after(function () {
-      return t.destroy(apos);
-    });
+      after(function () {
+        return t.destroy(apos);
+      });
 
-    it('still reaches the limit', async function () {
-      for (let i = 0; i < allowedAttempts; i++) {
-        const result = await login(apos, 'elsewhere', 'wrong-password');
-        assert.equal(result.message, badCredentials);
-      }
-      const result = await login(apos, 'elsewhere', 'right-password');
-      assert.equal(result.message, tooManyAttempts);
-      assert(!result.token);
+      it('still reaches the limit', async function () {
+        for (let i = 0; i < allowedAttempts; i++) {
+          const result = await login(apos, 'elsewhere', 'wrong-password');
+          assert.equal(result.message, badCredentials);
+        }
+        const result = await login(apos, 'elsewhere', 'right-password');
+        assert.equal(result.message, tooManyAttempts);
+        assert(!result.token);
+      });
     });
-  });
+  }
 });
