@@ -487,7 +487,14 @@ module.exports = {
         }
         if (self.isSized(extension)) {
           // For images we correct automatically for common file extension
-          // mistakes
+          // mistakes, but only to another sized type: other content, such as
+          // SVG, must be uploaded with its own extension to be sanitized
+          const detected = await Promise.promisify(self.uploadfs.identifyLocalImage)(
+            file.path
+          );
+          if (!self.isSized(detected.extension)) {
+            throw self.apos.error('invalid', req.t('apostrophe:fileInvalid'));
+          }
           const result = await Promise.promisify(self.uploadfs.copyImageIn)(
             file.path,
             '/attachments/' + info._id + '-' + info.name,
