@@ -740,6 +740,18 @@ describe('Forms module', function () {
     const formData = new FormData();
     formData.append('data', JSON.stringify(submission4));
 
+    // Answer Google's verification request locally
+    const post = apos3.http.post;
+    apos3.http.post = async (url, options) => {
+      if (url === 'https://www.google.com/recaptcha/api/siteverify') {
+        return {
+          success: true,
+          score: 0.9,
+          action: 'submit'
+        };
+      }
+      return post(url, options);
+    };
     try {
       await apos3.http.post(
         '/api/v1/@apostrophecms/form/submit?apikey=skeleton_key',
@@ -750,6 +762,8 @@ describe('Forms module', function () {
       assert('👍');
     } catch (error) {
       assert(!error);
+    } finally {
+      apos3.http.post = post;
     }
   });
 
@@ -799,7 +813,11 @@ describe('Forms module', function () {
     const post = apos3.http.post;
     apos3.http.post = async (...args) => {
       calls.push(args);
-      return { success: true };
+      return {
+        success: true,
+        score: 0.9,
+        action: 'submit'
+      };
     };
     const formErrors = [];
     try {
@@ -822,7 +840,11 @@ describe('Forms module', function () {
     const post = apos3.http.post;
     apos3.http.post = async (...args) => {
       calls.push(args);
-      return { success: true };
+      return {
+        success: true,
+        score: 0.9,
+        action: 'submit'
+      };
     };
     const formErrors = [];
     try {
