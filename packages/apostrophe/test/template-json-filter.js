@@ -44,7 +44,7 @@ describe('Templates: json filter', function() {
   });
 
   it('should escape line and paragraph separators', function() {
-    const output = json('a b c').toString();
+    const output = json('a\u2028b\u2029c').toString();
     assert.equal(output, '"a\\u2028b\\u2029c"');
   });
 
