@@ -3172,4 +3172,44 @@ describe('sanitizeHtml', function() {
       );
     });
   });
+
+  describe('GHSA-8mgp-5mfc-m69w: noscript opened inside an already discarded element', function() {
+    // A <noscript> met while another nonTextTags element is being discarded
+    // must still keep the discard going to the browser's `</noscript`, even
+    // if htmlparser2 closes the outer element implicitly first.
+    const readmeOptions = () => ({
+      ...sanitizeHtml.defaults,
+      nonTextTags: [ 'style', 'script', 'textarea', 'option', 'xmp', 'noscript' ]
+    });
+    const imgOptions = {
+      allowedTags: [ 'div', 'img', 'p' ],
+      allowedAttributes: { img: [ 'src' ] },
+      nonTextTags: [ 'script', 'style', 'textarea', 'option', 'noscript' ]
+    };
+
+    it('should not emit noscript content after an implied close of a discarded option', function() {
+      assert.strictEqual(
+        sanitizeHtml('<div><option><noscript></div><a href="https://evil.test/">Reset your password</a></noscript></option>', readmeOptions()),
+        '<div></div>'
+      );
+      assert.strictEqual(
+        sanitizeHtml('<div><option><noscript></div><img src="https://evil.test/beacon.gif"></noscript></option>', imgOptions),
+        '<div></div>'
+      );
+    });
+
+    it('should resume normal output after the real noscript end tag', function() {
+      assert.strictEqual(
+        sanitizeHtml('<div><option><noscript></div><img src="https://evil.test/beacon.gif"></noscript><p>after</p>', imgOptions),
+        '<div></div><p>after</p>'
+      );
+    });
+
+    it('should keep content after a well-formed noscript inside a discarded option', function() {
+      assert.strictEqual(
+        sanitizeHtml('<div><option><noscript>x</noscript>y</option><p>after</p></div>', imgOptions),
+        '<div><p>after</p></div>'
+      );
+    });
+  });
 });
