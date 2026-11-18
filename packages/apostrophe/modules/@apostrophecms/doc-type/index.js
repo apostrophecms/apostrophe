@@ -613,29 +613,29 @@ module.exports = {
       decorateChange(doc, change) {
         change.text = doc.title;
       },
-      // Return a new schema containing only fields for which the
-      // current user has the permission specified by the `editPermission`
-      // property of the schema field, or there is no
-      // `editPermission`|`viewPermission` property for the field.
+      // Return a new schema containing only the fields the current user may
+      // edit or view. A field with an `editPermission` is editable only with
+      // that permission, otherwise a field with a `viewPermission` is
+      // editable with that permission. A field the user may view but not
+      // edit is included as a `readOnly` copy, so it is displayed but never
+      // written.
       allowedSchema(req) {
         let disabled;
         let type;
-        const schema = _.filter(self.schema, function (field) {
-          const canEdit = () => self.apos.permission.can(
-            req,
-            field.editPermission.action,
-            field.editPermission.type
-          );
-          const canView = () => self.apos.permission.can(
-            req,
-            field.viewPermission.action,
-            field.viewPermission.type
-          );
-          return (!field.editPermission && !field.viewPermission) ||
-            (field.editPermission && canEdit()) ||
-            (field.viewPermission && canView()) ||
-            false;
-        });
+        const can = ({ action, type }) => self.apos.permission.can(req, action, type);
+        const schema = [];
+        for (const field of self.schema) {
+          const canView = !field.viewPermission || can(field.viewPermission);
+          const canEdit = field.editPermission ? can(field.editPermission) : canView;
+          if (canEdit) {
+            schema.push(field);
+          } else if (field.viewPermission && canView) {
+            schema.push({
+              ...field,
+              readOnly: true
+            });
+          }
+        }
         const typeIndex = _.findIndex(schema, { name: 'type' });
         if (typeIndex !== -1) {
           // This option exists so that the

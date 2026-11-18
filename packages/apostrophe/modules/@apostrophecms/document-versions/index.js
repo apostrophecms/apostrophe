@@ -1394,9 +1394,9 @@ module.exports = {
         function canEdit(field) {
           const can = ({ action, type }) => self.apos.permission
             .can(draftReq, action, type);
-          return (!field.editPermission && !field.viewPermission) ||
-            Boolean(field.editPermission && can(field.editPermission)) ||
-            Boolean(field.viewPermission && can(field.viewPermission));
+          return field.editPermission
+            ? can(field.editPermission)
+            : (!field.viewPermission || can(field.viewPermission));
         }
 
         // The `_id` a save of the draft finds a related document by: its
