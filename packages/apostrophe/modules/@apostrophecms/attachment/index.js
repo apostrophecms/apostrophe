@@ -206,6 +206,8 @@ module.exports = {
         //
         // The `crop` object is appended to the `crops` array property
         // of the file object.
+        //
+        // The attachment must be one the user may crop, see `canCrop`.
         crop: [
           self.canUpload,
           async function (req) {
@@ -220,6 +222,10 @@ module.exports = {
 
             if (!sanitizedCrop) {
               throw self.apos.error('invalid');
+            }
+
+            if (!await self.canCrop(req, await self.db.findOne({ _id }))) {
+              throw self.apos.error('notfound');
             }
 
             await self.crop(req, _id, sanitizedCrop);
@@ -648,6 +654,29 @@ module.exports = {
           // copies never accumulate
           await fs.promises.rm(tempFile, { force: true });
         }
+      },
+      // Returns true if `req` may create new crops of `attachment` and
+      // see its URLs via the crop route. An archived attachment may not be
+      // cropped. One not yet used by any document (a fresh upload) may be.
+      // Otherwise `req` must be able to view a live document containing it,
+      // in a field `req` may view (see `viewPermission`).
+      async canCrop(req, attachment) {
+        if (!attachment || attachment.archived) {
+          return false;
+        }
+        const docIds = attachment.docIds || [];
+        if (!docIds.length) {
+          return !attachment.archivedDocIds?.length;
+        }
+        const docs = await self.apos.doc.find(req, {
+          _id: { $in: docIds }
+        })
+          .locale(null)
+          .areas(false)
+          .relationships(false)
+          .toArray();
+        self.apos.doc.removeForbiddenFieldsDeep(req, docs);
+        return self.all(docs).some(({ _id }) => _id === attachment._id);
       },
       sanitizeCrop(crop) {
         const neededProps = [ 'top', 'left', 'width', 'height' ];
