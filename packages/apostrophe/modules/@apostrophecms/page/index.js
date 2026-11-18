@@ -643,6 +643,7 @@ module.exports = {
           }
 
           self.enforceParkedProperties(req, page, input);
+          self.checkTypeChangePermission(req, page, manager);
           self.removeFieldsRevealedByTypeChange(req, page, manager);
 
           await manager.convert(req, input, page);
@@ -1330,6 +1331,7 @@ database.`);
         if (!manager) {
           throw self.apos.error('invalid');
         }
+        self.checkTypeChangePermission(req, page, manager);
         self.removeFieldsRevealedByTypeChange(req, page, manager);
         const parentPage = page._ancestors.length &&
           page._ancestors[page._ancestors.length - 1];
@@ -1354,6 +1356,18 @@ database.`);
           });
         }
         await manager.emit('afterConvert', req, input, page);
+      },
+      // Called before `page` is converted to the page type of `manager` for
+      // `req`. Changing the type of a page requires permission to publish it
+      // as its current type, otherwise the new type could be used to escape
+      // the `publishRole` of the current one
+      checkTypeChangePermission(req, page, manager) {
+        if (
+          (manager.name !== page.type) &&
+          !self.apos.permission.can(req, 'publish', page)
+        ) {
+          throw self.apos.error('forbidden');
+        }
       },
       // Called before `page` is converted to the page type of `manager` for
       // `req`. If that changes its type, removes the fields its current type

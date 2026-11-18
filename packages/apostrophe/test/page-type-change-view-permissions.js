@@ -11,9 +11,11 @@ describe('Page type change: viewPermission fields (GHSA-f74v-rxwx-7vv9)', functi
 
   this.timeout(t.timeout);
 
+  // Hidden from editors, who can publish (and so change the type of) the
+  // page types below
   const viewPermission = {
     action: 'publish',
-    type: 'secret-page'
+    type: 'locked-page'
   };
 
   before(async function() {
@@ -45,6 +47,12 @@ describe('Page type change: viewPermission fields (GHSA-f74v-rxwx-7vv9)', functi
                 label: 'Guarded Page'
               }
             ]
+          }
+        },
+        'locked-page': {
+          extend: '@apostrophecms/page-type',
+          options: {
+            publishRole: 'admin'
           }
         },
         'secret-page': {
@@ -99,7 +107,7 @@ describe('Page type change: viewPermission fields (GHSA-f74v-rxwx-7vv9)', functi
       }
     });
 
-    for (const role of [ 'admin', 'contributor' ]) {
+    for (const role of [ 'admin', 'editor' ]) {
       await t.createUser(apos, role);
       jars[role] = await t.loginAs(apos, role);
     }
@@ -149,36 +157,36 @@ describe('Page type change: viewPermission fields (GHSA-f74v-rxwx-7vv9)', functi
   }
 
   for (const type of [ 'plain-page', 'exposed-page' ]) {
-    it(`contributor: PATCH to ${type} does not reveal a viewPermission field`, async function() {
+    it(`editor: PATCH to ${type} does not reveal a viewPermission field`, async function() {
       const _id = await insertSecretPage();
-      assertHidden(await getPage('contributor', _id));
-      const patched = await patchPage('contributor', _id, { type });
+      assertHidden(await getPage('editor', _id));
+      const patched = await patchPage('editor', _id, { type });
       assert.equal(patched.type, type);
       assertHidden(patched);
-      assertHidden(await getPage('contributor', _id));
+      assertHidden(await getPage('editor', _id));
     });
 
-    it(`contributor: PUT to ${type} does not reveal a viewPermission field`, async function() {
+    it(`editor: PUT to ${type} does not reveal a viewPermission field`, async function() {
       const _id = await insertSecretPage();
-      const updated = await putPage('contributor', _id, { type });
+      const updated = await putPage('editor', _id, { type });
       assert.equal(updated.type, type);
       assertHidden(updated);
-      assertHidden(await getPage('contributor', _id));
+      assertHidden(await getPage('editor', _id));
     });
   }
 
-  it('contributor: can still set the field of a type that does not restrict it', async function() {
+  it('editor: can still set the field of a type that does not restrict it', async function() {
     const _id = await insertSecretPage();
-    const patched = await patchPage('contributor', _id, {
+    const patched = await patchPage('editor', _id, {
       type: 'exposed-page',
       privateData: 'NEW-VALUE'
     });
     assert.equal(patched.privateData, 'NEW-VALUE');
   });
 
-  it('contributor: keeps the field when the new type restricts it the same way', async function() {
+  it('editor: keeps the field when the new type restricts it the same way', async function() {
     const _id = await insertSecretPage();
-    const patched = await patchPage('contributor', _id, { type: 'guarded-page' });
+    const patched = await patchPage('editor', _id, { type: 'guarded-page' });
     assert.equal(patched.type, 'guarded-page');
     assertHidden(patched);
     const page = await getPage('admin', _id);

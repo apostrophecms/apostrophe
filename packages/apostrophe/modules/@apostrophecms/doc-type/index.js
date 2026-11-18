@@ -1224,6 +1224,9 @@ module.exports = {
           if (!options.update) {
             throw self.apos.error('conflict');
           }
+          if (self.apos.page.isPage(existing)) {
+            self.apos.page.checkTypeChangePermission(toReq, existing, self);
+          }
           const update = {
             ...existing,
             ...data,
