@@ -214,6 +214,17 @@ module.exports = {
       post: {
         ...routes.post,
         async login(req) {
+          // This route is exempt from CSRF protection so that bearer token
+          // logins from other origins and first visits without the CSRF
+          // cookie work, but a page on another origin must not be able to
+          // log the browser into a session of its choosing
+          if (
+            self.apos.launder.boolean(req.body.session) &&
+            (self.apos.modules['@apostrophecms/express'].options.csrf !== false) &&
+            self.apos.modules['@apostrophecms/express'].isCrossOriginRequest(req)
+          ) {
+            throw self.apos.error('forbidden', 'CSRF exception');
+          }
           // Don't make verify functions worry about whether this object
           // is present, just the value of their own sub-property
           req.body.requirements = req.body.requirements || {};
