@@ -987,9 +987,18 @@ describe('Forms module', function () {
     const output1 = {};
     const input1 = { fileField: [ fileId ] };
 
-    await fileWidgets.sanitizeFormField(widget, input1, output1);
+    await fileWidgets.sanitizeFormField(widget, input1, output1, {
+      attachmentIds: [ fileId ]
+    });
 
     assert(output1.fileField[0] === `/uploads/attachments/${fileId}-upload-test.txt`);
+
+    // An attachment not uploaded with this submission is ignored
+    const output3 = {};
+
+    await fileWidgets.sanitizeFormField(widget, input1, output3);
+
+    assert.deepEqual(output3.fileField, []);
 
     const input2 = { fileField: '8675309' };
     const output2 = {};

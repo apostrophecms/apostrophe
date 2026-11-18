@@ -104,7 +104,9 @@ module.exports = function (self) {
             ) {
               try {
                 manager.checkRequired(req, widget, input);
-                await manager.sanitizeFormField(widget, input, output);
+                await manager.sanitizeFormField(widget, input, output, {
+                  attachmentIds: insertedAttachmentIds
+                });
               } catch (err) {
                 if (err.data && err.data.fieldError) {
                   formErrors.push(err.data.fieldError);
