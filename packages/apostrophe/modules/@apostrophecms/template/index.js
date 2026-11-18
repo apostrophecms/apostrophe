@@ -603,7 +603,13 @@ module.exports = {
         // the text. All lower case to match jinja2's naming.
 
         env.addFilter('striptags', function (data) {
-          return data.replace(/(<([^>]+)>)/ig, '');
+          // A tag is "<", at least one character other than ">", then ">".
+          // Matching an unclosed "<" through to the end of the string keeps
+          // this linear; it is then left in place
+          return data.replace(
+            /<([^>]*)(>|$)/g,
+            (match, inner, end) => ((inner && end) ? '' : match)
+          );
         });
 
         // Convert newlines to <br /> tags.
