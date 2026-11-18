@@ -85,10 +85,17 @@ module.exports = {
 
       async incr(namespace, key, lifetime = 0) {
         if (!self.cacheCollection) {
-          // An alternative cache implementation that predates this method
-          const value = ((await self.get(namespace, key)) || 0) + 1;
-          await self.set(namespace, key, value, lifetime);
-          return value;
+          // An alternative cache implementation that predates this method.
+          // A lock makes its get and set atomic, and the lifetime starts
+          // over with each increment
+          return self.apos.lock.withLock(
+            `@apostrophecms/cache:incr:${namespace}:${key}`,
+            async () => {
+              const value = ((await self.get(namespace, key)) || 0) + 1;
+              await self.set(namespace, key, value, lifetime);
+              return value;
+            }
+          );
         }
         while (true) {
           const { matchedCount } = await self.cacheCollection.updateOne({
