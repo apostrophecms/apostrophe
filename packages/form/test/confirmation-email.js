@@ -99,10 +99,15 @@ describe('Forms module: confirmation email recipient', function () {
       _id: form._id,
       Email: email
     }));
-    await apos.http.post('/api/v1/@apostrophecms/form/submit', {
-      body: formData,
-      jar
-    });
+    try {
+      await apos.http.post('/api/v1/@apostrophecms/form/submit', {
+        body: formData,
+        jar
+      });
+    } catch (e) {
+      // A rejected address is reported to the submitter as an error, which
+      // is fine here: these tests are about where the email goes
+    }
   }
 
   it('sends the confirmation email to a single ordinary address', async function () {
@@ -113,8 +118,15 @@ describe('Forms module: confirmation email recipient', function () {
     } ]);
   });
 
+  it('still accepts a quoted local part naming a single address', async function () {
+    await submit('"first last"@example.com');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].recipients.length, 1);
+  });
+
   it('does not expand a quoted local part into several recipients', async function () {
     await submit('"x",victim@target.example,"y"@attacker.example');
+    assert.equal(sent.length, 0);
     for (const message of sent) {
       assert.equal(message.recipients.length, 1, `sent to ${message.recipients.join(', ')}`);
     }
