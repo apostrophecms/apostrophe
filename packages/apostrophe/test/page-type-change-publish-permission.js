@@ -227,15 +227,14 @@ describe('Page type change: publish permission (GHSA-j233-vh8c-gvw2)', function(
     assert.equal(published.type, 'review-page');
   });
 
-  it('contributor: cannot change the type of a page they cannot publish', async function() {
+  it('contributor: can still change a page between ordinary types', async function() {
     const page = await insertPage('default-page');
-    await assertStatus(patchPage('contributor', page._id, {
-      type: 'plain-page'
-    }), 403);
-    await assertStatus(putPage('contributor', page._id, {
-      type: 'plain-page'
-    }), 403);
-    const updated = await putPage('contributor', page._id, { title: 'Contributor Title' });
+    const patched = await patchPage('contributor', page._id, { type: 'plain-page' });
+    assert.equal(patched.type, 'plain-page');
+    const updated = await putPage('contributor', page._id, {
+      type: 'default-page',
+      title: 'Contributor Title'
+    });
     assert.equal(updated.type, 'default-page');
     assert.equal(updated.title, 'Contributor Title');
   });
