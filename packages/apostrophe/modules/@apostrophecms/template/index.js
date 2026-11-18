@@ -289,9 +289,9 @@ module.exports = {
           return 'null';
         }
         data = JSON.stringify(data);
-        // , null, '  ');
-        data = data.replace(/<!--/g, '<\\!--');
-        data = data.replace(/<\/script>/gi, '<\\/script>');
+        // Escaping every `<` neutralizes `<!--` and all spellings of
+        // the script end tag (e.g. `</script >`) while keeping valid JSON
+        data = data.replace(/</g, '\\u003c');
         // unicode line separator and paragraph separator break JavaScript
         // parsing
         data = data.replace(/\u2028/g, '\\u2028');
