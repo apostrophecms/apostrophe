@@ -106,6 +106,16 @@ describe('Google Sheets submissions: formulas in answers', function () {
     assert.equal(shown(result), 'person@example.com');
   });
 
+  it('leaves numbers and dates for Google Sheets to type as before', async function () {
+    for (const value of [ '42', '-5', '+3.5', '2026-11-18' ]) {
+      const result = await submit(value);
+      assert.deepEqual(result, {
+        valueInputOption: 'USER_ENTERED',
+        cell: value
+      });
+    }
+  });
+
   it('neutralizes formulas in every column, including new ones', async function () {
     const { self, appended } = create([ 'first' ]);
     await self.sendToGoogle({}, {
