@@ -1,11 +1,12 @@
 const t = require('../test-lib/test.js');
 const assert = require('node:assert/strict');
 
-// The schema choices route serves the admin UI. It must not invoke a
-// field's dynamic `choices` method, or convert the `following` values passed
-// to it, for a visitor who is not logged in, and must respect the field's
-// `viewPermission` for those who are.
-describe('Schema - choices route permissions', function() {
+// The schema choices and external condition routes serve the admin UI. They
+// must not invoke a field's dynamic `choices` method or external condition
+// methods, or convert the `following` values passed, for a visitor who is
+// not logged in, and must respect the field's `viewPermission` for those who
+// are.
+describe('Schema - choices and external condition route permissions', function() {
 
   this.timeout(t.timeout);
 
@@ -82,6 +83,24 @@ describe('Schema - choices route permissions', function() {
                 label: 'Choice',
                 following: [ 'items' ],
                 choices: 'getItemChoices'
+              },
+              secretNote: {
+                type: 'string',
+                label: 'Secret Note',
+                if: {
+                  'isSecretNoteAvailable()': true
+                },
+                viewPermission: {
+                  action: 'publish',
+                  type: 'article'
+                }
+              },
+              topicNote: {
+                type: 'string',
+                label: 'Topic Note',
+                if: {
+                  'isTopicNoteAvailable()': true
+                }
               }
             }
           },
@@ -114,6 +133,14 @@ describe('Schema - choices route permissions', function() {
                   } ]
                   : [];
               },
+              isSecretNoteAvailable() {
+                calls.push('isSecretNoteAvailable');
+                return true;
+              },
+              isTopicNoteAvailable() {
+                calls.push('isTopicNoteAvailable');
+                return true;
+              },
               getItemChoices(req, data, following) {
                 calls.push('getItemChoices');
                 return (following.items || []).map(item => ({
@@ -141,6 +168,10 @@ describe('Schema - choices route permissions', function() {
 
   function choicesUrl(name) {
     return `/api/v1/@apostrophecms/schema/choices?fieldId=${encodeURIComponent(fieldId(name))}`;
+  }
+
+  function conditionUrl(name, conditionKey) {
+    return `/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=${encodeURIComponent(fieldId(name))}&conditionKey=${encodeURIComponent(conditionKey)}`;
   }
 
   async function anonymousJar() {
@@ -254,6 +285,30 @@ describe('Schema - choices route permissions', function() {
         value: 'confidential'
       }
     ]);
+  });
+
+  it('should refuse an external condition to a visitor who is not logged in', async function() {
+    await assertStatus(apos.http.get(conditionUrl('topicNote', 'isTopicNoteAvailable()'), {}), 403);
+    await assertStatus(apos.http.get(conditionUrl('secretNote', 'isSecretNoteAvailable()'), {}), 403);
+    assert.deepEqual(calls, []);
+  });
+
+  it('should evaluate an external condition for a logged in guest on a field without a viewPermission', async function() {
+    const jar = await userJar('choices-guest');
+    const res = await apos.http.get(conditionUrl('topicNote', 'isTopicNoteAvailable()'), { jar });
+    assert.equal(res.result, true);
+  });
+
+  it('should refuse an external condition to a logged in user the field\'s viewPermission does not allow', async function() {
+    const jar = await userJar('choices-contributor');
+    await assertStatus(apos.http.get(conditionUrl('secretNote', 'isSecretNoteAvailable()'), { jar }), 403);
+    assert.deepEqual(calls, []);
+  });
+
+  it('should evaluate an external condition for a logged in user the field\'s viewPermission allows', async function() {
+    const jar = await userJar('choices-admin');
+    const res = await apos.http.get(conditionUrl('secretNote', 'isSecretNoteAvailable()'), { jar });
+    assert.equal(res.result, true);
   });
 
 });
