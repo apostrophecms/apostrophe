@@ -1358,13 +1358,17 @@ database.`);
         await manager.emit('afterConvert', req, input, page);
       },
       // Called before `page` is converted to the page type of `manager` for
-      // `req`. Changing the type of a page requires permission to publish it
-      // as its current type, otherwise the new type could be used to escape
-      // the `publishRole` of the current one
+      // `req`. Refuses to change its type if the user could publish it as the
+      // new type but not as its current type, so that the new type cannot be
+      // used to escape the `publishRole` of the current one
       checkTypeChangePermission(req, page, manager) {
         if (
           (manager.name !== page.type) &&
-          !self.apos.permission.can(req, 'publish', page)
+          !self.apos.permission.can(req, 'publish', page) &&
+          self.apos.permission.can(req, 'publish', {
+            ...page,
+            type: manager.name
+          })
         ) {
           throw self.apos.error('forbidden');
         }
