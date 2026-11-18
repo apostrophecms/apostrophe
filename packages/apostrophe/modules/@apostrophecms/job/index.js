@@ -125,6 +125,9 @@ module.exports = {
       // simpler wrapper for this method if you are implementing a batch
       // operation on a single type of piece.
       //
+      // The job is owned by `req.user` (see `userId` in `start`) unless
+      // `options.userId` says otherwise.
+      //
       // Notification messages should be included on a `req.body.messages`
       // object. See `triggerNotification for details`. Pass
       // `notifications: false` in `options` to skip that wiring entirely,
@@ -139,7 +142,7 @@ module.exports = {
         const res = req.res;
         try {
           // sends a response with a jobId to the browser
-          job = await self.start(options);
+          job = await self.start(self.getStartOptions(req, options));
 
           // Persist the total before work begins so the completed notification
           // and job document always report it, even if processing finishes fast.
@@ -240,6 +243,9 @@ module.exports = {
       // If `doTheWork` throws, the job ends with a `failed` status and the
       // error is recorded on the job document (see `end`).
       //
+      // The job is owned by `req.user` (see `userId` in `start`) unless
+      // `options.userId` says otherwise.
+      //
       // This method will return an object with a `jobId` identifier as soon as
       // the job is ready to start, and the actual job will continue in the
       // background afterwards. You can pass `jobId` to the `progress` API route
@@ -258,7 +264,7 @@ module.exports = {
         let total;
 
         try {
-          job = await self.start(options);
+          job = await self.start(self.getStartOptions(req, options));
 
           const notification = notifications && await self.triggerNotification(req, 'progress', {
             jobId: job._id,
@@ -350,6 +356,15 @@ module.exports = {
             }
           }
         }
+      },
+      // Options for `start` on behalf of `run` and `runBatch`: the job
+      // belongs to the user who made the request, so that only they can
+      // see its status and results.
+      getStartOptions(req, options) {
+        return {
+          ...(req.user?._id && { userId: req.user._id }),
+          ...options
+        };
       },
       // Job notification messages are passed to `triggerNotifications`
       // through `req.body.messages` via `run` and `runBatch`. The

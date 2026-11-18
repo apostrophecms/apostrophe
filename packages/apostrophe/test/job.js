@@ -737,6 +737,78 @@ describe('Job module', function() {
     });
   });
 
+  describe('jobs started from a request record the initiating user', function() {
+    it('runBatch: a batch started by one user is not readable by another', async function() {
+      // CSRF cookie
+      await apos.http.get('/', { jar: editorJar });
+      const { jobId } = await apos.http.post('/api/v1/article/publish', {
+        jar: editorJar,
+        body: {
+          _ids: [],
+          type: 'article'
+        }
+      });
+      await waitForEnded(jobId);
+      const route = `${jobModule.action}/${jobId}`;
+
+      const own = await apos.http.get(route, { jar: editorJar });
+      assert.equal(own._id, jobId);
+      await assert.rejects(
+        apos.http.get(route, { jar }),
+        { status: 404 }
+      );
+    });
+
+    it('run: a job started by one user is not readable by another', async function() {
+      const req = apos.task.getReq({ user: admin });
+      const { jobId } = await jobModule.run(req, async function(_req, reporting) {
+        reporting.setTotal(1);
+        reporting.success();
+        reporting.setResults({ url: '/uploads/exports/secret.tar.gz' });
+      });
+      await waitForEnded(jobId);
+      const route = `${jobModule.action}/${jobId}`;
+
+      const own = await apos.http.get(route, { jar });
+      assert.equal(own.results.url, '/uploads/exports/secret.tar.gz');
+      await assert.rejects(
+        apos.http.get(route, { jar: editorJar }),
+        { status: 404 }
+      );
+    });
+
+    it('run: an explicit userId option still wins', async function() {
+      const req = apos.task.getReq({ user: admin });
+      const editor = await apos.user.find(apos.task.getReq(), {
+        username: 'editor'
+      }).toObject();
+      const { jobId } = await jobModule.run(req, async function(_req, reporting) {
+        reporting.setTotal(1);
+        reporting.success();
+      }, {
+        userId: editor._id
+      });
+      const job = await waitForEnded(jobId);
+
+      assert.equal(job.userId, editor._id);
+    });
+
+    it('run: a job started without a user id stays ownerless', async function() {
+      const req = apos.task.getReq();
+      const { jobId } = await jobModule.run(req, async function(_req, reporting) {
+        reporting.setTotal(1);
+        reporting.success();
+      });
+      const job = await waitForEnded(jobId);
+
+      assert.equal(job.userId, undefined);
+      const fetched = await apos.http.get(`${jobModule.action}/${jobId}`, {
+        jar: editorJar
+      });
+      assert.equal(fetched._id, jobId);
+    });
+  });
+
   function padInteger (i, places) {
     let s = i + '';
     while (s.length < places) {
