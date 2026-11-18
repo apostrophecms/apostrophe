@@ -80,6 +80,8 @@ describe('Page type change: publish permission (GHSA-j233-vh8c-gvw2)', function(
     for (const role of [ 'admin', 'editor', 'contributor' ]) {
       await t.createUser(apos, role);
       jars[role] = await t.loginAs(apos, role);
+      // CSRF cookie
+      await apos.http.get('/', { jar: jars[role] });
     }
   });
 
