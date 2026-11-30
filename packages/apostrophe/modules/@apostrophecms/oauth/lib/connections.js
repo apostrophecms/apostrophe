@@ -103,7 +103,8 @@ module.exports = (self) => {
       return getClientHost(clientId);
     },
 
-    // Every connection of a user, with its tokens. For a deleted user
+    // Every connection of a user, with its tokens. For a deleted user, or
+    // one whose password changed
     async removeUserConnections(userId) {
       await self.tokens.deleteMany({ userId });
       await self.connections.deleteMany({ userId });
