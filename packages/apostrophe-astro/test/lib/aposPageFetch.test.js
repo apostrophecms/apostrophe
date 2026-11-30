@@ -19,14 +19,16 @@ function jsonResponse(data) {
 // from the given queue in order.
 async function load(responses, configOverrides = {}) {
   const calls = [];
+  const options = [];
   const queue = [ ...responses ];
   const mod = await esmock('../../lib/aposPageFetch.js', {
     'apostrophe-astro-config/config': {
       default: { ...mockConfig, ...configOverrides }
     },
     '../../lib/aposResponse.js': {
-      default: async (request) => {
+      default: async (request, opts) => {
         calls.push(request.url);
+        options.push(opts);
         if (!queue.length) {
           throw new Error('aposResponse called more times than expected');
         }
@@ -37,7 +39,8 @@ async function load(responses, configOverrides = {}) {
   });
   return {
     aposPageFetch: mod.default,
-    calls
+    calls,
+    options
   };
 }
 
@@ -185,5 +188,69 @@ describe('aposPageFetch redirect handling', () => {
     const data = await aposPageFetch(new Request('http://localhost:4321//'));
     assert.equal(calls.length, 1);
     assert.equal(data.redirect, true);
+  });
+});
+
+describe('aposPageFetch error responses', () => {
+  beforeEach(() => {
+    process.env.APOS_EXTERNAL_FRONT_KEY = 'test-secret-key';
+  });
+
+  afterEach(() => {
+    delete process.env.APOS_EXTERNAL_FRONT_KEY;
+  });
+
+  function statusResponse(status, data) {
+    return () => new Response(JSON.stringify(data), {
+      status,
+      headers: { 'content-type': 'application/json' }
+    });
+  }
+
+  it('marks a refused request as forbidden', async () => {
+    const { aposPageFetch } = await load([
+      statusResponse(403, { name: 'forbidden' })
+    ]);
+    const data = await aposPageFetch(
+      new Request('http://localhost:4321/about?aposMode=draft')
+    );
+    assert.equal(data.forbidden, true);
+    assert.equal(data.template, 'apos-forbidden');
+    assert.ok(!data.errorFetchingPage);
+  });
+
+  it('turns any other error answer into a fetch error', async () => {
+    const { aposPageFetch } = await load([
+      statusResponse(500, { name: 'error' })
+    ]);
+    const data = await aposPageFetch(new Request('http://localhost:4321/about'));
+    assert.ok(data.errorFetchingPage);
+    assert.match(data.errorFetchingPage.message, /status 500/);
+    assert.equal(data.page.type, 'apos-fetch-error');
+    assert.ok(!data.forbidden);
+  });
+
+  it('keeps the code of a refused connection', async () => {
+    const { aposPageFetch, options } = await load([
+      () => {
+        throw Object.assign(new Error('connect ECONNREFUSED'), {
+          code: 'ECONNREFUSED'
+        });
+      }
+    ]);
+    const data = await aposPageFetch(new Request('http://localhost:4321/about'));
+    assert.deepEqual(options[0], { rethrow: true });
+    assert.equal(data.errorFetchingPage.code, 'ECONNREFUSED');
+    assert.equal(data.page.type, 'apos-fetch-error');
+  });
+
+  it('keeps the not found page as page data', async () => {
+    const { aposPageFetch } = await load([
+      statusResponse(404, { template: '@apostrophecms/page:notFound' })
+    ]);
+    const data = await aposPageFetch(new Request('http://localhost:4321/nope'));
+    assert.equal(data.notFound, true);
+    assert.ok(!data.errorFetchingPage);
+    assert.ok(!data.forbidden);
   });
 });

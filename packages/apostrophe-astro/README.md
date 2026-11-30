@@ -341,10 +341,11 @@ the standard name for this template in ApostropheCMS.
 
 ### Special template names
 
-The integration comes with two additional special template names that can be mapped to Astro templates.
+The integration comes with three additional special template names that can be mapped to Astro templates.
 You should not add a module name to these special names:
 
 * `apos-fetch-error`: served when Apostrophe generates a 500-class error. The integration will set Astro's response status to 500.
+* `apos-forbidden`: served when Apostrophe refuses the request, for instance a logged-out visitor asking for the draft of a page with `?aposMode=draft`. The integration will set Astro's response status to 403. If you don't map it, your `@apostrophecms/page:notFound` template is used.
 * `apos-no-template`: served when there is no mapping corresponding to the Apostrophe page type for this page.
 
 See below for an example Astro template for the `@apostrophe-cms/home-page` type. But first,
@@ -744,6 +745,15 @@ Much like the redirect case, when Apostrophe determines that the page was not
 found, `aposData.notFound` will be set to true. The example `[...slug].astro`
 file provided above includes logic to set Astro's status code to 404 in this
 situation.
+
+## 403 Forbidden
+
+When Apostrophe refuses the request, for instance a logged-out visitor asking
+for the draft of a page with `?aposMode=draft`, `aposData.forbidden` is set to
+true and the `apos-forbidden` template is rendered (see "Special template
+names"). The integration sets Astro's status code to 403 for you. If your
+project sets its own caching headers, treat this response like a 404 and do not
+let it be cached.
 
 ## Reserved routes
 
