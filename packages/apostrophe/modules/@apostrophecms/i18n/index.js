@@ -36,6 +36,7 @@
 
 const i18next = require('i18next');
 const fs = require('fs');
+const http = require('http');
 const _ = require('lodash');
 const { stripIndent } = require('common-tags');
 const ExpressSessionCookie = require('express-session/session/cookie');
@@ -417,9 +418,13 @@ module.exports = {
         req.mode = mode;
         self.setPrefixUrls(req);
         if ((req.mode === 'draft') && (!self.apos.permission.can(req, 'view-draft'))) {
-          return res.status(403).send({
-            name: 'forbidden'
-          });
+          res.status(403);
+          if (self.apos.modules['@apostrophecms/express'].wantsJson(req)) {
+            return res.send({
+              name: 'forbidden'
+            });
+          }
+          return res.type('text/plain').send(http.STATUS_CODES[403]);
         }
         _.defaults(req.data, _.pick(req, 'baseUrl', 'baseUrlWithPrefix', 'absoluteUrl'));
         return next();
