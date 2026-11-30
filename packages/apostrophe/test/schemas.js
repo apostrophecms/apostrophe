@@ -1556,6 +1556,57 @@ describe('Schemas', function() {
     }
   });
 
+  it('should accept and reject the same whitespace variations of color values', async function() {
+    const schema = apos.schema.compose({
+      addFields: simpleFields
+    });
+    const req = apos.task.getReq();
+    const accepted = [
+      ' #ddeeff ',
+      'red  ',
+      '  rgb(1, 2, 3)',
+      'rgb(1, 2, 3)  ',
+      'rgb(1, 2, 3 )',
+      'rgb( 1 2 3 / 50% )\t',
+      'rgb(1, 2, 3',
+      'rgb(1, 2, 3   ',
+      'rgb 1 2 3',
+      'hsl(0 100% 50%)\n'
+    ];
+    for (const color of accepted) {
+      const result = {};
+      await apos.schema.convert(req, schema, { color }, result);
+      assert.strictEqual(result.color, color.trim(), `should accept ${JSON.stringify(color)}`);
+    }
+    const rejected = [
+      'rgb(1, 2, 3 )x',
+      'rgb(1, 2, 3)  x',
+      'rgb(1, 2, 3) )',
+      'red x',
+      '#ddeeff x'
+    ];
+    for (const color of rejected) {
+      const result = {};
+      await apos.schema.convert(req, schema, { color }, result);
+      assert.strictEqual(result.color, null, `should reject ${JSON.stringify(color)}`);
+    }
+  });
+
+  it('should reject a long whitespace-padded color value quickly', async function() {
+    this.timeout(60000);
+    const schema = apos.schema.compose({
+      addFields: simpleFields
+    });
+    const req = apos.task.getReq();
+    const color = 'rgb(1,2,3' + ' '.repeat(100000) + ')x';
+    const result = {};
+    const start = Date.now();
+    await apos.schema.convert(req, schema, { color }, result);
+    const elapsed = Date.now() - start;
+    assert.strictEqual(result.color, null);
+    assert(elapsed < 1000, `took ${elapsed}ms`);
+  });
+
   it('should update a password if provided', async function() {
     const schema = apos.schema.compose({
       addFields: [
