@@ -140,6 +140,19 @@ describe('render-widget: viewPermission fields of related documents (GHSA-3h26-j
     });
   }
 
+  // Logged out visitors may also be refused the route outright, which
+  // discloses nothing either. Resolves to null in that case.
+  async function renderOrRefused(role, type, widget) {
+    try {
+      return await renderWidget(role, type, widget);
+    } catch (e) {
+      if ((role === 'anonymous') && (e.status === 403)) {
+        return null;
+      }
+      throw e;
+    }
+  }
+
   function relation() {
     return {
       _id: `${note.aposDocId}:en:published`,
@@ -149,15 +162,18 @@ describe('render-widget: viewPermission fields of related documents (GHSA-3h26-j
 
   for (const role of [ 'anonymous', 'contributor' ]) {
     it(`does not render a related document's protected field for ${role}`, async function() {
-      const html = await renderWidget(role, 'render-note', {
+      const html = await renderOrRefused(role, 'render-note', {
         _notes: [ relation() ]
       });
+      if (html === null) {
+        return;
+      }
       assert.match(html, /class="note-secret"/);
       assert.ok(!html.includes('NOTE-SECRET-VALUE'));
     });
 
     it(`does not render it from the older version of the widget for ${role}`, async function() {
-      const html = await renderWidget(role, 'render-older-note', {
+      const html = await renderOrRefused(role, 'render-older-note', {
         _notes: [],
         _olderVersion: {
           _id: apos.util.generateId(),
@@ -166,6 +182,9 @@ describe('render-widget: viewPermission fields of related documents (GHSA-3h26-j
           _notes: [ relation() ]
         }
       });
+      if (html === null) {
+        return;
+      }
       assert.match(html, /class="older-note-secret"/);
       assert.ok(!html.includes('NOTE-SECRET-VALUE'));
     });
