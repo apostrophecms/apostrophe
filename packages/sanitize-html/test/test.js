@@ -3244,4 +3244,28 @@ describe('sanitizeHtml', function() {
       );
     });
   });
+  describe('deeply nested markup', function() {
+    it('should sanitize very deep nesting in time proportional to its length', function() {
+      this.timeout(120000);
+      const depth = 100000;
+      const html = '<div>'.repeat(depth) + 'x'.repeat(65536) + '</div>'.repeat(depth);
+      const start = Date.now();
+      sanitizeHtml(html, { allowedTags: [ 'div' ] });
+      const elapsed = Date.now() - start;
+      assert.ok(elapsed < 1000, `took ${elapsed}ms`);
+    });
+
+    it('should keep nesting up to 1000 elements deep', function() {
+      const html = '<div>'.repeat(1000) + 'x' + '</div>'.repeat(1000);
+      assert.strictEqual(sanitizeHtml(html, { allowedTags: [ 'div' ] }), html);
+    });
+
+    it('should stop at markup nested more than 1000 elements deep and close what is open', function() {
+      const html = '<p>a</p><div>' + '<span>'.repeat(1999) + 'x' + '</span>'.repeat(1999) + '</div><p>b</p>';
+      assert.strictEqual(
+        sanitizeHtml(html, { allowedTags: [ 'p', 'div', 'span' ] }),
+        '<p>a</p><div>' + '<span>'.repeat(999) + '</span>'.repeat(999) + '</div>'
+      );
+    });
+  });
 });
