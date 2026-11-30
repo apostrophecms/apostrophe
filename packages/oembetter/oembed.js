@@ -6,15 +6,11 @@ let forceXml = false;
 
 module.exports = oembed;
 
-// If `allowed` is a function, every URL fetched during discovery,
-// including redirects, must pass it. Redirects of a configured
-// `endpoint` are not checked.
-//
 // The _canonical option is used internally to prevent
 // infinite recursion when retrying with a canonical URL.
 // Don't worry about it in your code.
 
-async function oembed(url, options, endpoint, allowed, callback, _canonical) {
+async function oembed(url, options, endpoint, callback, _canonical) {
 
   let oUrl;
 
@@ -22,7 +18,7 @@ async function oembed(url, options, endpoint, allowed, callback, _canonical) {
     const { canonical, url } = await discover();
     oUrl = url;
     if (canonical) {
-      return oembed(canonical, options, endpoint, allowed, callback, true);
+      return oembed(canonical, options, endpoint, callback, true);
     }
     return callback(null, await retrieve());
   } catch (e) {
@@ -46,7 +42,7 @@ async function oembed(url, options, endpoint, allowed, callback, _canonical) {
       headers: Object.assign({
         'User-Agent': 'oembetter'
       }, options.headers || {})
-    }, allowed);
+    });
     const $ = cheerio.load(body);
 
     // <link rel="alternate" type="application/json+oembed" href="http://www.youtube.com/oembed?format=json&amp;url=http%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Dzsl_auoGuy4" title="An Engineer&#39;s Guide to Cats 2.0 - The Sequel">
@@ -118,7 +114,7 @@ async function oembed(url, options, endpoint, allowed, callback, _canonical) {
       headers: Object.assign({
         'User-Agent': 'oembetter'
       }, options.headers || {})
-    }, endpoint ? null : allowed);
+    });
     if (body[0] === '<') {
       return parseXmlString(body);
     } else {
@@ -127,30 +123,8 @@ async function oembed(url, options, endpoint, allowed, callback, _canonical) {
   }
 };
 
-async function get(url, options, allowed) {
-  if (!allowed) {
-    return text(await fetch(url, options));
-  }
-  // Follow redirects ourselves so that each one can be checked
-  for (let i = 0; i < 10; i++) {
-    if (!allowed(url)) {
-      throw new Error('oembetter: ' + url + ' is not in an allowed domain.');
-    }
-    const response = await fetch(url, {
-      ...options,
-      redirect: 'manual'
-    });
-    const location = (response.status >= 300) && (response.status < 400) &&
-      response.headers.get('location');
-    if (!location) {
-      return text(response);
-    }
-    url = new URL(location, url).toString();
-  }
-  throw new Error('oembetter: too many redirects');
-}
-
-async function text(response) {
+async function get(url, options) {
+  const response = await fetch(url, options);
   if (response.status >= 400) {
     throw response;
   }

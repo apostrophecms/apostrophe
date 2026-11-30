@@ -38,8 +38,20 @@ module.exports = function(options) {
     if ((parsed.protocol !== 'http:') && (parsed.protocol !== 'https:')) {
       return callback(new Error('oembetter: URL is neither http nor https: ' + url));
     }
-    if (!self.allowed(url)) {
-      return callback(new Error('oembetter: ' + url + ' is not in an allowed domain.'));
+    if (self._allowlist) {
+      let good = false;
+      for (i = 0; (i < self._allowlist.length); i++) {
+        if (!parsed.hostname) {
+          continue;
+        }
+        if (self.inDomain(self._allowlist[i], parsed.hostname)) {
+          good = true;
+          break;
+        }
+      }
+      if (!good) {
+        return callback(new Error('oembetter: ' + url + ' is not in an allowed domain.'));
+      }
     }
     let endpoint = false;
     if (self._endpoints) {
@@ -80,7 +92,7 @@ module.exports = function(options) {
           // Preempted by a before
           return callback(null);
         }
-        return oembed(url, options, endpoint, self.allowed, function (err, result) {
+        return oembed(url, options, endpoint, function (err, result) {
 
           response = result;
           if (err) {
@@ -153,28 +165,6 @@ module.exports = function(options) {
 
   self.addFallback = function(fn) {
     self.fallback.push(fn);
-  };
-
-  // Returns true if the URL is an http or https URL in an allowlisted
-  // domain, or if no allowlist has been set. Also used to check
-  // redirects and discovered URLs, so that the response always comes
-  // from an allowlisted domain.
-
-  self.allowed = function(url) {
-    let parsed;
-    try {
-      parsed = new URL(url);
-    } catch (e) {
-      return false;
-    }
-    if ((parsed.protocol !== 'http:') && (parsed.protocol !== 'https:')) {
-      return false;
-    }
-    if (!self._allowlist) {
-      return true;
-    }
-    return !!parsed.hostname &&
-      self._allowlist.some(domain => self.inDomain(domain, parsed.hostname));
   };
 
   self.inDomain = function(domain, hostname) {
