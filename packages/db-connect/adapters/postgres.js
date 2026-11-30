@@ -1466,58 +1466,44 @@ class PostgresCollection {
   }
 
   // Atomic update using SQL expressions for $inc, $set, $unset,
-  // $currentDate, $push, $pull, $addToSet (no read-modify-write race)
+  // $currentDate, $push, $pull, $addToSet (no read-modify-write race).
+  // Values are written by assigning through jsonb subscripts
+  // (`data['a']['b'] = ...`), which creates missing parent objects as
+  // MongoDB does. `jsonb_set` would leave the document unchanged instead.
   async _atomicUpdateOne(query, update) {
     const params = [];
     const qualifiedName = this._qualifiedName();
     const whereClause = buildWhereClause(query, params, 'data', this._queryOptions());
-
-    // Build a chain of jsonb_set / #- calls for atomic update
-    let dataExpr = 'data';
+    const subscripts = field => field.split('.')
+      .map(p => `['${escapeString(p)}']`)
+      .join('');
+    const readPath = field => 'data' + field.split('.')
+      .map(p => `->'${escapeString(p)}'`)
+      .join('');
+    const assignments = [];
+    const assign = (field, valueExpr) => {
+      assignments.push(`data${subscripts(field)} = ${valueExpr}`);
+    };
 
     if (update.$set) {
       for (const [ field, value ] of Object.entries(update.$set)) {
-        const pathArray = field.split('.');
-        const pathLiteral = `'{${pathArray.map(p => escapeString(p)).join(',')}}'`;
-        const serialized = serializeValue(value);
-        params.push(JSON.stringify(serialized));
-        dataExpr = `jsonb_set(${dataExpr}, ${pathLiteral}, $${params.length}::jsonb, true)`;
+        params.push(JSON.stringify(serializeValue(value)));
+        assign(field, `$${params.length}::jsonb`);
       }
     }
 
     if (update.$inc) {
       for (const [ field, value ] of Object.entries(update.$inc)) {
-        const pathArray = field.split('.');
-        const pathLiteral = `'{${pathArray.map(p => escapeString(p)).join(',')}}'`;
-        let readPath = 'data';
-        for (let i = 0; i < pathArray.length - 1; i++) {
-          readPath += `->'${escapeString(pathArray[i])}'`;
-        }
-        readPath += `->>'${escapeString(pathArray[pathArray.length - 1])}'`;
         params.push(value);
-        dataExpr = `jsonb_set(${dataExpr}, ${pathLiteral}, to_jsonb(COALESCE((${readPath})::numeric, 0) + $${params.length}), true)`;
-      }
-    }
-
-    if (update.$unset) {
-      const fields = Array.isArray(update.$unset)
-        ? update.$unset
-        : Object.keys(update.$unset);
-      for (const field of fields) {
-        const pathArray = field.split('.');
-        const pathLiteral = `'{${pathArray.map(p => escapeString(p)).join(',')}}'`;
-        dataExpr = `(${dataExpr}) #- ${pathLiteral}`;
+        assign(field, `to_jsonb(COALESCE((${readPath(field)} #>> '{}')::numeric, 0) + $${params.length})`);
       }
     }
 
     if (update.$currentDate) {
       for (const [ field, value ] of Object.entries(update.$currentDate)) {
         if (value === true || (value && value.$type === 'date')) {
-          const pathArray = field.split('.');
-          const pathLiteral = `'{${pathArray.map(p => escapeString(p)).join(',')}}'`;
-          const dateVal = JSON.stringify(serializeValue(new Date()));
-          params.push(dateVal);
-          dataExpr = `jsonb_set(${dataExpr}, ${pathLiteral}, $${params.length}::jsonb, true)`;
+          params.push(JSON.stringify(serializeValue(new Date())));
+          assign(field, `$${params.length}::jsonb`);
         }
       }
     }
@@ -1525,65 +1511,123 @@ class PostgresCollection {
     // $push: append scalar value to array
     if (update.$push) {
       for (const [ field, value ] of Object.entries(update.$push)) {
-        const pathArray = field.split('.');
-        const pathLiteral = `'{${pathArray.map(p => escapeString(p)).join(',')}}'`;
-        const readPath = pathArray.map(p => `'${escapeString(p)}'`).join('->');
-        const coalesced = `COALESCE(data->${readPath}, '[]'::jsonb)`;
         params.push(JSON.stringify(value));
-        dataExpr = `jsonb_set(${dataExpr}, ${pathLiteral}, ${coalesced} || $${params.length}::jsonb, true)`;
-      }
-    }
-
-    // $pull: remove scalar value from array
-    if (update.$pull) {
-      for (const [ field, value ] of Object.entries(update.$pull)) {
-        const pathArray = field.split('.');
-        const pathLiteral = `'{${pathArray.map(p => escapeString(p)).join(',')}}'`;
-        const readPath = pathArray.map(p => `'${escapeString(p)}'`).join('->');
-        params.push(JSON.stringify(value));
-        dataExpr = `jsonb_set(${dataExpr}, ${pathLiteral}, ` +
-          '(SELECT COALESCE(jsonb_agg(elem), \'[]\'::jsonb) ' +
-          `FROM jsonb_array_elements(COALESCE(data->${readPath}, '[]'::jsonb)) AS elem ` +
-          `WHERE elem != $${params.length}::jsonb), true)`;
+        assign(field, `COALESCE(${readPath(field)}, '[]'::jsonb) || $${params.length}::jsonb`);
       }
     }
 
     // $addToSet: add scalar value to array if not already present
     if (update.$addToSet) {
       for (const [ field, value ] of Object.entries(update.$addToSet)) {
-        const pathArray = field.split('.');
-        const pathLiteral = `'{${pathArray.map(p => escapeString(p)).join(',')}}'`;
-        const readPath = pathArray.map(p => `'${escapeString(p)}'`).join('->');
-        const coalesced = `COALESCE(data->${readPath}, '[]'::jsonb)`;
+        const existing = `COALESCE(${readPath(field)}, '[]'::jsonb)`;
         params.push(JSON.stringify(value));
-        dataExpr = `jsonb_set(${dataExpr}, ${pathLiteral}, ` +
-          `CASE WHEN ${coalesced} @> $${params.length}::jsonb ` +
-          `THEN ${coalesced} ` +
-          `ELSE ${coalesced} || $${params.length}::jsonb END, true)`;
+        assign(field, `CASE WHEN ${existing} @> $${params.length}::jsonb ` +
+          `THEN ${existing} ` +
+          `ELSE ${existing} || $${params.length}::jsonb END`);
       }
     }
 
-    const sql = `UPDATE ${qualifiedName} SET data = ${dataExpr} WHERE ${whereClause}`;
+    // Removals are written as an expression for the whole of `data` instead:
+    // $unset can't be written as a subscript assignment, and PostgreSQL
+    // loses the subscript assignments that precede one whose value is a
+    // subquery, as $pull's is. PostgreSQL doesn't allow both kinds of
+    // assignment to `data` in one statement. Pulling from a missing array
+    // changes nothing, so $pull doesn't need to create parents.
+    // Returns null if there is nothing to remove, otherwise the expression,
+    // adding its parameters to `statementParams`
+    const unsetFields = update.$unset
+      ? (Array.isArray(update.$unset) ? update.$unset : Object.keys(update.$unset))
+      : [];
+    const pulls = Object.entries(update.$pull || {});
+    const pathLiteral = field => `'{${field.split('.').map(p => escapeString(p)).join(',')}}'`;
+    const removal = statementParams => {
+      if (!unsetFields.length && !pulls.length) {
+        return null;
+      }
+      let expr = 'data';
+      for (const field of unsetFields) {
+        expr = `${expr} #- ${pathLiteral(field)}`;
+      }
+      // $pull: remove scalar value from array
+      for (const [ field, value ] of pulls) {
+        statementParams.push(JSON.stringify(value));
+        expr = `jsonb_set(${expr}, ${pathLiteral(field)}, ` +
+          '(SELECT COALESCE(jsonb_agg(elem), \'[]\'::jsonb) ' +
+          `FROM jsonb_array_elements(COALESCE(${readPath(field)}, '[]'::jsonb)) AS elem ` +
+          `WHERE elem != $${statementParams.length}::jsonb), true)`;
+      }
+      return expr;
+    };
+    const hasRemovals = unsetFields.length > 0 || pulls.length > 0;
+
+    let matched;
     try {
-      const _qStart = profileStart();
-      const result = await this._pool.query(sql, params);
-      profileQuery(sql, _qStart);
-      const matched = result.rowCount > 0 ? 1 : 0;
-      return {
-        acknowledged: true,
-        matchedCount: matched,
-        modifiedCount: matched,
-        result: {
-          nModified: matched,
-          n: matched
+      if (!assignments.length) {
+        matched = await this._atomicQuery(
+          `UPDATE ${qualifiedName} SET data = ${removal(params)} WHERE ${whereClause}`,
+          params
+        );
+      } else if (!hasRemovals) {
+        matched = await this._atomicQuery(
+          `UPDATE ${qualifiedName} SET ${assignments.join(', ')} WHERE ${whereClause}`,
+          params
+        );
+      } else {
+        // Two statements in one transaction. The first one locks the rows it
+        // updates until the commit, so the update as a whole stays atomic
+        const client = await this._pool.connect();
+        try {
+          await client.query('BEGIN');
+          const ids = await this._atomicQuery(
+            `UPDATE ${qualifiedName} SET ${assignments.join(', ')} WHERE ${whereClause} RETURNING _id`,
+            params,
+            client
+          );
+          if (ids.length) {
+            const removalParams = [ ids ];
+            await this._atomicQuery(
+              `UPDATE ${qualifiedName} SET data = ${removal(removalParams)} WHERE _id = ANY($1)`,
+              removalParams,
+              client
+            );
+          }
+          await client.query('COMMIT');
+          matched = ids.length;
+        } catch (e) {
+          await client.query('ROLLBACK');
+          throw e;
+        } finally {
+          client.release();
         }
-      };
+      }
     } catch (e) {
       if (e.code === '23505') {
         throw makeDuplicateKeyError(e);
       }
       throw e;
     }
+    matched = matched > 0 ? 1 : 0;
+    return {
+      acknowledged: true,
+      matchedCount: matched,
+      modifiedCount: matched,
+      result: {
+        nModified: matched,
+        n: matched
+      }
+    };
+  }
+
+  // Runs one statement of `_atomicUpdateOne`, on `client` if given. Returns
+  // the ids of the updated rows if the statement ends with RETURNING _id,
+  // otherwise the number of updated rows
+  async _atomicQuery(sql, params, client = this._pool) {
+    const _qStart = profileStart();
+    const result = await client.query(sql, params);
+    profileQuery(sql, _qStart);
+    return sql.endsWith('RETURNING _id')
+      ? result.rows.map(row => row._id)
+      : result.rowCount;
   }
 
   async updateMany(query, update, options = {}) {
