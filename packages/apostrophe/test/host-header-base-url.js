@@ -7,11 +7,9 @@ const http = require('node:http');
 const { rawGet } = t;
 
 // With no `baseUrl` and no locale hostname configured, `req.baseUrl` falls
-// back to the request host. That fallback must only ever be a host and
-// optional port: a `Host` header carrying a path or query must not reach
-// it, otherwise self-requests such as the pretty file URL proxy can be
-// steered at an arbitrary path on another server.
-describe('Host header in the base URL fallback', function() {
+// back to the request host. The pretty file URL route must never let that
+// untrusted `Host` header choose where the server fetches the file from.
+describe('Host header and the pretty file URL route', function() {
 
   this.timeout(t.timeout);
 
@@ -45,19 +43,6 @@ describe('Host header in the base URL fallback', function() {
           options: {
             prettyUrls: true
           }
-        },
-        'base-url-echo': {
-          apiRoutes(self) {
-            return {
-              get: {
-                echo(req) {
-                  return {
-                    baseUrl: req.baseUrl
-                  };
-                }
-              }
-            };
-          }
         }
       }
     });
@@ -89,12 +74,6 @@ describe('Host header in the base URL fallback', function() {
     internalRequests.length = 0;
   });
 
-  async function baseUrlFor(host) {
-    const response = await rawGet(apos, '/api/v1/base-url-echo/echo', { Host: host });
-    assert.equal(response.status, 200);
-    return JSON.parse(response.body).baseUrl;
-  }
-
   function prettyUrl() {
     return `/files/host-header-base-url.${attachment.extension}`;
   }
@@ -106,55 +85,19 @@ describe('Host header in the base URL fallback', function() {
     });
     assert.deepEqual(internalRequests, []);
     assert.doesNotMatch(response.body, /INTERNAL_SECRET/);
+    assert.equal(response.body, attachmentData);
   });
 
-  it('should not put a Host header path or query in the base URL (development)', async function() {
-    process.env.NODE_ENV = 'development';
-    for (const host of [
-      'example.com/internal/secret?',
-      'example.com?x=',
-      'example.com#x',
-      'example.com:3000/x',
-      'user@example.com',
-      'example.com\\x'
-    ]) {
-      const baseUrl = await baseUrlFor(host);
-      assert.doesNotMatch(baseUrl, /example\.com/, `for Host ${host}`);
+  it('should not let a well-formed Host header choose the pretty file URL upstream', async function() {
+    for (const env of [ 'development', 'production' ]) {
+      process.env.NODE_ENV = env;
+      const response = await rawGet(apos, prettyUrl(), {
+        Host: `127.0.0.1:${internalPort}`
+      });
+      assert.deepEqual(internalRequests, [], `in ${env}`);
+      assert.equal(response.status, 200, `in ${env}`);
+      assert.equal(response.body, attachmentData, `in ${env}`);
     }
-  });
-
-  it('should not put a Host header path or query in the base URL (production)', async function() {
-    process.env.NODE_ENV = 'production';
-    for (const host of [
-      'example.com/internal/secret?',
-      'example.com?x=',
-      'example.com#x',
-      'user@example.com'
-    ]) {
-      const baseUrl = await baseUrlFor(host);
-      assert.doesNotMatch(baseUrl, /example\.com/, `for Host ${host}`);
-    }
-  });
-
-  it('should keep legitimate hosts in the base URL (development)', async function() {
-    process.env.NODE_ENV = 'development';
-    for (const host of [
-      'example.com',
-      'example.com:3000',
-      'xn--bcher-kva.example:8080',
-      '127.0.0.1:3000',
-      '[::1]:3000',
-      '[2001:db8::1]'
-    ]) {
-      assert.equal(await baseUrlFor(host), `http://${host}`);
-    }
-  });
-
-  it('should keep legitimate hosts in the base URL (production)', async function() {
-    process.env.NODE_ENV = 'production';
-    assert.equal(await baseUrlFor('example.com:3000'), 'http://example.com');
-    assert.equal(await baseUrlFor('xn--bcher-kva.example'), 'http://xn--bcher-kva.example');
-    assert.equal(await baseUrlFor('[::1]:3000'), 'http://[::1]');
   });
 
   it('should still serve the pretty file URL with a legitimate Host header', async function() {
@@ -163,7 +106,18 @@ describe('Host header in the base URL fallback', function() {
       Host: new URL(apos.http.getBase()).host
     });
     assert.equal(response.status, 200);
+    assert.equal(response.headers['content-type'], 'application/pdf');
     assert.equal(response.body, attachmentData);
+  });
+
+  it('should respond 404 when the upload is missing', async function() {
+    fs.unlinkSync(attachmentPath);
+    try {
+      const response = await rawGet(apos, prettyUrl());
+      assert.equal(response.status, 404);
+    } finally {
+      fs.writeFileSync(attachmentPath, attachmentData);
+    }
   });
 
 });

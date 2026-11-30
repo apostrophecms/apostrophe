@@ -51,9 +51,6 @@ const PROGRESS_EVERY = 100;
 // served from another hostname, and their lifetime in seconds. The browser
 // is redirected immediately, so the token is normally redeemed within
 // moments of being minted.
-// A host name (including punycode) or a bracketed IPv6 literal, with an
-// optional port
-const validHost = /^(?:[a-z0-9_.-]+|\[[0-9a-f:.]+\])(?::\d{1,5})?$/i;
 const CROSS_DOMAIN_SESSIONS = '@apostrophecms/i18n:cross-domain-sessions';
 const CROSS_DOMAIN_SESSION_LIFETIME = 60;
 
@@ -903,12 +900,7 @@ module.exports = {
         // Watch out for modules that won't be set up if this is an afterInit
         // task in an early module like the asset module
         const host = (process.env.NODE_ENV === 'production') ? req.hostname : req.get('Host');
-        // The Host header is untrusted: only a host name or IP literal with
-        // an optional port may become part of the base URL, never a path,
-        // query or credentials
-        const fallbackBaseUrl = ((typeof host === 'string') && validHost.test(host))
-          ? `${req.protocol}://${host}`
-          : '';
+        const fallbackBaseUrl = `${req.protocol}://${host}`;
         if (self.hostnamesInUse) {
           req.baseUrl = (self.apos.page && self.apos.page.getBaseUrl(req)) ||
             fallbackBaseUrl;

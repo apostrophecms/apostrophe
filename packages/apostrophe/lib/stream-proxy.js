@@ -1,15 +1,11 @@
 // Make a request for url and stream it to req.res,
 // passing through relevant headers, without downloading
-// the whole thing to disk. Site-relative URLs are
-// resolved via req.baseUrl. Server-side errors are logged to
-// error() which should accept multiple arguments
+// the whole thing to disk. `url` must be absolute and come from
+// trusted configuration, never from the request. Server-side errors
+// are logged to error() which should accept multiple arguments
 
 module.exports = async function(req, url, { error }) {
   const res = req.res;
-  if (url.startsWith('/')) {
-    // Can't make a self-request without an absolute URL
-    url = `${req.baseUrl}${url}`;
-  }
   let response;
   try {
     response = await fetch(url);
