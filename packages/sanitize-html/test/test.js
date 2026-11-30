@@ -6,6 +6,78 @@ describe('sanitizeHtml', function() {
   it('should be successfully initialized', function() {
     sanitizeHtml = require('../index.js');
   });
+  describe('custom escaping', function() {
+    function escapeForXml(text, quote) {
+      let escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+      if (quote) {
+        escaped = escaped.replace(/"/g, '&quot;');
+      }
+      return escaped;
+    }
+
+    it('should use a custom escaper for attribute values and text', function() {
+      const escapeHtml = sinon.spy(escapeForXml);
+      assert.equal(sanitizeHtml('<p title="a &amp; b &gt; c &quot;d&quot;">a &amp; b &gt; c</p>', {
+        allowedAttributes: { p: [ 'title' ] },
+        escapeHtml
+      }), '<p title="a &amp; b > c &quot;d&quot;">a &amp; b > c</p>');
+      sinon.assert.calledWithExactly(escapeHtml, 'a & b > c "d"', true);
+      assert.equal(escapeHtml.getCalls().filter(call => !call.args[1]).map(call => call.args[0]).join(''), 'a & b > c');
+    });
+
+    it('should use the custom escaper for escaped disallowed tags and preserved attributes', function() {
+      const escapeHtml = sinon.spy(escapeForXml);
+      sanitizeHtml('<widget title="a &gt; b">c &gt; d</widget>', {
+        allowedTags: [],
+        disallowedTagsMode: 'escape',
+        preserveEscapedAttributes: true,
+        escapeHtml
+      });
+      sinon.assert.calledWithExactly(escapeHtml, 'a > b', true);
+      sinon.assert.calledWithExactly(escapeHtml, '>', false);
+      assert(escapeHtml.getCalls().some(call => call.args[0].startsWith('<widget')));
+    });
+
+    it('should use the custom escaper before textFilter', function() {
+      const textFilter = sinon.spy(text => text);
+      assert.equal(sanitizeHtml('<p>a &gt; b</p>', {
+        escapeHtml: escapeForXml,
+        textFilter
+      }), '<p>a > b</p>');
+      assert.equal(textFilter.getCalls().map(call => call.args[0]).join(''), 'a > b');
+      assert(textFilter.getCalls().every(call => call.args[1] === 'p'));
+    });
+
+    it('should not change escaping for subsequent calls', function() {
+      sanitizeHtml('<p>a &gt; b</p>', { escapeHtml: escapeForXml });
+      assert.equal(sanitizeHtml('<p>a &gt; b</p>'), '<p>a &gt; b</p>');
+    });
+
+    it('should reject a non-function escaper', function() {
+      for (const escapeHtml of [ null, false, 'escape', {} ]) {
+        assert.throws(() => sanitizeHtml('<p>text</p>', { escapeHtml }), {
+          name: 'TypeError',
+          message: 'escapeHtml must be a function'
+        });
+      }
+    });
+
+    it('should reject a non-string result', function() {
+      assert.throws(() => sanitizeHtml('<p>text</p>', { escapeHtml: () => undefined }), {
+        name: 'TypeError',
+        message: 'escapeHtml must return a string'
+      });
+    });
+
+    it('should propagate errors from the custom escaper', function() {
+      const error = new Error('escaping failed');
+      assert.throws(() => sanitizeHtml('<p>text</p>', {
+        escapeHtml: () => {
+          throw error;
+        }
+      }), err => err === error);
+    });
+  });
   it('should escape self closing tags', () => {
     assert.equal(sanitizeHtml('before <img src="test.png" /> after', {
       disallowedTagsMode: 'escape',
@@ -1621,6 +1693,55 @@ describe('sanitizeHtml', function() {
       }), '<iframe sandbox></iframe><iframe sandbox="allow-popups"></iframe><iframe sandbox="allow-scripts"></iframe>');
   }
   );
+  it('Should apply value rules listed under the * wildcard to every tag', function() {
+    assert.equal(
+      sanitizeHtml('<p dir="rtl">a</p><p dir="evil">b</p><span dir="ltr">c</span>', {
+        allowedTags: [ 'p', 'span' ],
+        allowedAttributes: {
+          '*': [
+            {
+              name: 'dir',
+              values: [ 'ltr', 'rtl' ]
+            }
+          ]
+        }
+      }), '<p dir="rtl">a</p><p dir>b</p><span dir="ltr">c</span>');
+  });
+  it('Should apply * value rules when the tag has its own allowed attributes', function() {
+    assert.equal(
+      sanitizeHtml('<p class="x" dir="rtl">a</p><span dir="ltr">b</span>', {
+        allowedTags: [ 'p', 'span' ],
+        allowedAttributes: {
+          p: [ 'class' ],
+          '*': [
+            {
+              name: 'dir',
+              values: [ 'ltr', 'rtl' ]
+            }
+          ]
+        }
+      }), '<p class="x" dir="rtl">a</p><span dir="ltr">b</span>');
+  });
+  it('Should allow a value allowed by either the tag or the * value rule', function() {
+    assert.equal(
+      sanitizeHtml('<p dir="auto">a</p><p dir="rtl">b</p><span dir="auto">c</span>', {
+        allowedTags: [ 'p', 'span' ],
+        allowedAttributes: {
+          p: [
+            {
+              name: 'dir',
+              values: [ 'auto' ]
+            }
+          ],
+          '*': [
+            {
+              name: 'dir',
+              values: [ 'ltr', 'rtl' ]
+            }
+          ]
+        }
+      }), '<p dir="auto">a</p><p dir="rtl">b</p><span dir>c</span>');
+  });
   it('Should not allow cite urls that do not have an allowed scheme', function() {
     assert.equal(
       sanitizeHtml('<q cite="http://www.google.com">HTTP</q><q cite="https://www.google.com">HTTPS</q><q cite="mailto://www.google.com">MAILTO</q><q cite="tel://www.google.com">TEL</q><q cite="ms-calculator:">ms-calculator</q><q cite="ftp://www.google.com">FTP</q><q cite="data://www.google.com">DATA</q><q cite="ldap://www.google.com">LDAP</q><q cite="acrobat://www.google.com">ACROBAT</q><q cite="vbscript://www.google.com">VBSCRIPT</q><q cite="file://www.google.com">FILE</q><q cite="rlogin://www.google.com">RLOGIN</q><q cite="webcal://www.google.com">WEBCAL</q><q cite="javascript://www.google.com">JAVASCRIPT</q><q cite="mms://www.google.com">MMS</q>', {
@@ -2120,6 +2241,34 @@ describe('sanitizeHtml', function() {
       ), '!<xmp>&lt;/xmp&gt;&lt;svg/onload=prompt`xs`&gt;</xmp>!'
     );
   });
+  it('should not reuse a discarded tag\'s transformed name for a later closing tag', function() {
+    // A transform renames some links to a tag that is not allowed. The discarded
+    // tag must not leave its new name behind for the next tag closed at that depth.
+    const options = {
+      allowedTags: [ 'a', 'p' ],
+      allowedAttributes: { a: [ 'href' ] },
+      transformTags: {
+        a: (tagName, attribs) => (attribs.href
+          ? {
+            tagName,
+            attribs
+          }
+          : {
+            tagName: 'span',
+            attribs: {}
+          })
+      }
+    };
+    assert.equal(
+      sanitizeHtml('<p><a>no link</a> then <a href="https://example.com">link</a></p>', options),
+      '<p>no link then <a href="https://example.com">link</a></p>'
+    );
+    assert.equal(
+      sanitizeHtml('<p><a>one</a> <a>two</a> <a href="https://example.com">three</a></p>', options),
+      '<p>one two <a href="https://example.com">three</a></p>'
+    );
+  });
+
   it('should sanitize away disallowed iframe without escaping fallback html', function() {
     // Regression for #5550: htmlparser2 treats iframe as raw-text, so an
     // unclosed iframe's following markup arrives as text and must be
