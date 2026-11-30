@@ -1255,6 +1255,25 @@ describe(`Database Adapter (${ADAPTER})`, function() {
         const doc = await db.collection('test').findOne({ _id: 'missing3' });
         expect(doc.times.seen).to.be.an.instanceof(Date);
       });
+
+      it('should $unset in the same update as a nested $set', async function() {
+        await db.collection('test').insertOne({
+          _id: 'missing4',
+          old: 1,
+          kept: 2
+        });
+        const result = await db.collection('test').updateOne({ _id: 'missing4' }, {
+          $set: { 'fresh.value': 3 },
+          $unset: { old: 1 }
+        });
+        expect(result.modifiedCount).to.equal(1);
+        const doc = await db.collection('test').findOne({ _id: 'missing4' });
+        expect(doc).to.deep.equal({
+          _id: 'missing4',
+          kept: 2,
+          fresh: { value: 3 }
+        });
+      });
     });
 
     describe('$unset', function() {
