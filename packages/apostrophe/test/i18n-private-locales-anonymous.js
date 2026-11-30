@@ -79,6 +79,17 @@ describe('i18n - private locales for logged out visitors', function() {
     await apos.page.publish(secretReq, secretPage);
     page = publicPage;
 
+    for (const locale of [ 'en', 'secret' ]) {
+      await apos.doc.db.updateOne({
+        type: '@apostrophecms/global',
+        aposLocale: `${locale}:published`
+      }, {
+        $set: {
+          stylesStylesheet: `.marker-${locale} {}`
+        }
+      });
+    }
+
     await t.createAdmin(apos, { username: 'private-locales-admin' });
     adminJar = await t.loginAs(apos, 'private-locales-admin');
   });
@@ -193,6 +204,22 @@ describe('i18n - private locales for logged out visitors', function() {
   it('should list private locales to logged in users', async function() {
     const locales = await apos.http.get('/api/v1/@apostrophecms/i18n/locales', { jar: adminJar });
     assert.deepEqual(Object.keys(locales), [ 'en', 'secret' ]);
+  });
+
+  it('should serve the public locale stylesheet when logged out', async function() {
+    const css = await apos.http.get('/api/v1/@apostrophecms/styles/stylesheet/locale/en/published', {});
+    assert.equal(css, '.marker-en {}');
+  });
+
+  it('should not serve the private locale stylesheet when logged out', async function() {
+    const res = await capture(apos.http.get('/api/v1/@apostrophecms/styles/stylesheet/locale/secret/published', {}));
+    assert.equal(res.status, 400);
+    assert.doesNotMatch(String(res.body || ''), /marker-secret/);
+  });
+
+  it('should serve the private locale stylesheet when logged in', async function() {
+    const css = await apos.http.get('/api/v1/@apostrophecms/styles/stylesheet/locale/secret/published', { jar: adminJar });
+    assert.equal(css, '.marker-secret {}');
   });
 
 });
