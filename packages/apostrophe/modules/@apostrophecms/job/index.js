@@ -61,7 +61,11 @@ module.exports = {
             throw self.apos.error('notfound');
           }
 
-          if (job.userId && job.userId !== (req.user && req.user._id)) {
+          // A job belongs to its user. Jobs without one, e.g. started by a
+          // task, are for admins only
+          if (job.userId
+            ? (job.userId !== req.user?._id)
+            : !self.apos.permission.isAdmin(req)) {
             throw self.apos.error('notfound');
           }
 
@@ -86,7 +90,10 @@ module.exports = {
           throw self.apos.error('notfound');
         }
 
-        if (job.userId && job.userId !== (req.user && req.user._id)) {
+        // Same rule as for the cancel route
+        if (job.userId
+          ? (job.userId !== req.user?._id)
+          : !self.apos.permission.isAdmin(req)) {
           throw self.apos.error('notfound');
         }
 
