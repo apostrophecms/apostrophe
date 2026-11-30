@@ -326,8 +326,10 @@ module.exports = (self) => {
     },
 
     // One copy of the pass, fetched fresh for the editor: the draft in its
-    // locale, through the module that saves it
-    async fetchCopy(req, copy) {
+    // locale, through the module that saves it. What the tools read is what
+    // the editor may view (`viewPermission`); `write` keeps the whole
+    // document, so that saving it keeps the stored values of hidden fields
+    async fetchCopy(req, copy, { write = false } = {}) {
       const pass = self.pass(req);
       const _id = copy === 'source' ? pass.sourceId : pass.targetId;
       const locale = copy === 'source' ? pass.sourceLocale : pass.targetLocale;
@@ -347,6 +349,9 @@ module.exports = (self) => {
           'aiToolError',
           `the ${copy} copy is not available to the current user`
         );
+      }
+      if (!write) {
+        self.apos.doc.removeForbiddenFieldsDeep(draftReq, doc);
       }
       return {
         doc,
@@ -702,7 +707,7 @@ module.exports = (self) => {
     // through its own module. The pass's request carries `aposAi`, so
     // version history marks the save as the assistant's
     async writeTarget(req, mutate) {
-      const target = await self.fetchCopy(req, 'target');
+      const target = await self.fetchCopy(req, 'target', { write: true });
       await mutate(target);
       await target.docModule.update(target.draftReq, target.doc);
       self.pass(req).writes++;
