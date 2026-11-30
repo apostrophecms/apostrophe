@@ -507,27 +507,6 @@ module.exports = {
         return allowedHostnames.includes(hostname);
       },
 
-      // Fetch an image for rich text HTML import. Redirects are followed
-      // manually so that every hop is checked against the allowlist.
-      async fetchImportImage(url, allowedHostnames) {
-        for (let redirects = 0; redirects <= 20; redirects++) {
-          if (!self.isImageImportHostnameAllowed(url, allowedHostnames)) {
-            throw self.apos.error(
-              'forbidden',
-              `Refusing to import image from disallowed hostname "${url.hostname}". Add it to the \`imageImportAllowedHostnames\` option of the \`@apostrophecms/rich-text-widget\` module to allow it.`
-            );
-          }
-          const res = await fetch(url, { redirect: 'manual' });
-          const location = res.headers.get('location');
-          if ((res.status < 300) || (res.status >= 400) || !location) {
-            return res;
-          }
-          await res.body?.cancel();
-          url = new URL(location, url);
-        }
-        throw self.apos.error('invalid', 'Too many redirects while importing image');
-      },
-
       // Handle relationships to permalinks and inline images
       async load(req, widgets) {
         try {
@@ -1241,16 +1220,17 @@ module.exports = {
               const $image = $(el);
               $$images.push($image);
             });
-            // Importing images uploads them, so nothing is fetched for a
-            // request that could not upload the result
-            if ($$images.length && !self.apos.permission.can(req, 'upload-attachment')) {
-              throw self.apos.error('forbidden');
-            }
             for (const $image of $$images) {
               const src = $image.attr('src');
               const alt = $image.attr('alt') && self.apos.util.escapeHtml($image.attr('alt'));
               const url = new URL(src, input.import.baseUrl || self.apos.baseUrl);
-              const res = await self.fetchImportImage(url, allowedHostnames);
+              if (!self.isImageImportHostnameAllowed(url, allowedHostnames)) {
+                throw self.apos.error(
+                  'forbidden',
+                  `Refusing to import image from disallowed hostname "${url.hostname}". Add it to the \`imageImportAllowedHostnames\` option of the \`@apostrophecms/rich-text-widget\` module to allow it.`
+                );
+              }
+              const res = await fetch(url);
               if (res.status >= 400) {
                 self.apos.util.warn(`Error ${res.status} while importing ${src}, ignoring image`);
                 continue;

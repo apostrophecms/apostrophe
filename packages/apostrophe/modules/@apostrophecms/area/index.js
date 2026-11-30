@@ -275,6 +275,11 @@ module.exports = {
       // failing to validate the widget results in an `invalid` error
       // being thrown.
       async validateWidgetRequest(req, forLivePreview = false) {
+        // These routes serve the editing UI, and sanitizing a widget can
+        // be expensive (e.g. rich text image import)
+        if (!self.apos.permission.can(req, 'view-draft')) {
+          throw self.apos.error('forbidden');
+        }
         let widget = typeof req.body.widget === 'object' ? req.body.widget : {};
         const areaFieldId = self.apos.launder.string(req.body.areaFieldId);
         const type = self.apos.launder.string(req.body.type);
