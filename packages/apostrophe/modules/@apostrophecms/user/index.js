@@ -218,26 +218,27 @@ module.exports = {
           }
         },
         async invalidatePriorLogins(req, doc, options) {
-          // Invalidate prior login sessions and bearer tokens if the
-          // password field changes. When users change their own password,
-          // the session or bearer token making the change stays valid.
+          // Invalidate prior login sessions and bearer tokens if the password
+          // field changes. When users change their own password, the session
+          // or bearer token used to make the change survives, but all others
+          // are invalidated.
           if (!(doc._id && doc._passwordUpdated)) {
             return;
           }
+          const isSelf = req.user && (req.user._id === doc._id);
           const now = Date.now();
-          const ownChange = req.user && (req.user._id === doc._id);
-          // Invalidate old sessions
           doc.loginInvalidBefore = now;
-          if (ownChange && req.user._viaSession) {
+          if (isSelf && req.user._viaSession && req.session) {
+            // Equal timestamps are honored by the middleware
             req.session.loginAt = now;
           }
-          // Just delete old bearer tokens
-          return self.apos.login.bearerTokens.removeMany({
-            userId: doc._id,
-            ...(ownChange && !req.user._viaSession && req.token && {
-              _id: { $ne: req.token }
-            })
-          });
+          const criteria = {
+            userId: doc._id
+          };
+          if (isSelf && req.token) {
+            criteria._id = { $ne: req.token };
+          }
+          return self.apos.login.bearerTokens.removeMany(criteria);
         }
       },
       // Reflect email and username changes in the safe after deduplicating in
