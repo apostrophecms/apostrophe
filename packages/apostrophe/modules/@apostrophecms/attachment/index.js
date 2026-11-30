@@ -2,8 +2,7 @@ const _ = require('lodash');
 const path = require('path');
 const fs = require('fs');
 const Promise = require('bluebird');
-const createDOMPurify = require('dompurify');
-const { JSDOM } = require('jsdom');
+const { Worker } = require('node:worker_threads');
 
 module.exports = {
   options: {
@@ -577,34 +576,39 @@ module.exports = {
       // exception thrown and treating that as an invalid file but there is no
       // guarantee that invalid SVG files will be detected or cleaned up, only
       // XSS attacks.
+      //
+      // A small SVG can take gigabytes of memory or minutes to parse, so
+      // sanitization runs in a worker thread and throws if it exceeds
+      // `svgSanitizationLimits.memory` (megabytes, default 512) or
+      // `svgSanitizationLimits.time` (milliseconds, default 30000).
       async sanitizeSvg(path) {
-        const readFile = require('util').promisify(fs.readFile);
-        const writeFile = require('util').promisify(fs.writeFile);
-        const window = new JSDOM('').window;
-        const DOMPurify = createDOMPurify(window);
-        DOMPurify.addHook('afterSanitizeAttributes', node => {
-          if (!node.hasAttribute('xlink:href')) {
-            return;
-          }
-          const href = node.getAttribute('xlink:href');
-          if (href.startsWith('#')) {
-            return;
-          }
-          // Design tools embed bitmaps as <image xlink:href="data:...">.
-          // Raster image data cannot run script, so keep it (#4006)
-          if (
-            (node.nodeName.toLowerCase() === 'image') &&
-            /^data:image\/(png|jpeg|gif|webp);base64,[a-z0-9+/=\s]*$/i.test(href)
-          ) {
-            return;
-          }
-          node.remove();
+        const limits = self.options.svgSanitizationLimits || {};
+        const dirty = await fs.promises.readFile(path, 'utf8');
+        const clean = await new Promise((resolve, reject) => {
+          const worker = new Worker(require('path').join(__dirname, 'lib/sanitize-svg-worker.js'), {
+            workerData: dirty,
+            resourceLimits: {
+              maxOldGenerationSizeMb: limits.memory || 512
+            }
+          });
+          const timeout = setTimeout(() => {
+            worker.terminate();
+            reject(new Error('SVG sanitization took too long'));
+          }, limits.time || 30000);
+          worker.once('message', result => {
+            clearTimeout(timeout);
+            resolve(result);
+          });
+          worker.once('error', e => {
+            clearTimeout(timeout);
+            reject(e);
+          });
+          worker.once('exit', () => {
+            clearTimeout(timeout);
+            reject(new Error('SVG sanitization failed'));
+          });
         });
-        const dirty = await readFile(path);
-        const clean = DOMPurify.sanitize(dirty, {
-          ADD_TAGS: [ 'use' ]
-        });
-        return writeFile(path, clean);
+        return fs.promises.writeFile(path, clean);
       },
       getFileGroup(extension) {
         return _.find(self.fileGroups, function (group) {
