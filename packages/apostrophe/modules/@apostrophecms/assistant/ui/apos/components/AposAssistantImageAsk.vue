@@ -196,8 +196,10 @@ const picked = computed(() => candidates.value
 const sending = computed(() => store.isPending(props.chatId, 'answer') ||
   store.isPending(props.chatId, 'stop'));
 
-// A new round starts unpicked; an answer the server refused comes back
-watch(() => [ props.ask.callId, props.ask.payload.round ], () => {
+// A new round starts unpicked; an answer the server refused comes back.
+// Two sources, compared one by one: the same ask delivered again keeps
+// the pick
+watch([ () => props.ask.callId, () => props.ask.payload.round ], () => {
   const given = store.takeRefusedAnswer(props.ask.callId);
   candidateId.value = candidates.value.some(each => each._id === given?.candidate)
     ? given.candidate
