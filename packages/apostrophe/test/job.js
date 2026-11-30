@@ -680,7 +680,7 @@ describe('Job module', function() {
 
       assert.equal(job.userId, undefined);
       const fetched = await apos.http.get(`${jobModule.action}/${jobId}`, {
-        jar: editorJar
+        jar
       });
       assert.equal(fetched._id, jobId);
     });
