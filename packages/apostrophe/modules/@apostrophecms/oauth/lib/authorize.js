@@ -313,9 +313,16 @@ module.exports = (self) => {
     },
 
     // Issues a one-time code for an approved request. Only its hash is
-    // stored. Returns the code
+    // stored. Returns the code. A DCR client is kept for as long as the
+    // connection the code starts may last (see lib/clients.js)
     async createCode(user, request) {
       const code = crypto.randomBytes(32).toString('base64url');
+      const createdAt = new Date();
+      // Counted from the approval, as in exchangeCode
+      await self.keepClient(
+        request.clientId,
+        new Date(createdAt.getTime() + (self.options.connectionLifetime * 1000))
+      );
       await self.codes.insertOne({
         _id: self.hashSecret(code),
         userId: user._id,
@@ -326,8 +333,8 @@ module.exports = (self) => {
         scope: request.scope,
         resource: request.resource,
         codeChallenge: request.codeChallenge,
-        createdAt: new Date(),
-        expiresAt: new Date(Date.now() + LIFETIME_MS)
+        createdAt,
+        expiresAt: new Date(createdAt.getTime() + LIFETIME_MS)
       });
       return code;
     },

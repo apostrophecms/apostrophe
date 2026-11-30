@@ -44,7 +44,22 @@ module.exports = {
     // In seconds. How long a connection lasts from the moment the user
     // approves it, however often the tool is used. After that the user must
     // approve again. This is the refresh token's lifetime
-    connectionLifetime: 30 * 24 * 60 * 60
+    connectionLifetime: 30 * 24 * 60 * 60,
+    // How many clients one address may register (DCR) per `perMinutes`.
+    // Anyone may register, so this keeps a script from filling the clients
+    // collection. The address is `req.ip`, an IPv6 one counted by its /64:
+    // behind a proxy, set the express module's `trustProxy` option, or
+    // every client shares the proxy's address and its allowance. `false`
+    // turns the limit off
+    registrationThrottle: {
+      allowedRegistrations: 20,
+      perMinutes: 60
+    },
+    // How many registered clients (DCR) may wait for a user's approval at
+    // once. Past it, registering is refused until some expire, a day after
+    // registering. Far above normal use: it only stops registrations from
+    // many addresses filling the clients collection. `false` turns it off
+    maxUnapprovedClients: 10000
   },
   init(self) {
     self.validateOptions();
@@ -187,6 +202,8 @@ module.exports = {
         // DCR (RFC 7591)
         register: self.whenEnabled(async (req, res) => {
           try {
+            await self.checkRegistrationRate(req.ip);
+            await self.checkUnapprovedClients(req);
             const registration = await self.registerClient(req.body);
             self.logInfo(req, 'client-registered', {
               clientId: registration.client_id,
@@ -258,6 +275,25 @@ module.exports = {
           if (!Number.isInteger(value) || (value <= 0)) {
             throw new Error(`The "@apostrophecms/oauth" module's ${name} option must be a whole number of seconds, greater than 0.`);
           }
+        }
+        const throttle = self.options.registrationThrottle;
+        if (throttle !== false) {
+          const valid = throttle && (typeof throttle === 'object') &&
+            [ 'allowedRegistrations', 'perMinutes' ]
+              .every(name => Number.isInteger(throttle[name]) && (throttle[name] > 0));
+          if (!valid) {
+            throw new Error(
+              'The "@apostrophecms/oauth" module\'s registrationThrottle option must be false, or ' +
+              '{ allowedRegistrations, perMinutes } with whole numbers greater than 0.'
+            );
+          }
+        }
+        const max = self.options.maxUnapprovedClients;
+        if ((max !== false) && (!Number.isInteger(max) || (max <= 0))) {
+          throw new Error(
+            'The "@apostrophecms/oauth" module\'s maxUnapprovedClients option must be false, ' +
+            'or a whole number greater than 0.'
+          );
         }
         if (self.options.accessTokenLifetime > self.options.connectionLifetime) {
           throw new Error(
