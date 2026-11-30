@@ -764,6 +764,16 @@ module.exports = {
         });
       },
 
+      // True when an error response to `req` should be JSON: for every
+      // client but a browser navigating. That is the API, the external front
+      // (which forwards the browser's own Accept header), and any request
+      // whose Accept header does not put HTML first.
+      wantsJson(req) {
+        return req.path.startsWith('/api/v1/') ||
+          Boolean(req.aposExternalFront) ||
+          (req.accepts([ 'json', 'html' ]) !== 'html');
+      },
+
       // Log the error as a `request-error` event and answer the request.
       // A client that went away while its body was being read is `debug`,
       // any other client error `warn`, everything else `error` with the
@@ -799,13 +809,7 @@ module.exports = {
         // A message the error marks as safe for the client, as body-parser
         // does for its own.
         const message = err.expose ? err.message : undefined;
-        // JSON for every client but a browser navigating: the API, the
-        // external front (which forwards the browser's own Accept header),
-        // and any request whose Accept header does not put HTML first.
-        const wantsJson = req.path.startsWith('/api/v1/') ||
-          req.aposExternalFront ||
-          (req.accepts([ 'json', 'html' ]) !== 'html');
-        if (wantsJson) {
+        if (self.wantsJson(req)) {
           return res.send({
             name: 'error',
             ...(message && { message })

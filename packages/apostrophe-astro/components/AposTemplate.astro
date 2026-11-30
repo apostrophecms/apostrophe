@@ -4,16 +4,10 @@ import { templates } from 'apostrophe-astro-config/doctypes';
 const { aposData, ...props } = Astro.props;
 
 // Handle connection and authentication errors
-if (aposData.errorFetchingPage || aposData.page?.type === 'apos-fetch-error') {
-  // Connection refused error
-  if (aposData.errorFetchingPage?.code === 'ECONNREFUSED') {
-    throw new Error(
-      'Unable to connect to Apostrophe CMS server. ' +
-      'Please ensure the Apostrophe server is running and try again.'
-    );
-  }
-
-  // Header key mismatch error
+const fetchError = Boolean(aposData.errorFetchingPage) ||
+  aposData.page?.type === 'apos-fetch-error';
+if (fetchError) {
+  // Header key mismatch error: a setup mistake, always reported
   if (aposData.errorFetchingPage instanceof SyntaxError &&
       aposData.errorFetchingPage.message.includes('forbidden')) {
     throw new Error(
@@ -22,18 +16,35 @@ if (aposData.errorFetchingPage || aposData.page?.type === 'apos-fetch-error') {
     );
   }
 
-  // Generic fetch error
-  throw new Error(
-    'Error fetching page from Apostrophe CMS: ' +
-    (aposData.errorFetchingPage?.message || 'Unknown error')
-  );
+  // Without a project template for it, the error itself is the page
+  if (!templates['apos-fetch-error']) {
+    // Connection refused error
+    if (aposData.errorFetchingPage?.code === 'ECONNREFUSED') {
+      throw new Error(
+        'Unable to connect to Apostrophe CMS server. ' +
+        'Please ensure the Apostrophe server is running and try again.'
+      );
+    }
+
+    // Generic fetch error. A connection error says only its code: its message
+    // names the backend's address, which is in the log
+    const code = aposData.errorFetchingPage?.code;
+    throw new Error(
+      'Error fetching page from Apostrophe CMS: ' +
+      ((typeof code === 'string' && code) ||
+        aposData.errorFetchingPage?.message ||
+        'Unknown error')
+    );
+  }
 }
 
-
-const Template = templates[aposData.template]
-  || templates[aposData.template?.replace(':page', '')]
-  || templates[aposData.module]
-  || templates['apos-no-template'];
+const Template = fetchError
+  ? templates['apos-fetch-error']
+  : templates[aposData.template]
+    || templates[aposData.template?.replace(':page', '')]
+    || templates[aposData.module]
+    || (aposData.forbidden && templates['@apostrophecms/page:notFound'])
+    || templates['apos-no-template'];
 
 ---
 { Template && <Template {aposData} {...props} /> }
