@@ -50,8 +50,8 @@ describe('Assistant: following a request', function () {
           }
         },
         '@apostrophecms/assistant': {
+          enabled: true,
           options: {
-            enabled: true,
             titleEffort: 'none'
           }
         },

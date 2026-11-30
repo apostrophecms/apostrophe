@@ -62,7 +62,7 @@ module.exports = (self) => {
 
   function checkActive() {
     if (!self.active) {
-      throw new Error('The assistant is not enabled, or the AI engine is not active.');
+      throw new Error('The AI engine is not active.');
     }
   }
 
