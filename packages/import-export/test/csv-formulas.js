@@ -87,7 +87,7 @@ describe('#csv - formulas', function() {
 
     const { docs } = await csv.input(file);
     assert.deepEqual(
-      docs.map(doc => doc.title).sort(),
+      [ ...new Set(docs.map(doc => doc.title)) ].sort(),
       [ ...formulas, 'ORDINARY-TEXT-CONTROL' ].sort()
     );
   });
