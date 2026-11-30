@@ -28,6 +28,17 @@ describe('@apostrophecms/redirect', function () {
     await apos.doc.db.deleteMany({ type: '@apostrophecms/redirect' });
   });
 
+  it('requires the admin role to create or publish redirects by default', function() {
+    const editorReq = apos.task.getReq({ role: 'editor' });
+    const adminReq = apos.task.getReq({ role: 'admin' });
+    const type = '@apostrophecms/redirect';
+
+    assert.equal(apos.permission.can(editorReq, 'create', type, 'draft'), false);
+    assert.equal(apos.permission.can(editorReq, 'publish', type), false);
+    assert.equal(apos.permission.can(adminReq, 'create', type, 'draft'), true);
+    assert.equal(apos.permission.can(adminReq, 'publish', type), true);
+  });
+
   it('should allow to redirect to external URLs', async function() {
     const req = apos.task.getReq();
     const instance = redirectModule.newInstance();
