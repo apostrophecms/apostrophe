@@ -369,12 +369,20 @@ module.exports = function(options) {
     }
 
     // Only digits may appear between the separators. Anything else, such as
-    // a word or an ISO 8601 date and time, is left to the Date parser below
+    // a word, is left to the Date parser below
     function numeric(separator) {
       return date.split(separator).every(component => component.match(/^\d+$/));
     }
 
+    // A full ISO 8601 date and time, as stored by `dateAndTime` schema fields.
+    // The whole string must match, so `2022-05-09Tgarbage` is not one
+    const isoDateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/;
+
     if (typeof (date) === 'string') {
+      if (isoDateTime.test(date)) {
+        // Returned unchanged, time included, as long as it is a real date
+        return isNaN(new Date(date).getTime()) ? returnDefault() : date;
+      }
       if (date.match(/\//) && numeric('/')) {
         components = date.split('/');
         if (components.length === 2) {

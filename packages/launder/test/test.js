@@ -594,8 +594,18 @@ describe('launder', function() {
       assert.strictEqual(launder.date('a/b', null), null);
       assert.strictEqual(launder.date('a/b/c', null), null);
     });
-    it('should accept an ISO 8601 date and time', function() {
-      assert.strictEqual(launder.date('2015-02-19T10:30:00'), '2015-02-19');
+    it('should return an ISO 8601 date and time unchanged', function() {
+      assert.strictEqual(launder.date('2015-02-19T10:30:00'), '2015-02-19T10:30:00');
+      assert.strictEqual(launder.date('2015-02-19T10:30'), '2015-02-19T10:30');
+      assert.strictEqual(launder.date('2015-02-19T10:30:00.000Z'), '2015-02-19T10:30:00.000Z');
+      assert.strictEqual(launder.date('2015-02-19T10:30:00+05:00'), '2015-02-19T10:30:00+05:00');
+    });
+    it('should return the default for an ISO 8601 date and time that is not a real date', function() {
+      assert.strictEqual(launder.date('2022-13-45T99:99:00Z', null), null);
+      assert.strictEqual(launder.date('2022-13-45T99:99:00Z', '1989-12-13'), '1989-12-13');
+    });
+    it('should return the default for a date followed by something that is not a time', function() {
+      assert.strictEqual(launder.date('2022-05-09Tgarbage', null), null);
     });
     it('should sanitize the given date rather than `now` when `now` is passed', function() {
       const now = new Date(2020, 5, 15);
