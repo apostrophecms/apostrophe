@@ -433,14 +433,40 @@ describe('Job module', function() {
       );
     });
 
-    it('getOne: a job without userId keeps the legacy access rule', async function() {
+    it('getOne: a job without userId is visible to admins only', async function() {
       const job = await jobModule.start({});
+      const route = `${jobModule.action}/${job._id}`;
 
-      const fetched = await apos.http.get(`${jobModule.action}/${job._id}`, {
-        jar: editorJar
-      });
-
+      const fetched = await apos.http.get(route, { jar });
       assert.equal(fetched._id, job._id);
+
+      await assert.rejects(
+        apos.http.get(route, { jar: editorJar }),
+        { status: 404 }
+      );
+    });
+
+    it('cancel route: a job without userId can be canceled by admins only', async function() {
+      const job = await jobModule.start({});
+      const route = `${jobModule.action}/${job._id}/cancel`;
+
+      await assert.rejects(
+        apos.http.post(route, {
+          jar: editorJar,
+          body: {}
+        }),
+        { status: 404 }
+      );
+      const untouched = await jobModule.db.findOne({ _id: job._id });
+      assert.equal(untouched.cancelRequested, false);
+
+      await apos.http.post(route, {
+        jar,
+        body: {}
+      });
+      const found = await jobModule.db.findOne({ _id: job._id });
+
+      assert.equal(found.cancelRequested, true);
     });
 
     it('cancel route: the owner can request cancellation, others cannot', async function() {
