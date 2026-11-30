@@ -108,6 +108,18 @@ describe('Host header in the base URL fallback', function() {
     assert.doesNotMatch(response.body, /INTERNAL_SECRET/);
   });
 
+  it('should not let a well-formed Host header choose the pretty file URL upstream', async function() {
+    for (const env of [ 'development', 'production' ]) {
+      process.env.NODE_ENV = env;
+      const response = await rawGet(apos, prettyUrl(), {
+        Host: `127.0.0.1:${internalPort}`
+      });
+      assert.deepEqual(internalRequests, [], `in ${env}`);
+      assert.equal(response.status, 200, `in ${env}`);
+      assert.equal(response.body, attachmentData, `in ${env}`);
+    }
+  });
+
   it('should not put a Host header path or query in the base URL (development)', async function() {
     process.env.NODE_ENV = 'development';
     for (const host of [
