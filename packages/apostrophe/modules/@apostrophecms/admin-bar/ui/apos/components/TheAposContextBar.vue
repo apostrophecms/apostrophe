@@ -59,7 +59,6 @@ import AposAdvisoryLockMixin from 'Modules/@apostrophecms/ui/mixins/AposAdvisory
 import { useModalStore } from 'Modules/@apostrophecms/ui/stores/modal';
 import { useWidgetStore } from 'Modules/@apostrophecms/ui/stores/widget';
 import { isWithoutHistory } from 'Modules/@apostrophecms/admin-bar/lib/history.js';
-import { isPageResponse } from 'Modules/@apostrophecms/admin-bar/lib/refresh.js';
 import { replay, html } from 'Modules/@apostrophecms/rich-text-widget/lib/context-history.js';
 import * as editorRegistry from 'Modules/@apostrophecms/rich-text-widget/lib/editor-registry.js';
 import { useContextOperationsStore } from 'Modules/@apostrophecms/ui/stores/contextOperations.js';
@@ -925,25 +924,21 @@ export default {
       };
 
       if (doc._url) {
-        const response = await apos.http.get(doc._url, {
+        const html = await apos.http.get(doc._url, {
           qs,
           headers: {
             'Cache-Control': 'no-cache'
           },
           draft: true,
           busy: true,
-          prefix: false,
-          fullResponse: true
+          prefix: false
         });
-        if (!isPageResponse(response, window.location.origin)) {
-          return;
-        }
         // See Changes shows the page read only. The outer element, so that
         // it survives a switch of the breakpoint preview, which moves the
         // page in and out of its own body
         document.querySelector('[data-apos-refreshable]')
           .toggleAttribute('data-apos-read-only', this.seeChanges);
-        refreshable.innerHTML = response.body;
+        refreshable.innerHTML = html;
       }
 
       if (this.editMode && !this.seeChanges && (!this.original)) {
