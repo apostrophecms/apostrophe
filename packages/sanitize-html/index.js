@@ -309,9 +309,13 @@ function sanitizeHtml(html, options, _fallback) {
   // much earlier. `rawTextEnd` is the source offset where the browser ends the
   // <noscript> being discarded, and `skipRawText` is set while htmlparser2 has
   // already closed it but the browser has not, so that we keep discarding
-  // until we reach that offset (GHSA-x3q4-9hxx-gx8m).
+  // until we reach that offset (GHSA-x3q4-9hxx-gx8m). In recursiveEscape
+  // mode, `rawTextFrame` is the escaped <noscript> whose browser end is
+  // `rawTextEnd`; if htmlparser2 closes it early, the rest of its browser raw
+  // text is escaped as text (GHSA-8mgp-5mfc-m69w).
   let rawTextEnd;
   let skipRawText;
+  let rawTextFrame;
   let addedText = false;
 
   initializeState();
@@ -383,6 +387,13 @@ function sanitizeHtml(html, options, _fallback) {
               rawTextEnd = findRawTextEnd('noscript', parser.endIndex + 1);
             }
           }
+        } else if (
+          options.disallowedTagsMode === 'recursiveEscape' &&
+          rawTextEnd === null &&
+          frame.tag.toLowerCase() === 'noscript'
+        ) {
+          rawTextEnd = findRawTextEnd('noscript', parser.endIndex + 1);
+          rawTextFrame = frame;
         }
       }
       depth++;
@@ -793,6 +804,17 @@ function sanitizeHtml(html, options, _fallback) {
       }
 
       updateRawTextRegion();
+      if (
+        rawTextFrame && !skipRawText &&
+        stack[stack.length - 1] === rawTextFrame && rawTextFrame.tag === name
+      ) {
+        // htmlparser2 is closing the escaped <noscript> implicitly before the
+        // browser would. The browser keeps the rest of it as text, so escape
+        // it as text and skip parsing it.
+        const escaped = escapeHtml(html.substring(parser.startIndex, rawTextEnd), false);
+        result += options.textFilter ? options.textFilter(escaped, name) : escaped;
+        skipRawText = true;
+      }
       if (skipRawText) {
         // Still inside the browser's raw text: only close elements that were
         // opened before the discarded region, so the output stays balanced.
@@ -826,6 +848,9 @@ function sanitizeHtml(html, options, _fallback) {
         // Push to stack, so that it will be used in future closing tags.
         stack.push(frame);
         return;
+      }
+      if (frame === rawTextFrame) {
+        rawTextFrame = null;
       }
 
       skipText = options.enforceHtmlBoundary ? name === 'html' : false;
@@ -915,6 +940,7 @@ function sanitizeHtml(html, options, _fallback) {
     skipTextDepth = 0;
     rawTextEnd = null;
     skipRawText = false;
+    rawTextFrame = null;
   }
 
   // Leave the raw text region once the parser reaches the offset where the
@@ -923,6 +949,7 @@ function sanitizeHtml(html, options, _fallback) {
     if (rawTextEnd !== null && parser.startIndex >= rawTextEnd) {
       rawTextEnd = null;
       skipRawText = false;
+      rawTextFrame = null;
     }
   }
 
