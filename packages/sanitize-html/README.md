@@ -810,6 +810,8 @@ nestingLimit: 6
 
 This will prevent the user from nesting tags more than 6 levels deep. Tags deeper than that are stripped out exactly as if they were disallowed. Note that this means text is preserved in the usual ways where appropriate.
 
+Independently of `nestingLimit`, sanitize-html stops parsing when more than 1000 elements are open at once in the input, to keep the time spent on crafted markup proportional to its length. The rest of the input is discarded and the elements still open are closed.
+
 ### Routing warnings to your own logger
 
 sanitize-html writes its own diagnostics - the vulnerable tag notice above, and the style parsing notice in the browser - to the console. If your application has a logging pipeline of its own, pass any console-shaped object as the `logger` option and they are delivered to it instead:
