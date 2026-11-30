@@ -45,9 +45,9 @@ module.exports = function (self) {
       const insertedAttachmentIds = [];
 
       try {
-        // Find any file field submissions and insert the files as attachments
-        for (const [ field, value ] of Object.entries(input)) {
-          if (value === 'files-pending') {
+        // Insert the files of each file field of the form as attachments
+        for (const field of new Set(self.getFileFieldNames(form))) {
+          if (input[field] === 'files-pending') {
             try {
               input[field] = await self.insertFieldFiles(req, field, req.files);
               insertedAttachmentIds.push(...input[field]);
@@ -179,8 +179,11 @@ module.exports = function (self) {
         }
       }
     },
+    // True if `str` is the name of a file uploaded for the field `name`,
+    // i.e. `name` followed by `-` and a number
     matchesName(str, name) {
-      return str.startsWith(name) && str.match(/.+-\d+$/);
+      const matches = str.match(/^(.+)-\d+$/);
+      return Boolean(matches) && (matches[1] === name);
     },
     trackConditionals(conditionals = Object.create(null), widget) {
       const conditionName = widget.conditionName;
