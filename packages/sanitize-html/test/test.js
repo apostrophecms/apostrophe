@@ -3360,5 +3360,41 @@ describe('sanitizeHtml', function() {
         '<div><p>after</p></div>'
       );
     });
+
+    describe('with disallowedTagsMode: recursiveEscape', function() {
+      const escapeOptions = {
+        allowedTags: [ 'div', 'img', 'p' ],
+        allowedAttributes: { img: [ 'src' ] },
+        disallowedTagsMode: 'recursiveEscape'
+      };
+
+      it('should escape noscript content after an implied close of the noscript', function() {
+        assert.strictEqual(
+          sanitizeHtml('<div><noscript></div><img src="http://example.invalid/x.png"></noscript>', escapeOptions),
+          '<div>&lt;noscript&gt;&lt;/div&gt;&lt;img src="http://example.invalid/x.png"&gt;</div>'
+        );
+      });
+
+      it('should escape noscript content when the noscript is inside another escaped element', function() {
+        assert.strictEqual(
+          sanitizeHtml('<div><span><noscript></div><img src="http://example.invalid/x.png"></noscript>', escapeOptions),
+          '<div>&lt;span&gt;&lt;noscript&gt;&lt;/div&gt;&lt;img src="http://example.invalid/x.png"&gt;</div>'
+        );
+      });
+
+      it('should resume normal output after the real noscript end tag', function() {
+        assert.strictEqual(
+          sanitizeHtml('<div><noscript></div><img src="x"></noscript><p>after</p>', escapeOptions),
+          '<div>&lt;noscript&gt;&lt;/div&gt;&lt;img src="x"&gt;</div><p>after</p>'
+        );
+      });
+
+      it('should still escape a well-formed noscript the usual way', function() {
+        assert.strictEqual(
+          sanitizeHtml('<div><noscript><img src="x"></noscript></div><p>after</p>', escapeOptions),
+          '<div>&lt;noscript&gt;&lt;img src="x" /&gt;&lt;/noscript&gt;</div><p>after</p>'
+        );
+      });
+    });
   });
 });
