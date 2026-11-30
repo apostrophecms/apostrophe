@@ -313,24 +313,24 @@ describe('oembetter allowlist after redirects and discovery', function() {
   it('rejects a redirect to a domain not on the allowlist', async function() {
     const result = await fetch('/redirect-away');
     assert(result.err);
-    assert(!result.response);
+    assert.match(result.err.message, /not in an allowed domain/);
   });
 
   it('rejects a discovery link to a domain not on the allowlist', async function() {
     const result = await fetch('/discovery-away');
     assert(result.err);
-    assert(!result.response);
+    assert.match(result.err.message, /not in an allowed domain/);
   });
 
   it('rejects an oembed endpoint redirect to a domain not on the allowlist', async function() {
     const result = await fetch('/discovery-redirect-away');
     assert(result.err);
-    assert(!result.response);
+    assert.match(result.err.message, /not in an allowed domain/);
   });
 
   it('rejects a canonical URL on a domain not on the allowlist', async function() {
     const result = await fetch('/canonical-away');
     assert(result.err);
-    assert(!result.response);
+    assert.match(result.err.message, /not in an allowed domain/);
   });
 });
