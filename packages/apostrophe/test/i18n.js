@@ -907,8 +907,8 @@ describe('match locale', function() {
                     url: req.url
                   };
                 }
-              },
-            }
+              }
+            };
           }
         }
       }
