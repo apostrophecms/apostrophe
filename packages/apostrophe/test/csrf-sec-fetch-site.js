@@ -111,32 +111,6 @@ describe('CSRF protection against same-site, cross-origin requests', function() 
     }
   });
 
-  it('rejects an unsafe request from another origin without Sec-Fetch-Site', async function() {
-    // Browsers only send Sec-Fetch-Site to secure origins, so plain HTTP
-    // sites only see the Origin header
-    assert.strictEqual(await postStatus('/api/v1/csrf-test/action', {
-      origin: 'http://evil.example.com'
-    }), 403);
-  });
-
-  it('rejects an unsafe request from an opaque origin without Sec-Fetch-Site', async function() {
-    assert.strictEqual(await postStatus('/api/v1/csrf-test/action', {
-      origin: 'null'
-    }), 403);
-  });
-
-  it('accepts a same-origin unsafe request without Sec-Fetch-Site', async function() {
-    assert.strictEqual(await postStatus('/api/v1/csrf-test/action', {
-      origin: apos.http.getBase()
-    }), 200);
-  });
-
-  it('accepts an unsafe request from an allowed origin without Sec-Fetch-Site', async function() {
-    assert.strictEqual(await postStatus('/api/v1/csrf-test/action', {
-      origin: 'https://www.example.com'
-    }), 200);
-  });
-
   it('honors csrfExceptions for same-site requests', async function() {
     assert.strictEqual(await postStatus('/api/v1/csrf-test/excepted', {
       'sec-fetch-site': 'same-site',

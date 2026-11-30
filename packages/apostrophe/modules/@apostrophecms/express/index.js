@@ -120,9 +120,7 @@
 //
 // Same-site but cross-origin requests, such as those from a sibling
 // subdomain, are also rejected when the browser identifies them
-// via the `Sec-Fetch-Site` header, or, where browsers do not send it
-// (plain HTTP), via an `Origin` header whose hostname matches neither the
-// request nor `baseUrl`. If a separate frontend on another
+// via the `Sec-Fetch-Site` header. If a separate frontend on another
 // origin of the same site legitimately makes unsafe requests with the
 // user's cookies, list its origin in the `allowedOrigins` subproperty:
 //
@@ -736,7 +734,7 @@ module.exports = {
           // That does not hold for a cross-origin page on the same site, such
           // as a sibling subdomain, so also reject requests the browser
           // reports as coming from another origin. Non-browser clients
-          // send neither Sec-Fetch-Site nor Origin.
+          // do not send Sec-Fetch-Site.
           if (
             (req.cookies[self.apos.csrfCookieName] !== 'csrf') ||
             self.isCrossOriginRequest(req)
@@ -751,35 +749,15 @@ module.exports = {
         return next();
       },
 
-      // True if `req` was made by a page on another origin, other than an
-      // origin listed in the `allowedOrigins` subproperty of the `csrf`
-      // option. Browsers only send `Sec-Fetch-Site` to secure origins, so
-      // without it, the `Origin` header is compared to our own. Non-browser
-      // clients send neither.
+      // True if the browser reports, via the `Sec-Fetch-Site` header, that
+      // `req` was made by a page on another origin, other than an origin
+      // listed in the `allowedOrigins` subproperty of the `csrf` option.
+      // Non-browser clients do not send `Sec-Fetch-Site`.
 
       isCrossOriginRequest(req) {
         const site = req.headers['sec-fetch-site'];
-        const origin = req.headers.origin;
-        const crossOrigin = site
-          ? ((site === 'same-site') || (site === 'cross-site'))
-          : ((origin !== undefined) && !self.isOwnOrigin(req, origin));
-        return crossOrigin && !self.csrfAllowedOrigins.includes(origin);
-      },
-
-      // True if the `origin` header value names the host of this request
-      // (as seen through `trustProxy`, if enabled) or of `baseUrl`. Ports and
-      // protocols are not compared, as proxies may change them.
-      isOwnOrigin(req, origin) {
-        let hostname;
-        try {
-          ({ hostname } = new URL(origin));
-        } catch (e) {
-          // Such as "null", sent for opaque origins
-          return false;
-        }
-        const baseUrl = self.apos.baseUrl && new URL(self.apos.baseUrl);
-        return (hostname === req.hostname) ||
-          Boolean(baseUrl && (hostname === baseUrl.hostname));
+        return ((site === 'same-site') || (site === 'cross-site')) &&
+          !self.csrfAllowedOrigins.includes(req.headers.origin);
       },
 
       // The last middleware: Express hands it whatever a middleware or route
