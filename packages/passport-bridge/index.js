@@ -74,6 +74,12 @@ module.exports = {
 
           // Are there strategies requiring no options? Probably not, but maybe...
           spec.options = spec.options || {};
+          // OAuth 2.0 strategies must verify the "state" parameter so that a
+          // callback is only accepted in the browser that started the login
+          // or connection. Developers may still explicitly set it to false
+          if (spec.options.state === undefined) {
+            spec.options.state = true;
+          }
           const scope = spec.options.scope || spec?.authenticate?.scope;
           spec.options.scope = spec?.authenticate?.scope;
           spec.authenticate = spec.authenticate || {};

@@ -164,7 +164,8 @@ describe('@apostrophecms/passport-bridge: connecting accounts', function () {
 
   it('connects the identity the victim authorized in their own browser', async function () {
     const { jar, authorizationUrl } = await startConnecting();
-    const callback = await get(apos.url.build(bridge.getCallbackUrl(bridge.specs.oauth2, false), {
+    const callbackUrl = bridge.getCallbackUrl(bridge.specs.oauth2, false);
+    const callback = await get(apos.url.build(callbackUrl, {
       code: 'victim-code',
       state: authorizationUrl.searchParams.get('state')
     }), jar);

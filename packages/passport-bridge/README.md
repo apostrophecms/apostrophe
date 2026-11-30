@@ -95,6 +95,12 @@ export default {
 > `match` option. If you want to automatically create users in Apostrophe,
 > see [creating users on demand](#creating-users-on-demand) below.
 
+> The `state` option is set to `true` for every strategy unless you set it
+> yourself. OAuth 2.0 strategies such as `passport-oauth2` then verify that
+> each callback completes a login or connection started in the same browser,
+> which prevents cross-site request forgery. Do not set `state: false` unless
+> your strategy protects the callback in some other way.
+
 ### Working with passport strategies that expect different arguments to the `verify` callback
 
 All passport strategies expect us to provide a `verify` callback. By default, `@apostrophecms/passport-bridge` passes its `findOrCreateUser` function as the `verify` callback, which works for many strategies including `passport-oauth2`, `passport-github2` and `passport-gitlab2`. For other strategies, you can pass an explicit `verify` option which will remap the strategy `verify` method to our `@apostrophecms/passport-bridge` `findOrCreateUser` method.
