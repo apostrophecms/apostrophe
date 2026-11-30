@@ -47,8 +47,8 @@ describe('Assistant: Global Styles', function () {
           }
         },
         '@apostrophecms/assistant': {
+          enabled: true,
           options: {
-            enabled: true,
             titleEffort: 'none'
           }
         },

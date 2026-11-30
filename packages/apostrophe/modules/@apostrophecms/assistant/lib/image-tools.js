@@ -42,9 +42,6 @@ const MODEL_ERRORS = {
 module.exports = (self) => {
   return {
     addImageTools() {
-      if (!self.options.enabled) {
-        return;
-      }
       self.addAskKind('images', {
         accept: self.acceptImagesAnswer,
         answered(req, request, ask, {

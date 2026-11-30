@@ -32,8 +32,8 @@ describe('Assistant: questions, confirmations, the plan and gates', function () 
           }
         },
         '@apostrophecms/assistant': {
+          enabled: true,
           options: {
-            enabled: true,
             titleEffort: 'none'
           }
         },

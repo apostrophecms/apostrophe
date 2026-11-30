@@ -37,8 +37,8 @@ describe('Assistant: chats and the run', function () {
           }
         },
         '@apostrophecms/assistant': {
+          enabled: true,
           options: {
-            enabled: true,
             effort: 'high',
             titleEffort: 'none'
           }

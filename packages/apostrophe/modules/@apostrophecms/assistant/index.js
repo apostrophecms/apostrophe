@@ -2,8 +2,13 @@
 // editor's chats with AI, each request run as one background job on the
 // harness's tools and guidance, through the `assistant` door.
 //
-// Off by default. Unless `enabled` is set and the AI engine is active, it
-// adds no routes, no halo and no browser data, and creates no collections.
+// Off by default: set `enabled: true` at the top level of its configuration,
+// next to `options`, to turn it on. Until then the module is not
+// instantiated at all, so `apos.aposAssistant` does not exist and none of
+// its browser code is built. Code that extends the assistant should `improve`
+// it, or check that `apos.aposAssistant` exists first. Even when enabled, it
+// adds no routes, no halo and no browser data, and creates no collections
+// unless the AI engine is active.
 //
 // A chat runs one request at a time; chats run in parallel. The browser tab
 // that sends a request owns it: only that browser tab answers the request's
@@ -17,9 +22,9 @@
 // read when the editor opens the step.
 
 module.exports = {
+  enabled: false,
   options: {
     alias: 'aposAssistant',
-    enabled: false,
     // effort: the effort route requests run on; the engine's default when
     //   unset
     // The effort route of the chat-title call; 'none' makes no model call
@@ -183,7 +188,7 @@ module.exports = {
         // After the AI engine's own activation, which comes first in the
         // module order
         async activate() {
-          if (!self.options.enabled || !self.apos.ai.active) {
+          if (!self.apos.ai.active) {
             return;
           }
           self.validateEffortOptions();
@@ -211,9 +216,6 @@ module.exports = {
     };
   },
   middleware(self) {
-    if (!self.options.enabled) {
-      return {};
-    }
     return {
       // Before the route reads it: an editor's save of fields the
       // assistant wrote into it (see lib/outside.js)
@@ -233,9 +235,6 @@ module.exports = {
     };
   },
   apiRoutes(self) {
-    if (!self.options.enabled) {
-      return {};
-    }
     return {
       get: {
         chat: route(async (req) => {
@@ -457,9 +456,6 @@ module.exports = {
     }
   },
   routes(self) {
-    if (!self.options.enabled) {
-      return {};
-    }
     return {
       get: {
         // A chat's file, for its owner only

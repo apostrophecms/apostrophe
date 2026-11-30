@@ -37,8 +37,8 @@ describe('Assistant: long chats', function () {
           }
         },
         '@apostrophecms/assistant': {
+          enabled: true,
           options: {
-            enabled: true,
             effort: 'high',
             titleEffort: 'none',
             contextLimit: 40000,

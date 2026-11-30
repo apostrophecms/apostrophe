@@ -11,11 +11,10 @@ module.exports = (self) => {
   return {
     validateOptions() {
       const {
-        enabled, maxSteps, delegationMaxSteps, screenWait, usageDisplay, modelDisplay,
+        maxSteps, delegationMaxSteps, screenWait, usageDisplay, modelDisplay,
         contextLimit, contextThreshold
       } = self.options;
       for (const [ name, value ] of Object.entries({
-        enabled,
         modelDisplay
       })) {
         if (typeof value !== 'boolean') {

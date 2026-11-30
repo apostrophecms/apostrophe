@@ -57,9 +57,6 @@ module.exports = (self) => {
   return {
     // Registers the tools; their handlers are below
     addAgentTools() {
-      if (!self.options.enabled) {
-        return;
-      }
       self.apos.ai.addTool({
         name: 'describe_images',
         label: 'apostrophe:aiToolDescribeImages',

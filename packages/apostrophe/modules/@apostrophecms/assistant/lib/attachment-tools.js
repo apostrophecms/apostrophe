@@ -24,9 +24,6 @@ const KIND_NAMES = {
 module.exports = (self) => {
   return {
     addAttachmentTools() {
-      if (!self.options.enabled) {
-        return;
-      }
       const attachment = {
         type: 'string',
         minLength: 1,

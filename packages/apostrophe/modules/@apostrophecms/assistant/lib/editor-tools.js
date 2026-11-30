@@ -26,9 +26,6 @@ module.exports = (self) => {
   return {
     // Registers the tools and the kinds of ask they suspend on
     addEditorTools() {
-      if (!self.options.enabled) {
-        return;
-      }
       self.addAskKind('question', {
         accept: self.acceptQuestionAnswer,
         answered: (req, request, ask, input) => self.requests.updateOne({
