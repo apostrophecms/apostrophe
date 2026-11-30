@@ -2,6 +2,13 @@ const fs = require('node:fs');
 const { stringify } = require('csv-stringify');
 const { parse } = require('csv-parse');
 
+// Spreadsheets evaluate a cell starting with one of these characters as a
+// formula. Such text is exported with a leading apostrophe, which spreadsheets
+// display as literal text. Text that already starts with apostrophes before one
+// of these characters gets one more, so that removing exactly one on import
+// always restores the original text.
+const formula = /^'*[=+\-@\t\r\uFF1D\uFF0B\uFF0D\uFF20]/;
+
 module.exports = {
   label: 'CSV',
   extension: '.csv',
@@ -17,6 +24,10 @@ module.exports = {
           cast(value, context) {
             if (context.header) {
               return value;
+            }
+
+            if (value.startsWith('\'') && formula.test(value.slice(1))) {
+              return value.slice(1);
             }
 
             try {
@@ -51,6 +62,9 @@ module.exports = {
       header: true,
       columns: getColumnsNames(docs),
       cast: {
+        string(value, context) {
+          return !context.header && formula.test(value) ? `'${value}` : value;
+        },
         date(value) {
           return value.toISOString();
         },
