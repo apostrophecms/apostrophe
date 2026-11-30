@@ -132,6 +132,12 @@ const VALID_HTML_ATTRIBUTE_NAME = /^[^\0\t\n\f\r /<=>]+$/;
 // (GHSA-c9rx-x947-fp3h).
 const MAX_IFRAME_FALLBACK_DEPTH = 8;
 
+// How many elements can be open at once. htmlparser2 does work proportional to
+// the number of open elements for each tag, so deeper markup could take time
+// quadratic in its length. Parsing stops there and the rest of the input is
+// discarded; no real document is nested this deeply (GHSA-c66r-83j7-mw2j).
+const MAX_PARSER_DEPTH = 1000;
+
 // `_fallback` is internal: it is set when re-sanitizing the fallback markup
 // of a discarded <iframe>, to carry the current nesting depth into the
 // recursive call.
@@ -313,11 +319,23 @@ function sanitizeHtml(html, options, _fallback) {
   let rawTextEnd;
   let skipRawText;
   let addedText = false;
+  // Number of elements the parser has open, and whether we stopped it
+  // because that number exceeded `MAX_PARSER_DEPTH`
+  let parserDepth = 0;
+  let parserStopped = false;
 
   initializeState();
 
-  const parser = new htmlparser.Parser({
+  const handlers = {
     onopentag: function(name, attribs) {
+      if (parserStopped) {
+        return;
+      }
+      if (++parserDepth > MAX_PARSER_DEPTH) {
+        parserStopped = true;
+        parser.pause();
+        return;
+      }
       if (options.onOpenTag) {
         options.onOpenTag(name, attribs);
       }
@@ -768,6 +786,10 @@ function sanitizeHtml(html, options, _fallback) {
       }
     },
     onclosetag: function(name, isImplied) {
+      if (parserStopped) {
+        return;
+      }
+      parserDepth--;
       if (options.onCloseTag) {
         options.onCloseTag(name, isImplied);
       }
@@ -867,11 +889,22 @@ function sanitizeHtml(html, options, _fallback) {
       }
       addedText = false;
     }
-  }, options.parser);
+  };
+  const parser = new htmlparser.Parser(handlers, options.parser);
   parser.write(html);
-  parser.end();
+  const stopped = parserStopped;
+  if (stopped) {
+    // Discard the rest of the input and close the elements still open, as
+    // the parser does at the end of the input
+    parserStopped = false;
+    while (stack.length) {
+      handlers.onclosetag(stack[stack.length - 1].tag, true);
+    }
+  } else {
+    parser.end();
+  }
 
-  if (options.disallowedTagsMode === 'escape' || options.disallowedTagsMode === 'recursiveEscape') {
+  if (!stopped && (options.disallowedTagsMode === 'escape' || options.disallowedTagsMode === 'recursiveEscape')) {
     const lastParsedIndex = parser.endIndex;
     if (lastParsedIndex != null && lastParsedIndex >= 0 &&
         lastParsedIndex < html.length) {
