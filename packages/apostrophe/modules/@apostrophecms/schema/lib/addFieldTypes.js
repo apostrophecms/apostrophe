@@ -1357,17 +1357,29 @@ module.exports = (self) => {
         // Handy in CSV: allows titles or _ids
         input = input.split(/\s*,\s*/);
       }
+      // Each related document is kept only once, at its first position
+      const seen = new Set();
       if (fetchRelationships === false) {
         destination[field.name] = [];
 
         for (const relation of input) {
           if (typeof relation === 'string') {
+            const _id = self.apos.launder.id(relation);
+            if (seen.has(_id)) {
+              continue;
+            }
+            seen.add(_id);
             destination[field.name].push({
-              _id: self.apos.launder.id(relation),
+              _id,
               _fields: {}
             });
             continue;
           }
+          const _id = self.apos.launder.id(relation._id);
+          if (seen.has(_id)) {
+            continue;
+          }
+          seen.add(_id);
 
           const _fields = {};
           if (field.schema?.length) {
@@ -1381,7 +1393,7 @@ module.exports = (self) => {
           }
 
           destination[field.name].push({
-            _id: self.apos.launder.id(relation._id),
+            _id,
             _fields
           });
         }
@@ -1428,12 +1440,14 @@ module.exports = (self) => {
           if ((typeof item) === 'string') {
             const result = results
               .find(result => (result.title === item) || (result._id === item));
-            if (result) {
+            if (result && !seen.has(result._id)) {
+              seen.add(result._id);
               actualDocs.push(result);
             }
           } else if ((item && (typeof item._id === 'string'))) {
             const result = results.find(doc => (doc._id === item._id));
-            if (result) {
+            if (result && !seen.has(result._id)) {
+              seen.add(result._id);
               if (field.schema) {
                 const destArray = Array.isArray(destination[field.name])
                   ? destination[field.name]
