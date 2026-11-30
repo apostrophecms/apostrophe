@@ -68,7 +68,8 @@ export default () => {
   // application/json) `headers` (an object containing header names and values)
   // `draft` (if true, always add aposMode=draft to the query string, creating
   // one if needed) `fullResponse` (if true, return an object with `status`,
-  // `headers` and `body` properties, rather than returning the body directly;
+  // `headers`, `body` and `url` properties, rather than returning the body
+  // directly; `url` is the final URL after any redirects;
   // the individual `headers` are canonicalized to lowercase names. If there are
   // duplicate headers after canonicalization only the last value is returned.
   // If a header appears multiple times an array is returned for it)
@@ -222,7 +223,8 @@ export default () => {
           return callback(null, {
             body: data,
             status: xmlhttp.status,
-            headers: getHeaders()
+            headers: getHeaders(),
+            url: xmlhttp.responseURL
           });
         } else {
           return callback(null, data);
