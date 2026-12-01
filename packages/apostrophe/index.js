@@ -1012,6 +1012,8 @@ async function apostrophe(options, telemetry, rootSpan, { logger }) {
   // Warn about likely mistakes involving the top level `enabled` property,
   // including for modules that are turned off and so never instantiated
   async function lintEnabled() {
+    // Modules already warned about for "enabled" in their options
+    const enabledInOptions = new Set();
     for (const name of Object.keys(self.options.modules)) {
       if (self.synth.isImprovement(name)) {
         continue;
@@ -1040,17 +1042,46 @@ async function apostrophe(options, telemetry, rootSpan, { logger }) {
       ) {
         continue;
       }
+      enabledInOptions.add(name);
       warnDevOnce(
         'module-enabled-option',
         stripIndent`
           The module ${name} has "enabled" in its options, but it does not
           have an "enabled" option, so this does nothing. To turn a module
-          on or off, set "enabled" at the top level, next to "options":
+          on or off, add "enabled" to its configuration, outside of "options":
 
-          modules: {
-            '${name}': {
-              enabled: ${projectLevel.options.enabled}
-            }
+          '${name}': {
+            enabled: ${projectLevel.options.enabled}
+          }
+        `
+      );
+    }
+    // Project level configuration of a module that is turned off by
+    // default, which does nothing unless the project turns it on
+    for (const name of self.disabledModules) {
+      const [ projectLevel ] = await self.synth.getSteps(name);
+      if (
+        !projectLevel.__meta.my ||
+        (projectLevel.enabled !== undefined) ||
+        enabledInOptions.has(name)
+      ) {
+        continue;
+      }
+      const configured = Object.keys(projectLevel)
+        .some(key => ![ '__meta', 'extend' ].includes(key)) ||
+        fs.existsSync(projectLevel.__meta.dirname);
+      if (!configured) {
+        continue;
+      }
+      warnDevOnce(
+        'module-disabled-configured',
+        stripIndent`
+          You have configured ${name} in your project, but this module is
+          turned off by default, so your configuration has no effect. To turn
+          it on, add "enabled: true" to its configuration, outside of "options":
+
+          '${name}': {
+            enabled: true
           }
         `
       );

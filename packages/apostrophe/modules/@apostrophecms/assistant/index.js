@@ -2,8 +2,14 @@
 // editor's chats with AI, each request run as one background job on the
 // harness's tools and guidance, through the `assistant` door.
 //
-// Off by default: set `enabled: true` at the top level of its configuration,
-// next to `options`, to turn it on. Until then the module is not
+// Off by default. To turn it on, add `enabled: true` to its configuration,
+// outside of `options`:
+//
+// '@apostrophecms/assistant': {
+//   enabled: true
+// }
+//
+// Until then the module is not
 // instantiated at all, so `apos.aposAssistant` does not exist and none of
 // its browser code is built. Code that extends the assistant should `improve`
 // it, or check that `apos.aposAssistant` exists first. Even when enabled, it

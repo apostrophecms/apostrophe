@@ -217,6 +217,8 @@ describe('Top level "enabled" module property', function() {
     assert.equal(apos.modules['off-by-default'], undefined);
     assert.match(output, /module-enabled-option/);
     assert.match(output, /off-by-default/);
+    // One warning is enough
+    assert.doesNotMatch(output, /module-disabled-configured/);
   });
 
   it('does not warn about modules that really have an "enabled" option', async function() {
@@ -233,6 +235,51 @@ describe('Top level "enabled" module property', function() {
     apos = result;
     assert(apos.modules['@apostrophecms/translation']);
     assert.doesNotMatch(output, /module-enabled-option/);
+  });
+
+  it('warns when a module turned off by default is configured in app.js', async function() {
+    const { result, output } = await captureOutput(() => t.create({
+      root: module,
+      modules: {
+        'off-by-default': {
+          options: {
+            color: 'blue'
+          }
+        }
+      }
+    }));
+    apos = result;
+    assert.equal(apos.modules['off-by-default'], undefined);
+    assert.match(output, /module-disabled-configured/);
+    assert.match(output, /You have configured off-by-default in your project/);
+  });
+
+  it('warns when a module turned off by default has a project level folder', async function() {
+    const { result, output } = await captureOutput(() => t.create({
+      root: module,
+      modules: {
+        'off-by-default-configured': {}
+      }
+    }));
+    apos = result;
+    assert.equal(apos.modules['off-by-default-configured'], undefined);
+    assert.match(output, /You have configured off-by-default-configured in your project/);
+  });
+
+  it('does not warn about configuration of a module turned off by default when it is empty or sets "enabled"', async function() {
+    const { result, output } = await captureOutput(() => t.create({
+      root: module,
+      modules: {
+        'off-by-default': {},
+        'off-by-default-configured': {
+          enabled: false
+        }
+      }
+    }));
+    apos = result;
+    assert.equal(apos.modules['off-by-default'], undefined);
+    assert.equal(apos.modules['off-by-default-configured'], undefined);
+    assert.doesNotMatch(output, /module-disabled-configured/);
   });
 
   it('warns about a non-boolean "enabled" and treats the module as enabled', async function() {
