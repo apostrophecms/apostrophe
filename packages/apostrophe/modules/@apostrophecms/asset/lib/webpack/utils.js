@@ -56,13 +56,8 @@ module.exports = {
 
   transformRebundledFor,
 
-  // `isBuildEnabled(name)` tells the module levels whose bundles are built
-  // (see `getBuildDisabledModules()` in lib/build/utils).
   async getWebpackExtensions ({
-    getMetadata,
-    modulesToInstantiate,
-    rebundleModulesConfig = {},
-    isBuildEnabled = () => true
+    getMetadata, modulesToInstantiate, rebundleModulesConfig = {}
   }) {
     const modulesMeta = [];
     // NOTE: this is important, it must be sequential due to getMetadata side
@@ -77,8 +72,7 @@ module.exports = {
       extensions, extensionOptions, foundBundles
     } = getModulesWebpackConfigs(
       modulesMeta,
-      rebundleModules,
-      isBuildEnabled
+      rebundleModules
     );
 
     const verifiedBundles = await verifyBundlesEntryPoints(foundBundles);
@@ -209,7 +203,7 @@ async function findSymlinks(where, sub = '') {
   return result;
 }
 
-function getModulesWebpackConfigs (modulesMeta, rebundleModules, isBuildEnabled) {
+function getModulesWebpackConfigs (modulesMeta, rebundleModules) {
   const {
     extensions, extensionOptions, bundles
   } = modulesMeta.reduce((modulesAcc, meta) => {
@@ -218,8 +212,7 @@ function getModulesWebpackConfigs (modulesMeta, rebundleModules, isBuildEnabled)
     const configs = formatConfigs(
       __meta.chain,
       webpack,
-      rebundleModules,
-      isBuildEnabled
+      rebundleModules
     );
 
     if (!configs.length) {
@@ -494,7 +487,7 @@ function verifyRebundleConfig(config = []) {
 }
 
 // Gather and transform all available webpack configs
-function formatConfigs (chain, webpackConfigs, rebundleModules, isBuildEnabled) {
+function formatConfigs (chain, webpackConfigs, rebundleModules) {
   return Object.entries(webpackConfigs)
     .map(([ name, config ], i) => {
 
@@ -507,9 +500,7 @@ function formatConfigs (chain, webpackConfigs, rebundleModules, isBuildEnabled) 
         extensions = {},
         extensionOptions = {}
       } = config;
-      // A module's bundles are its UI sources: none is built when its build is
-      // disabled
-      const bundleNames = isBuildEnabled(chain[i].name) ? Object.keys(bundles) : [];
+      const bundleNames = Object.keys(bundles);
 
       // Remapping only for the explicitly defined by the module bundle
       // configurations

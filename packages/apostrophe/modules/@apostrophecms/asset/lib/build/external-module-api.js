@@ -295,7 +295,7 @@ function invoke() {
       for (const name of modules) {
         const metadata = await self.apos.synth.getMetadata(name);
         for (const entry of metadata.__meta.chain) {
-          if (seen[entry.dirname] || !self.isBuildEnabled(entry.name)) {
+          if (seen[entry.dirname]) {
             continue;
           }
           const moduleName = entry.my

@@ -73,12 +73,9 @@ module.exports = {
     'stop-icon': 'Stop',
     'check-icon': 'Check'
   },
-  build: {
-    // Off, its UI is never built: the browser gets none of it
-    enable: options => options.enabled === true
-  },
   i18n: {
-    // Sent to the browser only while its UI is built
+    // Its own namespace: a site with the assistant turned off loads none
+    // of these strings
     aposAssistant: {
       browser: true
     }
@@ -193,15 +190,7 @@ module.exports = {
         // After the AI engine's own activation, which comes first in the
         // module order
         async activate() {
-          // Its UI must be in the build too (see `build.enable`): browser
-          // data never names an assistant the browser doesn't have
-          if (
-            !self.options.enabled ||
-            !self.apos.ai.active ||
-            !self.apos.asset.isBuildEnabled(self.__meta.name)
-          ) {
-            // The answer for every module asking at run time
-            self.active = false;
+          if (!self.options.enabled || !self.apos.ai.active) {
             return;
           }
           self.validateEffortOptions();

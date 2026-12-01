@@ -2,11 +2,7 @@ const fs = require('fs-extra');
 const path = require('node:path');
 const util = require('node:util');
 const { glob } = require('../../lib/path');
-const {
-  getBuildExtensions,
-  getBuildDisabledModules,
-  fillExtraBundles
-} = require('./utils');
+const { getBuildExtensions, fillExtraBundles } = require('./utils');
 const Concat = require('concat-with-sourcemaps');
 
 // Internal build interface.
@@ -21,16 +17,10 @@ module.exports = (self) => {
     // `build` property. Uses the public API `getRegisteredModules()` to get the
     // cached list of modules.
     async setBuildExtensions() {
-      const modulesMeta = [];
-      // Sequential: `getMetadata` defines what it autoloads
-      for (const name of self.getRegisteredModules()) {
-        modulesMeta.push(await self.apos.synth.getMetadata(name));
-      }
-      self.buildDisabledModules = getBuildDisabledModules(modulesMeta);
       self.moduleBuildExtensions = await getBuildExtensions({
-        modulesMeta,
-        rebundleModulesConfig: self.options.rebundleModules,
-        isBuildEnabled: self.isBuildEnabled
+        getMetadata: self.apos.synth.getMetadata,
+        modulesToInstantiate: self.getRegisteredModules(),
+        rebundleModulesConfig: self.options.rebundleModules
       });
     },
 
