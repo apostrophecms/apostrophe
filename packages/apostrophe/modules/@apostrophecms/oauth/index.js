@@ -76,6 +76,18 @@ module.exports = {
             await self.removeUserConnections(doc._id);
           }
         }
+      },
+      '@apostrophecms/user:afterPasswordChange': {
+        // A new password ends every connection the user approved, as it
+        // ends their other sessions and bearer tokens. Each tool must go
+        // through login and approval again. Unlike a session, none
+        // survives, even the one that made the change: a new password
+        // means every tool asks again
+        async removeConnectionsOnPasswordChange(req, doc) {
+          if (self.isEnabled()) {
+            await self.removeUserConnections(doc._id);
+          }
+        }
       }
     };
   },
