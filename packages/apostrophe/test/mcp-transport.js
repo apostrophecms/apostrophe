@@ -31,7 +31,9 @@ describe('MCP: module and transport', function () {
     it('has no route', async function () {
       const response = await fetch(getUrl(apos));
       assert.equal(response.status, 404);
-      assert.equal(apos.modules['@apostrophecms/mcp'].httpHandler, undefined);
+      assert.equal(apos.modules['@apostrophecms/mcp'], undefined);
+      // Nor does it turn the OAuth server on
+      assert.equal(apos.modules['@apostrophecms/oauth'].isEnabled(), false);
     });
   });
 
@@ -141,7 +143,6 @@ describe('MCP: module and transport', function () {
   describe('options', function () {
     it('refuses options of the wrong shape at startup', async function () {
       const cases = [
-        [ { enabled: 'yes' }, /enabled option must be a boolean/ ],
         [ { publish: 'yes' }, /publish option must be a boolean/ ],
         [ { allowedOrigins: 'example.com' }, /allowedOrigins option must be an array/ ],
         [ { allowedOrigins: [ '' ] }, /allowedOrigins option must be an array/ ]
@@ -160,7 +161,10 @@ describe('MCP: module and transport', function () {
                   apos = self.apos;
                 }
               },
-              '@apostrophecms/mcp': { options }
+              '@apostrophecms/mcp': {
+                enabled: true,
+                options
+              }
             }
           });
         }, pattern);

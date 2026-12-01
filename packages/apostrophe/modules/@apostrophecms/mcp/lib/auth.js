@@ -104,9 +104,6 @@ module.exports = (self) => {
           scopes: []
         };
       }
-      if (!self.oauthResource) {
-        return null;
-      }
       const verified = await self.getOauth().verifyAccessToken(token, {
         resource: self.getOauth().getResourceUrl(self.action)
       });

@@ -357,7 +357,8 @@ describe('OAuth: connections, while the server is off', function () {
   let apos;
 
   before(async function () {
-    apos = await createOauthApos(module, { oauth: { enabled: false } });
+    // No resource registered
+    apos = await createOauthApos(module, { resource: false });
     await t.createUser(apos, 'editor', { username: 'editor' });
   });
 
