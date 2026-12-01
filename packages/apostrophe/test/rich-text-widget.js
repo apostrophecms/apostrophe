@@ -1,4 +1,7 @@
 const assert = require('assert/strict');
+const fs = require('fs');
+const http = require('node:http');
+const path = require('path');
 const t = require('../test-lib/test.js');
 
 describe('Rich Text Widget', function () {
@@ -514,6 +517,177 @@ describe('Rich Text Widget', function () {
         manager.isImageImportHostnameAllowed(new URL('file:///etc/passwd'), allowed),
         false
       );
+    });
+
+    describe('redirects and permissions', function () {
+      // `127.0.0.1` is on the allowlist, `localhost` is not, and both reach
+      // the same test server, which counts the requests made to each path
+      let server;
+      let port;
+      let hits;
+
+      before(async function () {
+        server = http.createServer((req, res) => {
+          const { pathname } = new URL(req.url, 'http://127.0.0.1');
+          hits[pathname] = (hits[pathname] || 0) + 1;
+          const redirects = {
+            '/to-disallowed.jpg': [ 302, `http://localhost:${port}/internal` ],
+            '/chain.jpg': [ 307, '/to-disallowed.jpg' ],
+            '/to-allowed.jpg': [ 301, '/image.jpg' ],
+            '/loop.jpg': [ 302, '/loop.jpg' ],
+            '/empty-location.jpg': [ 302, '' ],
+            '/with-credentials.jpg': [ 308, `http://user:secret@127.0.0.1:${port}/image.jpg` ],
+            // The raw UTF-8 bytes of `/café.jpg`, and the same path percent-encoded
+            '/utf8-location.jpg': [ 302, Buffer.from('/café.jpg').toString('latin1') ],
+            '/encoded-location.jpg': [ 302, '/caf%C3%A9.jpg' ]
+          };
+          // `/hops/<n>.jpg` takes n redirects to reach the image
+          const hops = pathname.match(/^\/hops\/(\d+)\.jpg$/);
+          if (hops && hops[1] !== '0') {
+            redirects[pathname] = [ 302, `/hops/${hops[1] - 1}.jpg` ];
+          }
+          const image = () => fs.createReadStream(path.join(__dirname, 'public/test-image.jpg')).pipe(res);
+          if (redirects[pathname]) {
+            const [ status, location ] = redirects[pathname];
+            res.writeHead(status, { Location: location });
+            return res.end();
+          }
+          if ((pathname === '/image.jpg') || (pathname === '/caf%C3%A9.jpg') || hops) {
+            res.writeHead(200, { 'Content-Type': 'image/jpeg' });
+            return image();
+          }
+          if (pathname === '/multiple-choices.jpg') {
+            // Not a redirect status for fetch, so this is the response
+            res.writeHead(300, {
+              Location: '/internal',
+              'Content-Type': 'image/jpeg'
+            });
+            return image();
+          }
+          res.end('internal');
+        });
+        await new Promise(resolve => server.listen(0, resolve));
+        port = server.address().port;
+      });
+
+      after(function () {
+        server.close();
+      });
+
+      beforeEach(async function () {
+        hits = {};
+        apos = await t.create({
+          root: module,
+          modules: {
+            '@apostrophecms/rich-text-widget': {
+              options: {
+                imageImportAllowedHostnames: [ '127.0.0.1' ]
+              }
+            }
+          }
+        });
+      });
+
+      function importImage(req, src) {
+        return apos.modules['@apostrophecms/rich-text-widget'].sanitize(req, {
+          type: '@apostrophecms/rich-text',
+          content: '<p>seed</p>',
+          import: {
+            html: `<img src="${src}">`,
+            baseUrl: `http://127.0.0.1:${port}`
+          }
+        }, {});
+      }
+
+      it('does not request a disallowed hostname an allowed one redirects to', async function () {
+        await assert.rejects(
+          () => importImage(apos.task.getReq(), '/to-disallowed.jpg'),
+          (err) => {
+            assert.equal(err.name, 'forbidden');
+            assert.match(err.message, /disallowed hostname "localhost"/);
+            return true;
+          }
+        );
+        assert.equal(hits['/to-disallowed.jpg'], 1);
+        assert.equal(hits['/internal'], undefined);
+      });
+
+      it('checks every redirect in a chain against the allowlist', async function () {
+        await assert.rejects(
+          () => importImage(apos.task.getReq(), '/chain.jpg'),
+          (err) => err.name === 'forbidden'
+        );
+        assert.equal(hits['/chain.jpg'], 1);
+        assert.equal(hits['/to-disallowed.jpg'], 1);
+        assert.equal(hits['/internal'], undefined);
+      });
+
+      it('follows a redirect to an allowed hostname and imports the image', async function () {
+        const output = await importImage(apos.task.getReq(), '/to-allowed.jpg');
+        assert.equal(hits['/image.jpg'], 1);
+        assert.equal(output.imageIds.length, 1);
+      });
+
+      it('follows up to 20 redirects, as fetch does', async function () {
+        const output = await importImage(apos.task.getReq(), '/hops/20.jpg');
+        assert.equal(hits['/hops/0.jpg'], 1);
+        assert.equal(output.imageIds.length, 1);
+      });
+
+      it('stops following a redirect loop without logging the image URL', async function () {
+        await assert.rejects(
+          () => importImage(apos.task.getReq(), '/loop.jpg?token=secret'),
+          (err) => {
+            assert.equal(err.name, 'invalid');
+            assert.match(err.message, /Too many redirects/);
+            assert.doesNotMatch(err.message, /secret/);
+            return true;
+          }
+        );
+        assert.equal(hits['/loop.jpg'], 21);
+      });
+
+      it('treats an empty Location as a redirect to the same URL', async function () {
+        await assert.rejects(
+          () => importImage(apos.task.getReq(), '/empty-location.jpg'),
+          (err) => err.name === 'invalid'
+        );
+        assert.equal(hits['/empty-location.jpg'], 21);
+      });
+
+      it('does not follow a Location on a status fetch does not redirect for', async function () {
+        const output = await importImage(apos.task.getReq(), '/multiple-choices.jpg');
+        assert.equal(hits['/internal'], undefined);
+        assert.equal(output.imageIds.length, 1);
+      });
+
+      for (const kind of [ 'utf8', 'encoded' ]) {
+        it(`follows a ${kind} Location to the path fetch would request`, async function () {
+          const output = await importImage(apos.task.getReq(), `/${kind}-location.jpg`);
+          assert.equal(hits['/caf%C3%A9.jpg'], 1);
+          assert.equal(output.imageIds.length, 1);
+        });
+      }
+
+      it('refuses a redirect to a URL with credentials without requesting it', async function () {
+        await assert.rejects(
+          () => importImage(apos.task.getReq(), '/with-credentials.jpg'),
+          (err) => {
+            assert.equal(err.name, 'forbidden');
+            assert.doesNotMatch(err.message, /secret/);
+            return true;
+          }
+        );
+        assert.equal(hits['/image.jpg'], undefined);
+      });
+
+      it('fetches nothing for a user who may not upload attachments', async function () {
+        await assert.rejects(
+          () => importImage(apos.task.getAnonReq(), '/image.jpg'),
+          (err) => err.name === 'forbidden'
+        );
+        assert.deepEqual(hits, {});
+      });
     });
   });
 
