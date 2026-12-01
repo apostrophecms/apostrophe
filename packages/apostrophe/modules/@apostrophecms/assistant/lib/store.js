@@ -43,6 +43,19 @@ module.exports = (self) => {
       await self.ensureAttachmentCollection();
     },
 
+    // The permission to use the assistant, as `{ action, type }`, `type`
+    // optional: its window trigger, browser data and routes all check it.
+    // A project extends this method to name another.
+    getPermission() {
+      return { action: 'view-draft' };
+    },
+
+    // Whether `req`'s user may use the assistant, checked in draft mode
+    canUse(req) {
+      const { action, type } = self.getPermission();
+      return self.apos.permission.can(req, action, type, 'draft');
+    },
+
     // The owner of everything the assistant stores: a real user. A task's
     // user has no `_id` and owns no chats
     getOwnerId(req) {

@@ -78,14 +78,23 @@ describe('Assistant: module and options', function () {
         },
         alias: 'aposAssistant'
       });
-      // Attaching takes the right to upload a file
+      // Using it takes the right to view drafts, which a guest lacks
       const guest = await apos.template.getBodyData(apos.task.getReq({
         user: {
           _id: 'guest',
           role: 'guest'
         }
       }));
-      assert.equal(guest.modules['@apostrophecms/assistant'].attachments.canUpload, false);
+      assert(!guest.modules['@apostrophecms/modal'].triggers
+        .some(trigger => trigger.name === 'assistant'));
+      assert.equal(guest.modules['@apostrophecms/assistant'], undefined);
+      await t.createUser(apos, 'guest');
+      await assert.rejects(
+        apos.http.get('/api/v1/@apostrophecms/assistant/chat', {
+          jar: await t.loginAs(apos, 'guest')
+        }),
+        { status: 403 }
+      );
       const anonymous = await apos.template.getBodyData(apos.task.getAnonReq());
       assert.equal(anonymous.modules['@apostrophecms/modal'], undefined);
       assert.equal(anonymous.modules['@apostrophecms/assistant'], undefined);

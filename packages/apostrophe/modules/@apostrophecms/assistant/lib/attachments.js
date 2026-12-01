@@ -485,6 +485,9 @@ module.exports = (self) => {
         if (!self.active) {
           throw self.apos.error('notfound');
         }
+        if (!self.canUse(req)) {
+          throw self.apos.error('forbidden');
+        }
         const { _id, attachmentId } = req.params;
         found = await self.readAttachment(req, _id, attachmentId, {
           size: self.apos.launder.string(req.query.size)
