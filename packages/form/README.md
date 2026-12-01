@@ -353,7 +353,7 @@ If you don't hard-code both keys, a global settings UI appears where admins can 
 
 ### Minimum score
 
-reCAPTCHA v3 doesn't challenge visitors. Google scores each submission from `0.0` (very likely a bot) to `1.0` (very likely a human), and submissions scoring below `recaptchaMinScore` are rejected, as are tokens issued for a different action. The default of `0.5` is Google's recommended starting point. The reCAPTCHA admin console shows the score distribution for your site: lower the threshold if legitimate visitors are being rejected, raise it if spam still gets through. The threshold applies whether the keys are set in code or in the global settings UI.
+reCAPTCHA v3 doesn't challenge visitors. Google scores each submission from `0.0` (very likely a bot) to `1.0` (very likely a human), and submissions scoring below `recaptchaMinScore` are rejected, as are tokens issued for a different action. The default of `0.5` is Google's recommended starting point. The reCAPTCHA admin console shows the score distribution for your site: lower the threshold if legitimate visitors are being rejected, raise it if spam still gets through. If the keys are entered in the global settings UI, a "Minimum reCAPTCHA score" field appears next to them so admins can adjust the threshold there; until it is saved, `recaptchaMinScore` applies.
 
 ```javascript
 // modules/@apostrophecms/form/index.js

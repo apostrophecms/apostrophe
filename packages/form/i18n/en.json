@@ -76,6 +76,8 @@
   "recaptchaConfigError": "The reCAPTCHA verification system may be down or incorrectly configured. Please try again or notify the site owner.",
   "recaptchaEnable": "Enable reCAPTCHA on the form (spam prevention)",
   "recaptchaEnableHelp": "To use, reCAPTCHA a site ID and secret key must be configured in website code or the website global settings.",
+  "recaptchaMinScore": "Minimum reCAPTCHA score",
+  "recaptchaMinScoreHelp": "From 0 (very likely a bot) to 1 (very likely a human). Submissions scoring lower are rejected. 0.5 is Google's recommended starting point; the reCAPTCHA admin console shows your site's scores.",
   "recaptchaSecret": "reCAPTCHA secret key",
   "recaptchaSecretHelp": "Enter the secret key from a reCAPTCHA account",
   "recaptchaSite": "reCAPTCHA site key",
