@@ -55,7 +55,14 @@ module.exports = {
             }
           });
 
-          if (!response.success) {
+          // A v3 token is valid even when Google scores it as a bot, so the
+          // score and the action the frontend requested must be checked too
+          const minScore = self.options.recaptcha.minScore ?? 0.5;
+          if (
+            !response.success ||
+            (response.action !== 'submit') ||
+            !(response.score >= minScore)
+          ) {
             self.logInfo(req, 'recaptcha-invalid-token', {
               data: response
             });

@@ -58,6 +58,23 @@ module.exports = {
 
 Once configured, reCAPTCHA verification should work on all login attempts.
 
+### Minimum score
+
+reCAPTCHA v3 doesn't challenge users. Google scores each login attempt from `0.0` (very likely a bot) to `1.0` (very likely a human), and attempts scoring below `minScore` are rejected, as are tokens issued for a different action. The default of `0.5` is Google's recommended starting point. The reCAPTCHA admin console shows the score distribution for your site: lower the threshold if legitimate users are being rejected.
+
+```javascript
+// modules/@apostrophecms/login/index.js
+module.exports = {
+  options: {
+    recaptcha: {
+      site: 'ADD YOUR SITE KEY',
+      secret: 'ADD YOUR SECRET KEY',
+      minScore: 0.5
+    }
+  }
+};
+```
+
 ### Right-to-left websites
 
 On a website whose current locale is right-to-left, the login page is laid out right-to-left as well (the reCAPTCHA badge keeps its own fixed position). If your editors prefer a left-to-right login page, set the `direction` option of the `@apostrophecms/login` module (*not* this module):
