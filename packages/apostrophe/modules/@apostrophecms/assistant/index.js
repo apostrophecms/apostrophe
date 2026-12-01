@@ -504,7 +504,8 @@ module.exports = {
       ...require('./lib/render')(self),
       // Only once active: a site without the assistant sends nothing of it
       getBrowserData(req) {
-        if (!self.active) {
+        // The login page is in the `apos` scene without a user
+        if (!self.active || !req.user) {
           return null;
         }
         return {

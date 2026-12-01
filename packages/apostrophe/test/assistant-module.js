@@ -89,6 +89,12 @@ describe('Assistant: module and options', function () {
       const anonymous = await apos.template.getBodyData(apos.task.getAnonReq());
       assert.equal(anonymous.modules['@apostrophecms/modal'], undefined);
       assert.equal(anonymous.modules['@apostrophecms/assistant'], undefined);
+      // The login page is in the `apos` scene without a user
+      const loginReq = apos.task.getAnonReq();
+      loginReq.scene = 'apos';
+      const login = await apos.template.getBodyData(loginReq);
+      assert.deepEqual(login.modules['@apostrophecms/modal'].triggers, []);
+      assert.equal(login.modules['@apostrophecms/assistant'], undefined);
     });
   });
 
