@@ -111,16 +111,16 @@ const Mention = Node.create({
 
 onMounted(() => {
   editor = createEditor();
+  editor.view.dom.setAttribute('aria-label', props.label);
   setAria(props.aria);
 });
 onBeforeUnmount(() => editor.destroy());
 
 watch(() => props.aria, setAria);
-// The placeholder and the label are drawn on each redraw: a new one needs one
-watch(
-  () => [ props.placeholder, props.label ],
-  () => editor?.view.dispatch(editor.state.tr)
-);
+// The placeholder is drawn from the state: a new one needs a redraw
+watch(() => props.placeholder, () => editor?.view.dispatch(editor.state.tr));
+// The label changes with what the composer sends (see AposAssistantComposer)
+watch(() => props.label, label => editor?.view.dom.setAttribute('aria-label', label));
 
 // Another chat tab's draft, or a draft changed outside: a fresh state, so
 // undo never reaches into another draft
@@ -163,13 +163,12 @@ function createEditor() {
     ],
     content: toDoc(props.modelValue),
     editorProps: {
-      attributes: () => ({
+      attributes: {
         class: 'apos-assistant-input__area',
         role: 'textbox',
         'aria-multiline': 'true',
-        'aria-label': props.label,
         'data-apos-test': 'assistant-input'
-      }),
+      },
       handleKeyDown(view, event) {
         emit('key', event);
         if (event.defaultPrevented) {
