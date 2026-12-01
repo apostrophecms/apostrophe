@@ -22,7 +22,9 @@ function looksLikeChunkedEncoding(buffer) {
   return startsWithHex && endsWithTerminator;
 }
 
-export default async function aposResponse(req) {
+// `rethrow: true` throws an error that prevents talking to Apostrophe, such as
+// a refused connection, instead of answering with a 500 text response.
+export default async function aposResponse(req, { rethrow = false } = {}) {
   try {
     // Host header should not contain the protocol or a path
     const host = req.headers.get('host');
@@ -155,8 +157,12 @@ export default async function aposResponse(req) {
       return new Response(res.body, { ...rest, status: statusCode, headers: responseHeaders });
     }
   } catch (error) {
+    if (rethrow) {
+      throw error;
+    }
     logError(error);
-    // Handle any unexpected errors
-    return new Response(`Server error: ${error.message}`, { status: 500 });
+    // The details stay in the log: their message can name the backend's
+    // internal address, and this response can reach the visitor
+    return new Response('Server error', { status: 500 });
   }
 }

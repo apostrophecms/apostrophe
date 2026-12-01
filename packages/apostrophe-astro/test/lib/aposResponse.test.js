@@ -219,14 +219,27 @@ describe('aposResponse', () => {
   });
 
   describe('error handling', () => {
-    it('returns a 500 text response when undici throws', async () => {
+    it('returns a 500 text response without the error details when undici throws', async () => {
       const { default: aposResponse } = await loadAposResponse({}, async () => {
-        throw new Error('connection refused');
+        throw new Error('connect ECONNREFUSED 10.0.0.5:3000');
       });
       const res = await aposResponse(makeRequest());
       assert.equal(res.status, 500);
       const text = await res.text();
-      assert.match(text, /connection refused/);
+      assert.equal(text, 'Server error');
+    });
+
+    it('throws the original error when asked to', async () => {
+      const refused = Object.assign(new Error('connect ECONNREFUSED'), {
+        code: 'ECONNREFUSED'
+      });
+      const { default: aposResponse } = await loadAposResponse({}, async () => {
+        throw refused;
+      });
+      await assert.rejects(
+        aposResponse(makeRequest(), { rethrow: true }),
+        error => error === refused
+      );
     });
   });
 });

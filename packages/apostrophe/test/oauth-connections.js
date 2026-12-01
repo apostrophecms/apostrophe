@@ -287,6 +287,68 @@ describe('OAuth: connections', function () {
       assert.equal(await verify(tokens.access_token), null);
     });
   });
+
+  describe('a new password', function () {
+    beforeEach(clear);
+
+    // A user of its own for each test, since a new password also ends
+    // that user's sessions
+    async function newUser(username) {
+      await t.createUser(apos, 'editor', { username });
+      const session = await login(username);
+      const user = await apos.user.find(apos.task.getReq(), { username }).toObject();
+      return {
+        session,
+        user
+      };
+    }
+
+    function countConnections(user) {
+      return apos.modules['@apostrophecms/oauth'].connections.countDocuments({ userId: user._id });
+    }
+
+    function countTokens(user) {
+      return apos.modules['@apostrophecms/oauth'].tokens.countDocuments({ userId: user._id });
+    }
+
+    it('ends every connection when an admin sets it: each tool must approve again', async function () {
+      const { session, user } = await newUser('admin-reset');
+      const tokens = await connectAs(session);
+      const second = await connectAs(session, otherClient);
+      const kept = await connectAs(other);
+      user.password = 'changed-by-admin';
+      await apos.user.update(apos.task.getReq(), user);
+      assert.equal(await countConnections(user), 0);
+      assert.equal(await countTokens(user), 0);
+      assert.equal(await verify(tokens.access_token), null);
+      assert.equal(await verify(second.access_token), null);
+      assert.equal((await refresh(tokens)).error, 'invalid_grant');
+      assert.equal((await refresh(second, otherClient)).error, 'invalid_grant');
+      // Another user's connections are untouched
+      assert.ok(await verify(kept.access_token));
+    });
+
+    it('ends every connection when users set their own', async function () {
+      const { session, user } = await newUser('self-reset');
+      const tokens = await connectAs(session);
+      user.password = 'changed-by-self';
+      // As personal settings saves it
+      await apos.user.update(apos.task.getReq({ user }), user, { permissions: false });
+      assert.equal(await countConnections(user), 0);
+      assert.equal(await countTokens(user), 0);
+      assert.equal(await verify(tokens.access_token), null);
+      assert.equal((await refresh(tokens)).error, 'invalid_grant');
+    });
+
+    it('is the only change that ends them: other edits leave them working', async function () {
+      const { session, user } = await newUser('renamed');
+      const tokens = await connectAs(session);
+      user.title = 'Renamed';
+      await apos.user.update(apos.task.getReq(), user);
+      assert.equal(await countConnections(user), 1);
+      assert.ok(await verify(tokens.access_token));
+    });
+  });
 });
 
 describe('OAuth: connections, while the server is off', function () {
