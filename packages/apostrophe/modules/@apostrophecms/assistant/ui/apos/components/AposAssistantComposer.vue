@@ -34,12 +34,6 @@
       :chat-id="chatId"
       :ask="question"
     />
-    <AposAssistantImageAsk
-      v-else-if="images"
-      :key="images.callId"
-      :chat-id="chatId"
-      :ask="images"
-    />
     <AposAssistantPlan
       v-else-if="plan"
       :request="plan.request"
@@ -50,7 +44,7 @@
     />
     <div
       class="apos-assistant-composer__shell"
-      :class="{ 'apos-assistant-composer__shell--drop': dropping }"
+      :class="{ 'apos-assistant-composer__shell--drop': dropping && !images }"
     >
       <div
         v-if="listOpen"
@@ -111,8 +105,8 @@
         ref="input"
         :model-value="draft"
         :chat-id="chatId"
-        :placeholder="$t(dropping ? 'apostrophe:assistantDropToAttach' : 'apostrophe:assistantPlaceholder')"
-        :label="$t('apostrophe:assistantMessage')"
+        :placeholder="$t(placeholder)"
+        :label="$t(images ? 'apostrophe:assistantRefineLabel' : 'apostrophe:assistantMessage')"
         :aria="aria"
         @update:model-value="onInput"
         @send="send"
@@ -123,7 +117,7 @@
       <div class="apos-assistant-composer__actions">
         <div class="apos-assistant-composer__tools">
           <button
-            v-if="canUpload"
+            v-if="canUpload && !images"
             type="button"
             class="apos-assistant-composer__tool"
             :aria-label="attachTitle"
@@ -141,7 +135,7 @@
             </svg>
           </button>
           <input
-            v-if="canUpload"
+            v-if="canUpload && !images"
             ref="picker"
             class="apos-assistant-composer__picker"
             type="file"
@@ -180,7 +174,7 @@
           class="apos-assistant-composer__send"
           :disabled="!stopShown && (!canSend || uploading)"
           :aria-disabled="(stopShown && stopping) ? 'true' : null"
-          :aria-label="$t(stopShown ? 'apostrophe:assistantStop' : 'apostrophe:assistantSend')"
+          :aria-label="$t(stopShown ? 'apostrophe:assistantStop' : (images ? 'apostrophe:assistantRefine' : 'apostrophe:assistantSend'))"
           :title="sendTitle"
           :data-apos-test="stopShown ? 'assistant-stop' : 'assistant-send'"
           @click="stopShown && stop()"
@@ -262,11 +256,15 @@ const owner = computed(() => store.getOwner(chat.value));
 // thread, and a continued chat waits for what it carries over: the composer
 // takes a draft, Send waits
 const carrying = computed(() => Boolean(chat.value?.carry));
-const canSend = computed(() => !!draft.value.trim() &&
-  (owner.value === 'none') &&
+const canSend = computed(() => !!draft.value.trim() && (images.value
+  ? !answering.value
+  : (owner.value === 'none') &&
   !chat.value?.openRevert &&
   !carrying.value &&
-  !store.confirmations[props.chatId]);
+  !store.confirmations[props.chatId]));
+// An answer to the chat's ask, or a stop, on its way
+const answering = computed(() => store.isPending(props.chatId, 'answer') ||
+  store.isPending(props.chatId, 'stop'));
 // While the chat runs, an empty composer stops it, in any browser tab, and
 // so it does while a browser step works on this browser tab's screen
 const running = computed(() => [ 'running', 'stopping' ].includes(chat.value?.openRequest?.status) ||
@@ -349,8 +347,15 @@ const latest = computed(() => store.getRequests(props.chatId).at(-1) || null);
 // The questions the chat's request waits on, when this browser tab answers
 // them
 const question = computed(() => getDockAsk('question'));
-// The round of images it waits on, likewise
+// The generated image it waits on, likewise, shown at the end of the thread.
+// While it waits, the composer refines it: what is sent is how to change it
 const images = computed(() => getDockAsk('images'));
+const placeholder = computed(() => {
+  if (images.value) {
+    return 'apostrophe:assistantRefinePlaceholder';
+  }
+  return props.dropping ? 'apostrophe:assistantDropToAttach' : 'apostrophe:assistantPlaceholder';
+});
 // The plan of the chat's latest request while it is open, folded once it
 // failed. Cancel reverts what it did, so not once a cancel is under way,
 // which the plan reads as cancelling until the revert takes over
@@ -535,11 +540,28 @@ function pick(item) {
   });
 }
 
-// Pressed while files upload, the send goes once they are stored
+// Pressed while files upload, the send goes once they are stored. While a
+// generated image shows, the draft is how to change it instead
 function send() {
-  if (canSend.value) {
-    store.send(props.chatId);
+  if (!canSend.value) {
+    return;
   }
+  if (images.value) {
+    refine();
+    return;
+  }
+  store.send(props.chatId);
+}
+
+function refine() {
+  const { callId, payload } = images.value;
+  const notes = draft.value.trim();
+  store.setDraft(props.chatId, '');
+  store.answer(props.chatId, callId, {
+    action: 'refine',
+    notes,
+    ...(payload.candidates?.[0] && { candidate: payload.candidates[0]._id })
+  });
 }
 
 function pickFiles() {
@@ -554,9 +576,9 @@ function onPicked(event) {
   onFiles(picked);
 }
 
-// Pasted or picked; ignored while the composer is held
+// Pasted or picked; ignored while the composer is held, or refines an image
 function onFiles(given) {
-  if (given.length && canAttach.value) {
+  if (given.length && canAttach.value && !images.value) {
     store.attachFiles(props.chatId, given);
   }
 }

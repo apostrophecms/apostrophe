@@ -83,9 +83,9 @@ module.exports = (self) => {
       self.apos.ai.addTool({
         name: 'generate_image',
         label: 'apostrophe:aiToolGenerateImage',
-        description: 'Generate images and show them to the user, who picks one and uses ' +
-          'it, asks for new ones, refines them with notes, or cancels. Only the image ' +
-          'they use is saved to Media. To edit an image, name it as the source: ' +
+        description: 'Generate an image and show it to the user, who accepts it, asks ' +
+          'for changes to it, or declines it. Only an image they accept is saved to ' +
+          'Media. To edit an image, name it as the source: ' +
           '"fromImage" for a Media image, "fromAttachment" for an image attached to this ' +
           'chat; the prompt then describes the change. Set "replaces" to a Media image ' +
           'when the user asks to edit or fix that image itself: the image used becomes ' +
@@ -284,7 +284,7 @@ module.exports = (self) => {
           let generated;
           try {
             generated = await self.apos.ai.generateImage(req, state.prompt, {
-              count: self.options.genImageCount,
+              count: 1,
               ...(args.aspect && { aspect: args.aspect }),
               ...(source && {
                 images: [ {

@@ -92,30 +92,30 @@ describe('Assistant: images', function () {
     assert.equal(ask.kind, 'images');
     assert.equal(ask.payload.title, 'Night launch');
     assert.equal(ask.payload.round, 1);
-    assert.equal(ask.payload.candidates.length, apos.aposAssistant.options.genImageCount);
-    assert.equal(imageCalls[0].count, apos.aposAssistant.options.genImageCount);
+    assert.equal(ask.payload.candidates.length, 1);
+    assert.equal(imageCalls[0].count, 1);
     assert.equal(imageCalls[0].images, undefined);
     // Nothing in Media yet; the options are the owner's to look at
     assert.equal(await countImages(), before);
     const held = await apos.aposAssistant.attachments
       .find({ requestId: waiting._id })
       .toArray();
-    assert.equal(held.length, 4);
+    assert.equal(held.length, 1);
     assert(held.every(record => record.kind === 'candidate' && record.callId === 'call-gen'));
     const { data } = await apos.aposAssistant.readAttachment(req, chat._id,
-      ask.payload.candidates[1]._id, { size: 'thumbnail' });
+      ask.payload.candidates[0]._id, { size: 'thumbnail' });
     assert(data.length > 0);
     await assert.rejects(apos.aposAssistant.readAttachment(userReq(other), chat._id,
-      ask.payload.candidates[1]._id), { name: 'notfound' });
+      ask.payload.candidates[0]._id), { name: 'notfound' });
 
     const done = await answer(req, chat, 'call-gen', {
       action: 'use',
-      candidate: ask.payload.candidates[1]._id
+      candidate: ask.payload.candidates[0]._id
     });
     assert.equal(done.status, 'completed');
     const result = resultOf(done, 'call-gen').output;
     assert.equal(result.used, true);
-    assert.equal(result.option, 2);
+    assert.equal(result.option, 1);
     assert.equal(result.written[0].title, 'Night launch');
     assert.equal(result.written[0].published, true);
     assert.match(result.media, /"Night launch" is in the Media library/);
@@ -138,8 +138,8 @@ describe('Assistant: images', function () {
       rounds: [],
       outcome: {
         action: 'use',
-        option: 2,
-        candidate: ask.payload.candidates[1]._id,
+        option: 1,
+        candidate: ask.payload.candidates[0]._id,
         imageId: image._id,
         attachmentId: null
       }
@@ -178,7 +178,7 @@ describe('Assistant: images', function () {
       const held = await apos.aposAssistant.attachments
         .find({ requestId: waiting._id })
         .toArray();
-      assert.equal(held.length, 4);
+      assert.equal(held.length, 1);
       let done;
       if (end === 'cancel') {
         done = await answer(req, chat, 'call-gen', { action: 'cancel' });
@@ -209,7 +209,7 @@ describe('Assistant: images', function () {
     assert.equal(imageCalls[1].prompt, INPUT.prompt);
     assert.equal(await countHeld(first.candidates), 0);
 
-    const picked = again.candidates[2]._id;
+    const picked = again.candidates[0]._id;
     const fromPick = (await answerAndWait(req, chat, {
       action: 'refine',
       candidate: picked,
@@ -279,20 +279,20 @@ describe('Assistant: images', function () {
 
     const used = await answerHeld(req, chat, {
       action: 'use',
-      candidate: next.candidates[1]._id
+      candidate: next.candidates[0]._id
     });
     assert.deepEqual(used.answered.imageAsks[0].outcome, {
       action: 'use',
-      option: 2,
-      candidate: next.candidates[1]._id
+      option: 1,
+      candidate: next.candidates[0]._id
     });
     assert.equal(used.ended.status, 'completed');
     const { imageId, ...outcome } = used.ended.imageAsks[0].outcome;
     assert(imageId);
     assert.deepEqual(outcome, {
       action: 'use',
-      option: 2,
-      candidate: next.candidates[1]._id,
+      option: 1,
+      candidate: next.candidates[0]._id,
       attachmentId: null
     });
     assert.equal(used.ended.imageAsks[0].rounds.length, 1);
