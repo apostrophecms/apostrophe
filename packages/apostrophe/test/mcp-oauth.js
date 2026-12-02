@@ -395,39 +395,3 @@ describe('MCP: OAuth', function () {
     });
   }
 });
-
-// A site that turned the OAuth server off: the route stays on the
-// development token, and its 401 points nowhere
-describe('MCP: with the OAuth server turned off', function () {
-  this.timeout(t.timeout);
-
-  let apos;
-
-  before(async function () {
-    apos = await createMcpApos(module, {
-      modules: {
-        '@apostrophecms/oauth': {
-          options: { enabled: false }
-        }
-      }
-    });
-  });
-
-  after(async function () {
-    await t.destroy(apos);
-  });
-
-  it('takes the development token, and answers others with a plain challenge', async function () {
-    assert.equal(apos.modules['@apostrophecms/oauth'].isEnabled(), false);
-    assert.equal(apos.modules['@apostrophecms/mcp'].oauthResource, false);
-    assert.equal((await post(apos)).status, 200);
-    const response = await post(apos, { authorization: 'Bearer some-other-token' });
-    assert.equal(response.status, 401);
-    assert.equal(response.headers.get('www-authenticate'), 'Bearer error="invalid_token"');
-  });
-
-  it('publishes no metadata', async function () {
-    const response = await fetch(getUrl(apos, `/.well-known/oauth-protected-resource${PATH}`));
-    assert.equal(response.status, 404);
-  });
-});

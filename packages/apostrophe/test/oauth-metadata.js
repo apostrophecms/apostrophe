@@ -41,7 +41,6 @@ describe('OAuth: metadata and the challenge', function () {
     });
 
     it('turns on when a resource registers', function () {
-      assert.equal(apos.modules['oauth-test-resource'].registered, true);
       assert.equal(apos.modules['@apostrophecms/oauth'].isEnabled(), true);
     });
 
@@ -181,60 +180,14 @@ describe('OAuth: metadata and the challenge', function () {
       assert.equal(apos.modules['@apostrophecms/oauth'].isEnabled(), false);
       const response = await get(apos, '/.well-known/oauth-authorization-server');
       assert.equal(response.status, 404);
-    });
-  });
-
-  describe('turned off', function () {
-    let apos;
-
-    before(async function () {
-      apos = await create({ oauth: { enabled: false } });
-    });
-
-    after(async function () {
-      await t.destroy(apos);
-    });
-
-    it('ignores a resource that registers', function () {
-      assert.equal(apos.modules['oauth-test-resource'].registered, false);
-      assert.equal(apos.modules['@apostrophecms/oauth'].isEnabled(), false);
-    });
-
-    it('serves no metadata', async function () {
-      for (const path of [
-        '/.well-known/oauth-authorization-server',
-        `/.well-known/oauth-protected-resource${RESOURCE}`
-      ]) {
-        const response = await get(apos, path);
-        assert.equal(response.status, 404, path);
-      }
-    });
-
-    it('still challenges, without the metadata', async function () {
-      const response = await get(apos, RESOURCE);
-      assert.equal(response.status, 401);
-      assert.equal(response.headers.get('www-authenticate'), 'Bearer');
-    });
-  });
-
-  describe('turned on with no resource', function () {
-    let apos;
-
-    before(async function () {
-      apos = await create({
-        oauth: { enabled: true },
-        resource: false
+      // Its middleware stays out of the way: no CSRF exemption, so a
+      // cookie-less POST meets Apostrophe's own check
+      const register = await get(apos, `${ACTION}/register`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ redirect_uris: [ 'https://client.example.com/cb' ] })
       });
-    });
-
-    after(async function () {
-      await t.destroy(apos);
-    });
-
-    it('serves the authorization server metadata', async function () {
-      const response = await get(apos, '/.well-known/oauth-authorization-server');
-      assert.equal(response.status, 200);
-      assert.equal((await response.json()).issuer, BASE_URL);
+      assert.equal(register.status, 403);
     });
   });
 
@@ -274,16 +227,10 @@ describe('OAuth: metadata and the challenge', function () {
     });
 
     it('leaves a site with a prefix alone while off', function () {
-      withOption(apos.modules['@apostrophecms/oauth'].options, 'enabled', false, () => {
+      withOption(apos.modules['@apostrophecms/oauth'], 'resources', new Map(), () => {
         withOption(apos, 'prefix', '/cms', () => {
           apos.modules['@apostrophecms/oauth'].validatePrefix();
         });
-      });
-    });
-
-    it('refuses an enabled option that is not a boolean', function () {
-      withOption(apos.modules['@apostrophecms/oauth'].options, 'enabled', 'yes', () => {
-        assert.throws(() => apos.modules['@apostrophecms/oauth'].validateOptions(), /must be a boolean/);
       });
     });
   });

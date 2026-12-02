@@ -151,6 +151,7 @@ module.exports = function(options) {
       'methods',
       'extendMethods',
       'instantiate',
+      'enabled',
       'bundle'
     ]
       .concat(self.options.sections)
@@ -441,6 +442,30 @@ module.exports = function(options) {
         that[section][step.__meta.name] = step[section];
       }
     }
+  };
+
+  // Returns the definitions making up the inheritance chain of the
+  // given class name, most derived first. Used to examine top level
+  // properties such as `enabled` without instantiating the class.
+
+  self.getSteps = async function(className) {
+    const { steps } = await createPrep(className);
+    return steps;
+  };
+
+  // Returns false if the given class should not be instantiated
+  // because of a top level `enabled: false` property. The whole
+  // inheritance chain is considered, most derived first, and the
+  // first step that sets `enabled` decides. So a subclass of a
+  // class with `enabled: false` is also disabled unless it says
+  // `enabled: true`, and project level configuration can turn an
+  // npm module that is disabled by default back on. Only an explicit
+  // `false` disables a class.
+
+  self.isEnabled = async function(className) {
+    const steps = await self.getSteps(className);
+    const step = steps.find(step => step.enabled !== undefined);
+    return !step || (step.enabled !== false);
   };
 
   // Returns true if the given object is of the given moog class.

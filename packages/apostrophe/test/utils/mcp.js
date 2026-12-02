@@ -32,10 +32,8 @@ async function createMcpApos(root, {
         ...modules,
         '@apostrophecms/mcp': {
           ...modules['@apostrophecms/mcp'],
-          options: {
-            enabled: true,
-            ...options
-          }
+          enabled: true,
+          options
         }
       }
     });

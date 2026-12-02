@@ -739,6 +739,52 @@ describe('moog', function() {
     });
   });
 
+  describe('enabled', function() {
+    it('treats classes without "enabled" as enabled', async function() {
+      const moog = require('../lib/moog.js')({});
+      await moog.define('plain', {});
+      assert.strictEqual(await moog.isEnabled('plain'), true);
+    });
+
+    it('treats only an explicit false as disabled', async function() {
+      const moog = require('../lib/moog.js')({});
+      await moog.define('off', { enabled: false });
+      await moog.define('on', { enabled: true });
+      assert.strictEqual(await moog.isEnabled('off'), false);
+      assert.strictEqual(await moog.isEnabled('on'), true);
+    });
+
+    it('inherits "enabled", with the most derived setting winning', async function() {
+      const moog = require('../lib/moog.js')({});
+      await moog.define('base', { enabled: false });
+      await moog.define('inherits', { extend: 'base' });
+      await moog.define('overrides', {
+        extend: 'base',
+        enabled: true
+      });
+      await moog.define('offAgain', {
+        extend: 'overrides',
+        enabled: false
+      });
+      assert.strictEqual(await moog.isEnabled('inherits'), false);
+      assert.strictEqual(await moog.isEnabled('overrides'), true);
+      assert.strictEqual(await moog.isEnabled('offAgain'), false);
+    });
+
+    it('lets an implicit subclass turn a class back on', async function() {
+      const moog = require('../lib/moog.js')({});
+      await moog.define('twice', { enabled: false });
+      await moog.define('twice', { enabled: true });
+      assert.strictEqual(await moog.isEnabled('twice'), true);
+    });
+
+    it('accepts "enabled" as a top level property when creating', async function() {
+      const moog = require('../lib/moog.js')({});
+      await moog.define('creatable', { enabled: true });
+      assert(await moog.create('creatable', {}));
+    });
+  });
+
 });
 
 function delay(ms) {

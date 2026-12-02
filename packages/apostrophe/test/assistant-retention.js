@@ -44,8 +44,8 @@ describe('Assistant: retention', function () {
           }
         },
         '@apostrophecms/assistant': {
+          enabled: true,
           options: {
-            enabled: true,
             titleEffort: 'none',
             effort: 'high'
           }

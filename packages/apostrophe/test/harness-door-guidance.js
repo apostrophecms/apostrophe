@@ -54,9 +54,7 @@ describe('Harness: what each door reads', function () {
           }
         },
         '@apostrophecms/assistant': {
-          options: {
-            enabled: true
-          }
+          enabled: true
         },
         '@apostrophecms/styles': {
           styles: {
