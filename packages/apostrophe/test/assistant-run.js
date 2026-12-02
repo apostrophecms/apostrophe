@@ -899,6 +899,100 @@ describe('Assistant: chats and the run', function () {
     });
   });
 
+  describe('the user of a long run', function () {
+    async function newUser(username, role = 'editor') {
+      await t.createUser(apos, role, { username });
+      return apos.login.deserializeUser(
+        (await apos.user.find(apos.task.getReq(), { username }).toObject())._id
+      );
+    }
+
+    function runReq(user) {
+      return apos.aposHarness.withDoor(userReq(user), {
+        door: 'assistant',
+        lockId: 'chat-user',
+        requestId: 'request-user'
+      });
+    }
+
+    async function save(user, changes) {
+      const req = apos.task.getReq();
+      const found = await apos.user.find(req, { _id: user._id }).toObject();
+      await apos.user.update(req, {
+        ...found,
+        ...changes
+      });
+    }
+
+    it('is loaded again before a tool call once 30 seconds have passed, for every clone of the run', async function () {
+      const user = await newUser('long-run');
+      const req = runReq(user);
+      const clone = req.clone({ locale: 'en' });
+      // The first call takes the user as the request loaded them
+      await apos.aposAssistant.refreshRunUser(req, { freshFor: 0 });
+      await save(user, { title: 'Renamed meanwhile' });
+      // Still fresh: not loaded again
+      await apos.aposAssistant.refreshRunUser(req);
+      assert.notEqual(req.user.title, 'Renamed meanwhile');
+      await apos.aposAssistant.refreshRunUser(req, { freshFor: 0 });
+      assert.equal(req.user.title, 'Renamed meanwhile');
+      assert.equal(clone.user, req.user);
+    });
+
+    it('stops the run of a user who became a guest, was disabled or was deleted', async function () {
+      for (const [ username, change ] of [
+        [ 'run-demoted', user => save(user, { role: 'guest' }) ],
+        [ 'run-disabled', user => save(user, { disabled: true }) ],
+        [ 'run-deleted', user => apos.doc.db.deleteMany({ aposDocId: user.aposDocId }) ]
+      ]) {
+        const user = await newUser(username);
+        const req = runReq(user);
+        await apos.aposAssistant.refreshRunUser(req, { freshFor: 0 });
+        await change(user);
+        await assert.rejects(
+          apos.aposAssistant.refreshRunUser(req, { freshFor: 0 }),
+          { name: 'forbidden' },
+          username
+        );
+      }
+    });
+
+    it('is checked before every tool call of the assistant, and of no other door', async function () {
+      const user = await newUser('run-wired');
+      const req = runReq(user);
+      await apos.aposAssistant.refreshRunUser(req, { freshFor: 0 });
+      const handlers = apos.eventHandlers['@apostrophecms/ai'].beforeToolCall
+        .filter(handler => handler.moduleName === '@apostrophecms/assistant');
+      assert.equal(handlers[0].handlerName, 'refreshRunUser');
+      // Without the assistant's door, nothing is loaded
+      await save(user, { disabled: true });
+      await apos.aposAssistant.refreshRunUser(userReq(user), { freshFor: 0 });
+    });
+  });
+
+  describe('a token inside an attribute', function () {
+    it('never becomes a chip there: a link\'s title keeps the document\'s title as text', async function () {
+      const home = await apos.page.find(userReq(editor), { slug: '/' }).toObject();
+      const mentions = [ {
+        _id: home._id,
+        type: home.type,
+        kind: 'page',
+        title: 'Home',
+        url: home._url
+      } ];
+      const html = apos.aposAssistant.renderMarkdown(
+        `[link](https://example.com "@[Start](page:${home._id})") and @[Start](page:${home._id})`,
+        { mentions }
+      );
+      // One chip, for the token in the text
+      assert.equal(html.match(/apos-assistant-chip--action/g).length, 1);
+      const [ link ] = html.match(/<a href="https:\/\/example\.com"[^>]*>/);
+      assert(link.includes('title="Start"'));
+      assert(!link.includes('data-kind'));
+      assert(!/[\uE000\uE001]/.test(html));
+    });
+  });
+
   describe('asks', function () {
     it('waits on a browser ask that only the owning browser tab answers', async function () {
       const req = userReq(editor);

@@ -161,3 +161,31 @@ describe('MCP: bearer tokens on a site that reads them from a cookie', function 
     assert.equal(response.headers.get('www-authenticate'), challenge());
   });
 });
+
+// A valid token is not enough: the route serves those who work on content
+describe('MCP: a guest\'s bearer token', function () {
+  this.timeout(t.timeout);
+
+  let apos;
+
+  before(async function () {
+    apos = await createMcpApos(module, { role: 'guest' });
+  });
+
+  after(async function () {
+    await t.destroy(apos);
+  });
+
+  it('is refused with a 403: a user who can\'t view drafts may not use the server', async function () {
+    const created = [];
+    const createServer = apos.modules['@apostrophecms/mcp'].createServer;
+    apos.modules['@apostrophecms/mcp'].createServer = (req) => {
+      created.push(req.user);
+      return createServer(req);
+    };
+    const response = await post(apos);
+    assert.equal(response.status, 403);
+    assert.equal((await response.json()).name, 'forbidden');
+    assert.deepEqual(created, []);
+  });
+});

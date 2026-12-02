@@ -592,6 +592,7 @@
   "oauthHeading": "{{ client }} wants to connect to your account",
   "oauthHeadingUnnamed": "A tool wants to connect to your account",
   "oauthLoggedOut": "You're no longer logged in.",
+  "oauthMayNotConnect": "Your account on this site can't connect tools: it can only view published content.",
   "oauthNoLogin": "This site has no login page to send you to.",
   "oauthNotYou": "Not you?",
   "oauthOnlyIfYouStarted": "Only approve if you started this connection yourself.",

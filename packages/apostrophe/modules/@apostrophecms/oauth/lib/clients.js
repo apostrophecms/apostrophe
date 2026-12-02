@@ -22,11 +22,15 @@ const MAX_REDIRECT_URIS = 10;
 const MAX_URL_LENGTH = 2000;
 const MAX_TEXT_LENGTH = 200;
 const GRANT_TYPES = [ 'authorization_code', 'refresh_token' ];
-// Never valid as a redirect: they run or show content instead of reaching
-// the client
+// Never taken in the `redirectSchemes` option: a URL of these runs or shows
+// content instead of reaching an app, and http and https have rules of
+// their own
 const REFUSED_SCHEMES = [
-  'javascript:', 'data:', 'vbscript:', 'file:', 'blob:', 'about:', 'ws:', 'wss:', 'ftp:'
+  'http', 'https', 'javascript', 'data', 'vbscript', 'file', 'blob', 'about', 'ws', 'wss',
+  'ftp', 'mailto', 'tel', 'sms', 'intent', 'view-source'
 ];
+// RFC 3986 section 3.1, in lowercase, as the URL parser gives it
+const SCHEME = /^[a-z][a-z0-9+.-]*$/;
 // RFC 8252 section 7.3. `localhost` isn't recommended there, but CLI
 // clients use it
 const LOOPBACK_HOSTS = [ '127.0.0.1', '[::1]', 'localhost' ];
@@ -167,12 +171,33 @@ module.exports = (self) => {
       }
     },
 
+    // Checks the `redirectSchemes` option: an array of scheme names, without
+    // the colon, in lowercase
+    validateRedirectSchemes() {
+      const schemes = self.options.redirectSchemes;
+      const valid = Array.isArray(schemes) &&
+        schemes.every(scheme => (typeof scheme === 'string') && SCHEME.test(scheme));
+      if (!valid) {
+        throw new Error(
+          'The "@apostrophecms/oauth" module\'s redirectSchemes option must be an array of ' +
+          'URL scheme names in lowercase, without the colon, such as [ "cursor" ].'
+        );
+      }
+      const refused = schemes.find(scheme => REFUSED_SCHEMES.includes(scheme));
+      if (refused) {
+        throw new Error(
+          `The "@apostrophecms/oauth" module's redirectSchemes option may not include "${refused}".`
+        );
+      }
+    },
+
     // A redirect URI may be:
     //
     // - https
     // - http on a loopback host, for CLI clients (RFC 8252 section 7.3)
-    // - a private-use scheme, for desktop apps (`cursor://...`, RFC 8252
-    //   section 7.1), except schemes that run or show content
+    // - a private-use scheme the site allows with the `redirectSchemes`
+    //   option, for desktop apps (`cursor://...`, RFC 8252 section 7.1).
+    //   None by default: any app on the user's computer may claim a scheme
     //
     // and never has a fragment or credentials (RFC 6749 section 3.1.2)
     validateRedirectUri(uri) {
@@ -195,8 +220,8 @@ module.exports = (self) => {
         }
         return;
       }
-      if (REFUSED_SCHEMES.includes(url.protocol)) {
-        throw self.oauthError('invalid_redirect_uri', `The ${url.protocol} scheme is not allowed in a redirect URI: ${uri}.`);
+      if (!self.options.redirectSchemes.includes(url.protocol.replace(/:$/, ''))) {
+        throw self.oauthError('invalid_redirect_uri', `This site does not allow the ${url.protocol} scheme in a redirect URI: ${uri}.`);
       }
     },
 

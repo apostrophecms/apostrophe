@@ -9,6 +9,11 @@
 // step limit is the request's: a run gets what the earlier ones left.
 
 const DOOR = 'assistant';
+// Milliseconds a run goes on with the user as last loaded, before its next
+// tool call loads them again (see `refreshRunUser`)
+const USER_FRESH_FOR = 30 * 1000;
+// When each run's user was last loaded, by the user object its requests share
+const userLoadedAt = new WeakMap();
 const TITLE_MAX = 60;
 
 // The message is quoted material, and saying so is the cheapest defense
@@ -673,6 +678,55 @@ module.exports = (self) => {
           }
         }
         throw self.getRefusal(chat, { tabId });
+      }
+    },
+
+    /**
+     * Before a tool call of the assistant: loads the run's user again when
+     * they were last loaded more than 30 seconds ago, so that a run, which
+     * may last minutes, works with the rights the user has now. A user who
+     * is gone, disabled or archived, or who may no longer use the
+     * assistant, stops the run.
+     *
+     * A run's requests are clones of the one that started it and share its
+     * `user` object, so that object is updated in place: every clone, and
+     * every call after this one, then checks permissions as the user is
+     * now.
+     *
+     * @param {object} req
+     * @param {object} [options]
+     * @param {number} [options.freshFor] Milliseconds, for tests.
+     * @throws `forbidden` when the user may no longer use the assistant.
+     */
+    async refreshRunUser(req, { freshFor = USER_FRESH_FOR } = {}) {
+      const user = req.user;
+      if (!self.active || !user?._id ||
+        (self.apos.aposHarness.getDoor(req)?.door !== DOOR)) {
+        return;
+      }
+      const now = Date.now();
+      const loadedAt = userLoadedAt.get(user);
+      if (loadedAt === undefined) {
+        // The request that started the run has just loaded them
+        userLoadedAt.set(user, now);
+        return;
+      }
+      if (now - loadedAt < freshFor) {
+        return;
+      }
+      // Before the load, so calls made at once load them once
+      userLoadedAt.set(user, now);
+      const fresh = await self.apos.login.deserializeUser(user._id);
+      if (fresh) {
+        // How the user logged in is the request's own
+        const { _viaSession } = user;
+        for (const key of Object.keys(user)) {
+          delete user[key];
+        }
+        Object.assign(user, fresh, (_viaSession !== undefined) && { _viaSession });
+      }
+      if (!fresh || !self.canUse(req)) {
+        throw self.apos.error('forbidden', 'The user may no longer use the assistant.');
       }
     },
 

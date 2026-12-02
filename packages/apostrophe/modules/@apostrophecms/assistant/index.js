@@ -130,6 +130,10 @@ module.exports = {
   handlers(self) {
     return {
       '@apostrophecms/ai:beforeToolCall': {
+        // First: every other check, and the call, is made as the user is now
+        async refreshRunUser(req) {
+          await self.refreshRunUser(req);
+        },
         // A document open in an editor is written through that editor; a
         // refused call never asks for approval
         async checkHeldDocuments(req, payload) {

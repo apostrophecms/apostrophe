@@ -6,10 +6,65 @@ const { klona } = require('klona');
 
 module.exports = (self) => {
   return {
-    // The schema AI reads and writes a document type or widget type through
-    // (see `getAiSchema` of doc and widget types)
+    /**
+     * The schema AI reads and writes a document type or widget type
+     * through: the type's own `getAiSchema`, less what no AI schema may
+     * hold, whatever a project's `getAiSchema` returns:
+     *
+     * - A field the user may not view (`viewPermission`), as a REST API
+     *   response leaves it out (`removeForbiddenFields`). A field the user
+     *   may view but not edit stays: its write is refused by conversion.
+     * - A relationship to a type AI may never read (`getDeniedTypes`: users
+     *   and permission groups), at any depth, and an array or object left
+     *   with no fields by that. So AI neither reads who a document names
+     *   nor names anyone: it can't grant a user or a group anything.
+     *
+     * A field left out is kept as the document holds it by every write (see
+     * `newValue`).
+     *
+     * @param {object} req
+     * @param {object} manager A doc type or widget type manager.
+     * @returns {object[]} Treat it as read-only.
+     */
     getAiSchemaOf(req, manager) {
-      return manager.getAiSchema(req);
+      const denied = self.apos.ai.getDeniedTypes();
+      return restrict(manager.getAiSchema(req).filter(field => {
+        return !field.viewPermission || self.apos.permission.can(
+          req,
+          field.viewPermission.action,
+          field.viewPermission.type
+        );
+      }));
+
+      // `schema` without the relationships to denied types, the same array
+      // when it has none
+      function restrict(schema) {
+        let changed = false;
+        const kept = [];
+        for (const field of schema) {
+          if ([ 'relationship', 'relationshipReverse' ].includes(field.type)) {
+            if (denied.includes(field.withType)) {
+              changed = true;
+              continue;
+            }
+          } else if (Array.isArray(field.schema) &&
+            [ 'array', 'object' ].includes(field.type)) {
+            const inner = restrict(field.schema);
+            if (inner !== field.schema) {
+              changed = true;
+              if (inner.length) {
+                kept.push({
+                  ...field,
+                  schema: inner
+                });
+              }
+              continue;
+            }
+          }
+          kept.push(field);
+        }
+        return changed ? kept : schema;
+      }
     },
 
     /**

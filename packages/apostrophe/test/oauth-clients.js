@@ -98,12 +98,11 @@ describe('OAuth: clients', function () {
       });
     });
 
-    it('takes loopback and private-use scheme redirect URIs', async function () {
+    it('takes loopback redirect URIs', async function () {
       const redirectUris = [
         'http://127.0.0.1/callback',
         'http://[::1]:8080/callback',
-        'http://localhost:33418/',
-        'cursor://anysphere.cursor-mcp/oauth/callback'
+        'http://localhost:33418/'
       ];
       const response = await register(apos, {
         redirect_uris: redirectUris,
@@ -138,6 +137,9 @@ describe('OAuth: clients', function () {
         'javascript:alert(1)',
         'data:text/html,hi',
         'file:///etc/passwd',
+        // A private-use scheme the site doesn't allow: none by default
+        'cursor://anysphere.cursor-mcp/oauth/callback',
+        'intent://tool.example.com/#Intent;end',
         '/relative/callback',
         'not a url'
       ]) {
@@ -570,5 +572,46 @@ describe('OAuth: clients', function () {
         await assert.rejects(fetchLocal('/client.json', { timeout: 200 }), /no response within 0.2 seconds/);
       });
     });
+  });
+});
+
+describe('OAuth: clients, with redirectSchemes', function () {
+  this.timeout(t.timeout);
+
+  let apos;
+
+  after(async function () {
+    await t.destroy(apos);
+  });
+
+  it('takes a redirect URI of an allowed private-use scheme, and of no other', async function () {
+    apos = await createOauthApos(module, { oauth: { redirectSchemes: [ 'cursor' ] } });
+    const allowed = await register(apos, {
+      redirect_uris: [ 'cursor://anysphere.cursor-mcp/oauth/callback' ]
+    });
+    assert.equal(allowed.status, 201);
+    const other = await register(apos, {
+      redirect_uris: [ 'vscode://vendor.extension/callback' ]
+    });
+    await assertOauthError(other, 400, 'invalid_redirect_uri');
+  });
+
+  it('refuses a scheme that runs or shows content, and a badly written one', function () {
+    const oauth = apos.modules['@apostrophecms/oauth'];
+    const original = oauth.options.redirectSchemes;
+    try {
+      for (const redirectSchemes of [
+        [ 'javascript' ], [ 'data' ], [ 'https' ], [ 'cursor:' ], [ 'Cursor' ], 'cursor', [ 7 ]
+      ]) {
+        oauth.options.redirectSchemes = redirectSchemes;
+        assert.throws(
+          () => oauth.validateOptions(),
+          /redirectSchemes/,
+          JSON.stringify(redirectSchemes)
+        );
+      }
+    } finally {
+      oauth.options.redirectSchemes = original;
+    }
   });
 });

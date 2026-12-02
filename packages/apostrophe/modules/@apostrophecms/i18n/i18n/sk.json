@@ -493,6 +493,7 @@
   "oauthHeading": "{{ client }} sa chce pripojiť k vášmu účtu",
   "oauthHeadingUnnamed": "Nástroj sa chce pripojiť k vášmu účtu",
   "oauthLoggedOut": "Už nie ste prihlásený.",
+  "oauthMayNotConnect": "Váš účet na tomto webe nemôže pripájať nástroje: môže si len prezerať publikovaný obsah.",
   "oauthNoLogin": "Tento web nemá prihlasovaciu stránku, na ktorú by vás mohol poslať.",
   "oauthNotYou": "Nie ste to vy?",
   "oauthOnlyIfYouStarted": "Schváľte len vtedy, ak ste toto pripojenie spustili sami.",

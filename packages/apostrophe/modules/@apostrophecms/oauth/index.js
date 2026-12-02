@@ -41,7 +41,13 @@ module.exports = {
     // In seconds. How long a connection lasts from the moment the user
     // approves it, however often the tool is used. After that the user must
     // approve again. This is the refresh token's lifetime
-    connectionLifetime: 30 * 24 * 60 * 60
+    connectionLifetime: 30 * 24 * 60 * 60,
+    // The private-use URL schemes a tool may be sent back to after the
+    // user decides, besides https and http on this computer, which are
+    // always allowed. Desktop apps that are not CLI tools use one:
+    // `redirectSchemes: [ 'cursor' ]` lets Cursor connect. None by
+    // default: allow only the schemes of tools your users have
+    redirectSchemes: []
   },
   init(self) {
     self.validateOptions();
@@ -81,6 +87,17 @@ module.exports = {
         // survives, even the one that made the change: a new password
         // means every tool asks again
         async removeConnectionsOnPasswordChange(req, doc) {
+          if (self.isEnabled()) {
+            await self.removeUserConnections(doc._id);
+          }
+        }
+      },
+      '@apostrophecms/user:afterLoginBarred': {
+        // A disabled or archived user's tokens stop working anyway (see
+        // verifyAccessToken). This ends the connections for good, as a new
+        // password does, so none works again if the user is enabled or
+        // rescued later
+        async removeConnectionsOnLoginBarred(req, doc) {
           if (self.isEnabled()) {
             await self.removeUserConnections(doc._id);
           }
@@ -252,6 +269,7 @@ module.exports = {
         if (typeof clientMetadataDocuments !== 'boolean') {
           throw new Error('The "@apostrophecms/oauth" module\'s clientMetadataDocuments option must be a boolean.');
         }
+        self.validateRedirectSchemes();
         for (const name of [ 'accessTokenLifetime', 'connectionLifetime' ]) {
           const value = self.options[name];
           if (!Number.isInteger(value) || (value <= 0)) {
