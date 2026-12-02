@@ -32,9 +32,11 @@ module.exports = {
       // editor drags it to another, remembered per device. It hides while
       // its window is open and rests low while any other modal is. `label`
       // names it for assistive technology (an i18n key), `icon` is a
-      // registered icon name.
+      // registered icon name. Only logged-in users see it; `permission`
+      // (`{ action, type }`, `type` optional) narrows that further, checked
+      // in draft mode as admin bar items are.
       addTrigger(name, {
-        componentName, props = {}, label, icon, corner = 'bottom-right'
+        componentName, props = {}, label, icon, corner = 'bottom-right', permission
       }) {
         if (self.triggers.some(trigger => trigger.name === name)) {
           throw new Error(`The window trigger "${name}" is already added.`);
@@ -51,13 +53,23 @@ module.exports = {
           props,
           label,
           icon,
-          corner
+          corner,
+          permission
         });
+      },
+      // The window triggers `req` may see: none without a user, as on the
+      // login page, which is in the `apos` scene
+      getVisibleTriggers(req) {
+        if (!req.user) {
+          return [];
+        }
+        return self.triggers.filter(({ permission }) => !permission ||
+          self.apos.permission.can(req, permission.action, permission.type, 'draft'));
       },
       getBrowserData(req) {
         return {
           modals: self.modals,
-          triggers: self.triggers,
+          triggers: self.getVisibleTriggers(req),
           components: {
             the: self.options.components.the || 'TheAposModals',
             confirm: self.options.components.confirm || 'AposModalConfirm',
