@@ -24,7 +24,8 @@
 //
 // The register endpoint is also limited per address (see
 // `checkRegistrationRate`), and refuses new clients while too many wait for
-// an approval (see `checkUnapprovedClients`).
+// an approval (see `checkUnapprovedClients`). Fetching a CIMD document is
+// limited per address too (see `checkDocumentFetchRate` in lib/cimd.js).
 
 const crypto = require('node:crypto');
 const ipaddr = require('ipaddr.js');
@@ -126,39 +127,60 @@ module.exports = (self) => {
     // Throws a `429` OAuth error once the address `ip` has registered
     // `registrationThrottle.allowedRegistrations` clients in the current
     // window of `registrationThrottle.perMinutes`. Counts this registration
-    // otherwise. The window is fixed, not sliding: it's cheap, and an
-    // address gets at most twice the allowance across a window's edge
+    // otherwise
     async checkRegistrationRate(ip) {
       const throttle = self.options.registrationThrottle;
       if (!throttle) {
         return;
       }
-      const windowMs = throttle.perMinutes * 60 * 1000;
+      const minutes = await self.countForAddress('', ip, {
+        allowed: throttle.allowedRegistrations,
+        perMinutes: throttle.perMinutes
+      });
+      if (minutes) {
+        throw self.oauthError(
+          'too_many_requests',
+          `Too many clients registered from this address. Try again in ${minutes} minute${(minutes === 1) ? '' : 's'}.`,
+          429
+        );
+      }
+    },
+
+    // Counts one more of something an address may do `allowed` times per
+    // window of `perMinutes`. Returns 0 when it was counted, or the minutes
+    // until the window ends when the address has used its allowance.
+    // `prefix` keeps what is counted apart: '' for registrations, as they
+    // were first stored, 'fetch|' for fetched client metadata documents
+    // (see lib/cimd.js). The address is counted as `getRegistrationAddress`
+    // gives it. The window is fixed, not sliding: it's cheap, and an
+    // address gets at most twice the allowance across a window's edge
+    async countForAddress(prefix, ip, { allowed, perMinutes }) {
+      const windowMs = perMinutes * 60 * 1000;
       const windowStart = Math.floor(Date.now() / windowMs) * windowMs;
-      const _id = `${self.getRegistrationAddress(ip)}|${windowStart}`;
+      const _id = `${prefix}${self.getRegistrationAddress(ip)}|${windowStart}`;
       // A conditional increment is one statement on every database, so two
       // requests can't both take the last place. Not an upsert, which the
       // Postgres and SQLite adapters do as a read, then a write
       const counted = async () => {
         const { matchedCount } = await self.registrations.updateOne({
           _id,
-          count: { $lt: throttle.allowedRegistrations }
+          count: { $lt: allowed }
         }, {
           $inc: { count: 1 }
         });
         return matchedCount === 1;
       };
       if (await counted()) {
-        return;
+        return 0;
       }
       try {
-        // The window's first registration
+        // The window's first
         await self.registrations.insertOne({
           _id,
           count: 1,
           expiresAt: new Date(windowStart + windowMs)
         });
-        return;
+        return 0;
       } catch (e) {
         if (e.code !== 11000) {
           throw e;
@@ -166,14 +188,9 @@ module.exports = (self) => {
       }
       // Another request started the window first
       if (await counted()) {
-        return;
+        return 0;
       }
-      const minutes = Math.ceil((windowStart + windowMs - Date.now()) / 60000);
-      throw self.oauthError(
-        'too_many_requests',
-        `Too many clients registered from this address. Try again in ${minutes} minute${(minutes === 1) ? '' : 's'}.`,
-        429
-      );
+      return Math.max(1, Math.ceil((windowStart + windowMs - Date.now()) / 60000));
     },
 
     // Registers a client from DCR metadata. Returns the registration
@@ -200,7 +217,12 @@ module.exports = (self) => {
     // null when there is none. For a CIMD client id, fetches the document if
     // it isn't cached, and throws an `invalid_client` OAuth error when it
     // can't be fetched or isn't valid
-    async getClient(clientId) {
+    //
+    // `ip` is the address of the request that named the client, when it
+    // may be anyone's: fetching a document is then limited per address (see
+    // `checkDocumentFetchRate`), and a `429` OAuth error is thrown past the
+    // limit
+    async getClient(clientId, { ip } = {}) {
       if ((typeof clientId !== 'string') || !clientId.length || (clientId.length > MAX_URL_LENGTH)) {
         return null;
       }
@@ -208,7 +230,7 @@ module.exports = (self) => {
         if (!self.options.clientMetadataDocuments) {
           return null;
         }
-        return self.getClientFromDocument(clientId);
+        return self.getClientFromDocument(clientId, { ip });
       }
       // The TTL index removes an expired client within a minute or so
       const client = await self.clients.findOne({

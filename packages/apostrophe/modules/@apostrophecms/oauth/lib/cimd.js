@@ -11,6 +11,9 @@
 //   address (or is rebound to one) is refused too.
 // - No redirects followed.
 // - A size cap and a timeout.
+// - A limit on how many documents one address can make this server fetch
+//   (the `documentFetchThrottle` option), since the authorize endpoint
+//   fetches for anyone.
 //
 // The `clientMetadataDocuments: false` option turns CIMD off, for hosts that
 // don't allow outbound requests: clients then use DCR.
@@ -44,7 +47,33 @@ module.exports = (self) => {
       return clientId.startsWith('https://');
     },
 
-    async getClientFromDocument(clientId) {
+    // Throws a `429` OAuth error once the address `ip` has made this server
+    // fetch `documentFetchThrottle.allowedFetches` documents in the current
+    // window of `documentFetchThrottle.perMinutes`. Counts this fetch
+    // otherwise. The authorize endpoint fetches for anyone, logged in or
+    // not, so without a limit this server could be made to send requests to
+    // other sites without end. Only fetches count: a cached document costs
+    // nothing, so the tools people really use are never held back
+    async checkDocumentFetchRate(ip) {
+      const throttle = self.options.documentFetchThrottle;
+      if (!throttle) {
+        return;
+      }
+      const minutes = await self.countForAddress('fetch|', ip, {
+        allowed: throttle.allowedFetches,
+        perMinutes: throttle.perMinutes
+      });
+      if (minutes) {
+        throw self.oauthError(
+          'too_many_requests',
+          `Too many client metadata documents fetched for this address. Try again in ${minutes} minute${(minutes === 1) ? '' : 's'}.`,
+          429
+        );
+      }
+    },
+
+    // `ip`: see `getClient`
+    async getClientFromDocument(clientId, { ip } = {}) {
       const cached = await self.clients.findOne({
         _id: clientId,
         source: 'cimd',
@@ -58,6 +87,9 @@ module.exports = (self) => {
         };
       }
       self.validateClientMetadataDocumentUrl(clientId);
+      if (ip !== undefined) {
+        await self.checkDocumentFetchRate(ip);
+      }
       let document, maxAge;
       try {
         ({ document, maxAge } = await self.fetchClientMetadataDocument(clientId));

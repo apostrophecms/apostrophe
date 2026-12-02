@@ -584,6 +584,87 @@ describe('OAuth: clients', function () {
       assert.ok(Math.abs(seconds - 600) < 5, String(seconds));
     });
 
+    describe('limiting fetches', function () {
+      const oauth = () => apos.modules['@apostrophecms/oauth'];
+
+      beforeEach(async function () {
+        await oauth().registrations.deleteMany({ _id: /^fetch\|/ });
+        answer = url => ({
+          document: document({ client_id: url }),
+          maxAge: 600
+        });
+      });
+
+      it('refuses an address that makes the server fetch too many documents', async function () {
+        const { allowedFetches } = oauth().options.documentFetchThrottle;
+        assert.equal(allowedFetches, 20);
+        const url = i => `https://client.example.com/oauth/${i}.json`;
+        for (let i = 0; i < allowedFetches; i++) {
+          await oauth().getClient(url(i), { ip: '203.0.113.20' });
+        }
+        await assert.rejects(
+          oauth().getClient(url('one-more'), { ip: '203.0.113.20' }),
+          e => (e.status === 429) && (e.oauth.error === 'too_many_requests') &&
+            /Try again in \d+ minutes?\./.test(e.oauth.error_description)
+        );
+        // Nothing was fetched for the refused request
+        assert.equal(fetched.length, allowedFetches);
+        // A cached document costs nothing, so a tool already known still works
+        assert.ok(await oauth().getClient(url(0), { ip: '203.0.113.20' }));
+        // Another address has its own allowance, and so do registrations
+        assert.ok(await oauth().getClient(url('other'), { ip: '203.0.113.21' }));
+        await oauth().checkRegistrationRate('203.0.113.20');
+      });
+
+      it('counts a fetch that fails, and none for a URL it would never fetch', async function () {
+        answer = () => {
+          throw new Error('unreachable');
+        };
+        const { allowedFetches } = oauth().options.documentFetchThrottle;
+        for (let i = 0; i < allowedFetches; i++) {
+          await assert.rejects(
+            oauth().getClient(DOCUMENT_URL, { ip: '203.0.113.22' }),
+            e => e.status === 400
+          );
+          // Not a valid document URL: refused before any fetch
+          await assert.rejects(
+            oauth().getClient('https://client.example.com/', { ip: '203.0.113.22' }),
+            e => e.status === 400
+          );
+        }
+        await assert.rejects(
+          oauth().getClient(DOCUMENT_URL, { ip: '203.0.113.22' }),
+          e => e.status === 429
+        );
+      });
+
+      it('limits no call without an address, takes false to turn the limit off, and refuses a bad option', async function () {
+        const { documentFetchThrottle } = oauth().options;
+        for (let i = 0; i < 25; i++) {
+          await oauth().getClient(`https://client.example.com/internal/${i}.json`);
+        }
+        try {
+          oauth().options.documentFetchThrottle = false;
+          for (let i = 0; i < 25; i++) {
+            await oauth().getClient(`https://client.example.com/off/${i}.json`, { ip: '203.0.113.23' });
+          }
+          for (const bad of [ true, {}, {
+            allowedFetches: 0,
+            perMinutes: 60
+          }, {
+            allowedFetches: 5,
+            perMinutes: 1.5
+          } ]) {
+            oauth().options.documentFetchThrottle = bad;
+            assert.throws(() => oauth().validateOptions(), /documentFetchThrottle option/);
+          }
+        } finally {
+          oauth().options.documentFetchThrottle = documentFetchThrottle;
+          oauth().validateOptions();
+        }
+      });
+    });
+
     it('keeps the cache time within bounds', async function () {
       for (const [ maxAge, expected ] of [
         [ 0, 5 * 60 ],

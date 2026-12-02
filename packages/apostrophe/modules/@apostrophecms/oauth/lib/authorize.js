@@ -51,10 +51,21 @@ module.exports = (self) => {
       // Errors shown to the user, sent nowhere
       let client;
       try {
-        client = await self.getClient(query.client_id);
+        client = await self.getClient(query.client_id, { ip: req.ip });
       } catch (e) {
         if (!e.oauth) {
           throw e;
+        }
+        // Not the tool's fault, and nothing was fetched
+        if (e.status === 429) {
+          self.logWarn(req, 'client-document-fetch-limit', {
+            clientId: self.clipForLog(query.client_id)
+          });
+          return self.sendErrorPage(req, res, 429, {
+            reason: req.t('apostrophe:oauthTooManyRequests'),
+            advice: 'retry',
+            details: e.oauth
+          });
         }
         self.logWarn(req, 'client-document-failed', {
           clientId: self.clipForLog(query.client_id),

@@ -493,6 +493,7 @@
   "oauthReturnToLocal": "{{ name }}, auf diesem Computer",
   "oauthServerError": "Auf dieser Website ist etwas schiefgelaufen.",
   "oauthSite": "Website",
+  "oauthTooManyRequests": "Diese Website hat in kurzer Zeit zu viele Tools für dein Netzwerk geprüft. Warte eine Weile und versuche es dann erneut.",
   "oauthUnknownClient": "Diese Website kennt das Tool nicht, das dich hierher geschickt hat.",
   "oauthUser": "Als",
   "office": "Office-Dokumente",
