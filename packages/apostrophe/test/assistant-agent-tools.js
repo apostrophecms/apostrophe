@@ -63,8 +63,8 @@ describe('Assistant: describe_images and delegate', function () {
           }
         },
         '@apostrophecms/assistant': {
+          enabled: true,
           options: {
-            enabled: true,
             titleEffort: 'none',
             effort: 'high',
             delegationMaxSteps: 3

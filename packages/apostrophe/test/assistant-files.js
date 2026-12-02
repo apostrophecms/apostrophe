@@ -22,6 +22,9 @@ for (const key of [ null, 'testkey' ]) {
       apos = await t.create({
         root: module,
         modules: {
+          '@apostrophecms/assistant': {
+            enabled: true
+          },
           ...(key && {
             '@apostrophecms/uploadfs': {
               options: {

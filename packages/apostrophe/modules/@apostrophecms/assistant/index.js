@@ -2,8 +2,19 @@
 // editor's chats with AI, each request run as one background job on the
 // harness's tools and guidance, through the `assistant` door.
 //
-// Off by default. Unless `enabled` is set and the AI engine is active, it
-// adds no routes, no halo and no browser data, and creates no collections.
+// Off by default. To turn it on, add `enabled: true` to its configuration,
+// outside of `options`:
+//
+// '@apostrophecms/assistant': {
+//   enabled: true
+// }
+//
+// Until then the module is not
+// instantiated at all, so `apos.aposAssistant` does not exist and none of
+// its browser code is built. Code that extends the assistant should `improve`
+// it, or check that `apos.aposAssistant` exists first. Even when enabled, it
+// adds no routes, no halo and no browser data, and creates no collections
+// unless the AI engine is active.
 //
 // A chat runs one request at a time; chats run in parallel. The browser tab
 // that sends a request owns it: only that browser tab answers the request's
@@ -17,9 +28,9 @@
 // read when the editor opens the step.
 
 module.exports = {
+  enabled: false,
   options: {
     alias: 'aposAssistant',
-    enabled: false,
     // effort: the effort route requests run on; the engine's default when
     //   unset
     // The effort route of the chat-title call; 'none' makes no model call
@@ -71,6 +82,13 @@ module.exports = {
     'stop-icon': 'Stop',
     'check-icon': 'Check'
   },
+  i18n: {
+    // Its own namespace: a site with the assistant turned off loads none
+    // of these strings
+    aposAssistant: {
+      browser: true
+    }
+  },
   init(self) {
     self.validateOptions();
     // Set once the AI engine is active too
@@ -91,7 +109,7 @@ module.exports = {
       self.addWidgetOperation('assistantLocalize', {
         label: 'apostrophe:localize',
         icon: 'translate-icon',
-        prompt: 'apostrophe:assistantLocalizePrompt'
+        prompt: 'aposAssistant:assistantLocalizePrompt'
       });
     }
     self.addAskKind('browser', { accept: self.acceptBrowserAnswer });
@@ -181,7 +199,7 @@ module.exports = {
         // After the AI engine's own activation, which comes first in the
         // module order
         async activate() {
-          if (!self.options.enabled || !self.apos.ai.active) {
+          if (!self.apos.ai.active) {
             return;
           }
           self.validateEffortOptions();
@@ -191,8 +209,9 @@ module.exports = {
           self.startSweeps();
           self.apos.modal.addTrigger('assistant', {
             componentName: 'AposAssistant',
-            label: 'apostrophe:assistantOpen',
-            icon: 'creation-icon'
+            label: 'aposAssistant:assistantOpen',
+            icon: 'creation-icon',
+            permission: self.getPermission()
           });
           // Every widget type's menus, now that the assistant can open
           for (const [ name, { label, icon } ] of Object.entries(self.widgetOperations)) {
@@ -209,9 +228,6 @@ module.exports = {
     };
   },
   middleware(self) {
-    if (!self.options.enabled) {
-      return {};
-    }
     return {
       // Before the route reads it: an editor's save of fields the
       // assistant wrote into it (see lib/outside.js)
@@ -231,9 +247,6 @@ module.exports = {
     };
   },
   apiRoutes(self) {
-    if (!self.options.enabled) {
-      return {};
-    }
     return {
       get: {
         chat: route(async (req) => {
@@ -449,15 +462,15 @@ module.exports = {
         if (!self.active) {
           throw self.apos.error('notfound');
         }
+        if (!self.canUse(req)) {
+          throw self.apos.error('forbidden');
+        }
         self.getOwnerId(req);
         return handler(req);
       };
     }
   },
   routes(self) {
-    if (!self.options.enabled) {
-      return {};
-    }
     return {
       get: {
         // A chat's file, for its owner only
@@ -502,7 +515,9 @@ module.exports = {
       ...require('./lib/render')(self),
       // Only once active: a site without the assistant sends nothing of it
       getBrowserData(req) {
-        if (!self.active) {
+        // Not on the login page either, which is in the `apos` scene
+        // without a user
+        if (!self.active || !self.canUse(req)) {
           return null;
         }
         return {

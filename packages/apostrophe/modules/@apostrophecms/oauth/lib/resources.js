@@ -11,9 +11,8 @@ const WELL_KNOWN = '/.well-known/oauth-protected-resource';
 
 module.exports = (self) => {
   return {
-    // Registers the route at `path` as a protected resource. Call it from
-    // the resource module's `init`. Returns false, and registers nothing,
-    // when the site has turned the server off with `enabled: false`.
+    // Registers the route at `path` as a protected resource, which turns
+    // the server on. Call it from the resource module's `init`.
     //
     // `name` is the metadata's `resource_name`.
     //
@@ -30,14 +29,10 @@ module.exports = (self) => {
       if ((description != null) && ![ 'string', 'function' ].includes(typeof description)) {
         throw new Error(`An OAuth resource's description must be a string or a function of req: "${path}".`);
       }
-      if (self.options.enabled === false) {
-        return false;
-      }
       self.resources.set(path, {
         name,
         description
       });
-      return true;
     },
 
     // The approval page's description of the resource whose identifier is

@@ -31,8 +31,8 @@ describe('Assistant: working in open editors', function () {
           }
         },
         '@apostrophecms/assistant': {
+          enabled: true,
           options: {
-            enabled: true,
             titleEffort: 'none'
           }
         },

@@ -48,8 +48,8 @@ describe('Assistant: browser tools', function () {
           }
         },
         '@apostrophecms/assistant': {
+          enabled: true,
           options: {
-            enabled: true,
             titleEffort: 'none'
           }
         },
