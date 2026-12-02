@@ -363,13 +363,27 @@ module.exports = function(options) {
 
     function returnDefault() {
       if (def === undefined) {
-        def = dayjs().format('YYYY-MM-DD');
+        def = dayjs(now).format('YYYY-MM-DD');
       }
       return def;
     }
 
+    // Only digits may appear between the separators. Anything else, such as
+    // a word, is left to the Date parser below
+    function numeric(separator) {
+      return date.split(separator).every(component => component.match(/^\d+$/));
+    }
+
+    // A full ISO 8601 date and time, as stored by `dateAndTime` schema fields.
+    // The whole string must match, so `2022-05-09Tgarbage` is not one
+    const isoDateTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/;
+
     if (typeof (date) === 'string') {
-      if (date.match(/\//)) {
+      if (isoDateTime.test(date)) {
+        // Returned unchanged, time included, as long as it is a real date
+        return isNaN(new Date(date).getTime()) ? returnDefault() : date;
+      }
+      if (date.match(/\//) && numeric('/')) {
         components = date.split('/');
         if (components.length === 2) {
           // Convert mm/dd to yyyy-mm-dd
@@ -397,7 +411,7 @@ module.exports = function(options) {
         } else {
           return returnDefault();
         }
-      } else if (date.match(/-/)) {
+      } else if (date.match(/-/) && numeric('-')) {
         components = date.split('-');
         if (components.length === 2) {
           // Convert mm-dd to yyyy-mm-dd
@@ -414,7 +428,7 @@ module.exports = function(options) {
       if (date === null) {
         return returnDefault();
       }
-      date = (now || new Date(date));
+      date = new Date(date);
       if (isNaN(date.getTime())) {
         return returnDefault();
       }
