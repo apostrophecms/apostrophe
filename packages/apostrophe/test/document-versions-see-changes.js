@@ -1818,7 +1818,7 @@ describe('Document Versions draft changes', function () {
         assert.equal((await stored(draft._id)).note, 'Noted');
       });
 
-      it('should refuse a strict patch that leaves the whole document invalid', async function () {
+      it('should refuse a patch that leaves another field invalid', async function () {
         // Valid in the draft: the note is required while the flag is on only
         const { draft, rows } = await edited({
           flag: true,
@@ -1830,12 +1830,7 @@ describe('Document Versions draft changes', function () {
         const { restore } = rowAt(rows, 'flag');
 
         const error = await apos.http.patch(`/api/v1/story/${draft._id}`, {
-          body: {
-            _patches: [ {
-              ...restore.patch,
-              _strict: true
-            } ]
-          },
+          body: { _patches: [ restore.patch ] },
           jar
         }).catch(error => error);
 
@@ -1843,15 +1838,6 @@ describe('Document Versions draft changes', function () {
         assert.equal(error.body.name, 'invalid');
         assert.equal(error.body.data.errors[0].path, 'note');
         assert.equal((await stored(draft._id)).flag, false);
-
-        // Not strict, the patch is checked for the flag alone and saves
-        await apos.http.patch(`/api/v1/story/${draft._id}`, {
-          body: { _patches: [ restore.patch ] },
-          jar
-        });
-        const saved = await stored(draft._id);
-        assert.equal(saved.flag, true);
-        assert.equal(saved.note, '');
       });
     });
   });

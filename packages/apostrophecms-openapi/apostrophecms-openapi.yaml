@@ -1824,8 +1824,6 @@ components:
         Allows for patching of costom user added fields.
         It blocks the modification of the title, slu, and type fields.
       properties:
-        _strict:
-          $ref: '#/components/schemas/StrictPatchFlag'
         _explicitSave:
           $ref: '#/components/schemas/ExplicitSaveFlag'
         _restoreVersion:
@@ -2721,8 +2719,6 @@ components:
           - type: integer
             minimum: 0
           description: New position (required if moving page)
-        _strict:
-          $ref: '#/components/schemas/StrictPatchFlag'
         _explicitSave:
           $ref: '#/components/schemas/ExplicitSaveFlag'
         _restoreVersion:
@@ -3283,15 +3279,6 @@ components:
         version. Not stored on the document.
       example: true
       title: AiSaveFlag
-    StrictPatchFlag:
-      type: boolean
-      description: |
-        Saves the patch only if the whole document is then valid, as a save from its editor
-        must be. Without it a patch is validated for the fields it names only. A patch that
-        would leave the document invalid is refused with `400` (`invalid`). Not stored on
-        the document.
-      example: true
-      title: StrictPatchFlag
     DocVersion:
       type: object
       description: |
@@ -3579,8 +3566,7 @@ components:
           type: object
           description: |
             Draft changes only: the PATCH body that puts the published value back, and the one
-            that undoes that. Send it to the document's PATCH endpoint, with `_strict: true`
-            to refuse a result that would leave the document invalid. Absent where a patch
+            that undoes that. Send it to the document's PATCH endpoint. Absent where a patch
             cannot restore the value exactly
           properties:
             patch:
@@ -4617,7 +4603,7 @@ paths:
 
         Can use MongoDB-style operators and dot notation for nested properties. Include `_targetId` and `_position` to move the page within the tree.
 
-        Include `_strict: true` to save only if the whole page is then valid, as the restore patches of `GET /@apostrophecms/document-versions/draft-changes` are sent.
+        Fields the patch does not name are validated too when their `if`, `requiredIf` or dynamic choices depend on a field it changes, so a patch is refused with `400` (`invalid`) wherever a save of the whole page would refuse those fields. If the patch changes the page's type, every field of the new type is validated.
       operationId: PagePatchById
       parameters:
         - $ref: '#/components/parameters/DocumentId'
@@ -4650,11 +4636,6 @@ paths:
                 summary: Update nested content with dot notation
                 value:
                   "description.items.0.content": "<p>Updated content</p>"
-              strict_patch:
-                summary: Patch only if the whole page stays valid
-                value:
-                  title: "About"
-                  _strict: true
       responses:
         '200':
           description: Page updated successfully
@@ -5439,8 +5420,6 @@ paths:
             schema:
               type: object
               properties:
-                _strict:
-                  $ref: '#/components/schemas/StrictPatchFlag'
                 title:
                   type: string
                   description: Display name for the user
@@ -6880,8 +6859,6 @@ paths:
                 - $ref: '#/components/schemas/Styles'
                 - type: object
                   properties:
-                    _strict:
-                      $ref: '#/components/schemas/StrictPatchFlag'
                     _explicitSave:
                       $ref: '#/components/schemas/ExplicitSaveFlag'
                     _restoreVersion:
@@ -7639,8 +7616,6 @@ paths:
             schema:
               type: object
               properties:
-                _strict:
-                  $ref: '#/components/schemas/StrictPatchFlag'
                 _explicitSave:
                   $ref: '#/components/schemas/ExplicitSaveFlag'
                 _restoreVersion:
@@ -8429,8 +8404,6 @@ paths:
             schema:
               type: object
               properties:
-                _strict:
-                  $ref: '#/components/schemas/StrictPatchFlag'
                 _explicitSave:
                   $ref: '#/components/schemas/ExplicitSaveFlag'
                 _restoreVersion:
@@ -9155,8 +9128,6 @@ paths:
             schema:
               type: object
               properties:
-                _strict:
-                  $ref: '#/components/schemas/StrictPatchFlag'
                 _explicitSave:
                   $ref: '#/components/schemas/ExplicitSaveFlag'
                 _restoreVersion:
@@ -9891,8 +9862,6 @@ paths:
             schema:
               type: object
               properties:
-                _strict:
-                  $ref: '#/components/schemas/StrictPatchFlag'
                 _explicitSave:
                   $ref: '#/components/schemas/ExplicitSaveFlag'
                 _restoreVersion:
@@ -11205,7 +11174,7 @@ paths:
         shows. A document never published is compared with a new document of its type.
 
         A row with `restore` carries the PATCH body that puts the published value back.
-        Send it to the document's PATCH endpoint with `_strict: true`.
+        Send it to the document's PATCH endpoint.
 
         Only for types whose drafts record versions: not `autopublish: true`, not
         `localized: false`. Other types, and users who cannot edit the draft, get `404`.

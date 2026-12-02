@@ -676,10 +676,6 @@ module.exports = {
       // You may pass `_targetId` and `_position` to move the page within the
       // tree. `_position` may be `before`, `after` or `inside`. To move a page
       // into or out of the archive, set `archived` to `true` or `false`.
-      //
-      // A patch with `_strict: true` saves only if the whole page is then
-      // valid, as a save from its editor must be, and is refused as `invalid`
-      // otherwise.
       async patch(req, _id) {
         _id = self.inferIdLocaleAndMode(req, _id);
         await self.publicApiCheckAsync(req);
@@ -1260,6 +1256,9 @@ database.`);
             throw self.apos.error('forbidden');
           }
           const patches = Array.isArray(input._patches) ? input._patches : [ input ];
+          const originalType = page.type;
+          // Names of the top level fields the patches changed
+          const changed = new Set();
           // Conventional for loop so we can handle the last one specially
           for (let i = 0; (i < patches.length); i++) {
             const input = patches[i];
@@ -1278,18 +1277,30 @@ database.`);
             }
             self.enforceParkedProperties(req, page, input, { onlyIfPresent: true });
             if (possiblePatchedFields) {
-              await self.applyPatch(req, page, input, { fetchRelationships });
+              const names = await self.applyPatch(req, page, input, {
+                fetchRelationships
+              });
+              for (const name of names || []) {
+                changed.add(name);
+              }
             }
             if (i === (patches.length - 1)) {
               if (possiblePatchedFields) {
-                if (patches.some(patch => self.apos.launder.boolean(patch._strict))) {
-                  await self.apos.schema.validateDocument(
-                    req,
-                    self.apos.doc.getManager(page.type)
-                      .allowedSchema(req, page, page._ancestors.at(-1)),
-                    page
-                  );
-                }
+                // Fields the patches do not name are converted again if
+                // they depend on one they changed, or all of them if the
+                // page changed type, so that the page is saved only if a
+                // save of the whole page would accept them
+                await self.apos.schema.convertPatchDependents(
+                  req,
+                  self.apos.doc.getManager(page.type)
+                    .allowedSchema(req, page, page._ancestors.at(-1)),
+                  page,
+                  changed,
+                  {
+                    fetchRelationships,
+                    all: page.type !== originalType
+                  }
+                );
                 await self.update(req, page);
                 let modified;
                 if (input._targetId) {
@@ -1319,7 +1330,10 @@ database.`);
       // Apply a single patch to the given page without saving. An
       // implementation detail of the patch method, also used by the undo
       // mechanism to simulate patches. Does not handle _targetId, that is
-      // implemented in the patch method.
+      // implemented in the patch method. Returns the names of the top level
+      // fields the patch changed. Other fields that depend on them are not
+      // converted again here: once all patches are applied, pass the names
+      // they returned to `apos.schema.convertPatchDependents`.
       //
       // fetchRelationships can be set to false when utilizing this code
       // as part of trusted logic that will address missing documents in
@@ -1346,14 +1360,19 @@ database.`);
           page,
           { fetchRelationships }
         );
-        if (!patched) {
+        let changed;
+        if (patched) {
+          changed = [ patched ];
+        } else {
           self.apos.schema.implementPatchOperators(input, page);
           const schema = self.apos.schema.subsetSchemaForPatch(allowedSchema, input);
           await self.apos.schema.convert(req, schema, input, page, {
             fetchRelationships
           });
+          changed = schema.map(field => field.name);
         }
         await manager.emit('afterConvert', req, input, page);
+        return changed;
       },
       // Called before `page` is converted to the page type of `manager` for
       // `req`. If that changes its type, removes the fields its current type

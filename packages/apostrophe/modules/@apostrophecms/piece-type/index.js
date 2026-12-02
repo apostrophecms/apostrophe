@@ -1028,9 +1028,10 @@ module.exports = {
       // You can pass fetchRelationships: false to skip the check for whether
       // related documents in relationships actually exist.
       //
-      // A patch with `_strict: true` saves only if the whole piece is then
-      // valid, as a save from its editor must be, and is refused as `invalid`
-      // otherwise.
+      // Fields the patches do not name are converted again too if their
+      // `if`, `requiredIf` or dynamic choices read a field the patches
+      // changed, so that the piece is saved only if a save of the whole piece
+      // would accept those fields. See `convertPatchDependents`.
 
       async convertPatchAndRefresh(req, input, _id, { fetchRelationships = true } = {}) {
         const keys = Object.keys(input);
@@ -1051,6 +1052,8 @@ module.exports = {
           const patches = Array.isArray(input._patches)
             ? input._patches
             : [ input ];
+          // Names of the top level fields the patches changed
+          const changed = new Set();
           // Conventional for loop so we can handle the last one specially
           for (let i = 0; i < patches.length; i++) {
             const input = patches[i];
@@ -1071,19 +1074,22 @@ module.exports = {
               });
             }
             if (possiblePatchedFields) {
-              await self.applyPatch(req, piece, input, {
-                force: self.apos.launder.boolean(input._advisory)
-              }, { fetchRelationships });
+              const names = await self.applyPatch(req, piece, input, {
+                fetchRelationships
+              });
+              for (const name of names || []) {
+                changed.add(name);
+              }
             }
             if (i === patches.length - 1) {
               if (possiblePatchedFields) {
-                if (patches.some(patch => self.apos.launder.boolean(patch._strict))) {
-                  await self.apos.schema.validateDocument(
-                    req,
-                    self.allowedSchema(req),
-                    piece
-                  );
-                }
+                await self.apos.schema.convertPatchDependents(
+                  req,
+                  self.allowedSchema(req),
+                  piece,
+                  changed,
+                  { fetchRelationships }
+                );
                 await self.update(req, piece);
               }
               result = self.findOneForEditing(
@@ -1114,6 +1120,10 @@ module.exports = {
       // Apply a single patch to the given piece without saving.
       // An implementation detail of convertPatchAndRefresh,
       // also used by the undo mechanism to simulate patches.
+      // Returns the names of the top level fields the patch changed. Other
+      // fields that depend on them are not converted again here: once all
+      // patches are applied, pass the names they returned to
+      // `apos.schema.convertPatchDependents`.
       //
       // `fetchRelationships` can be set to false when utilizing this code
       // as part of trusted logic that will address missing documents in
@@ -1129,7 +1139,10 @@ module.exports = {
           piece,
           { fetchRelationships }
         );
-        if (!patched) {
+        let changed;
+        if (patched) {
+          changed = [ patched ];
+        } else {
           self.apos.schema.implementPatchOperators(input, piece);
           const schema = self.apos.schema.subsetSchemaForPatch(
             allowedSchema,
@@ -1138,8 +1151,10 @@ module.exports = {
           await self.apos.schema.convert(req, schema, input, piece, {
             fetchRelationships
           });
+          changed = schema.map(field => field.name);
         }
         await self.emit('afterConvert', req, input, piece);
+        return changed;
       },
       // Generate a sample piece of this type. The `i` counter
       // is used to distinguish it from other samples. Useful

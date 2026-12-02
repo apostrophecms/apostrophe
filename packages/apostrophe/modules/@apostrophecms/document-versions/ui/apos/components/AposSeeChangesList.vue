@@ -518,9 +518,7 @@ async function leave(id) {
 // Saved as any edit of the page is, so it can be undone, at `patchKey` or
 // the row's own. A value the server refuses as invalid is told where it
 // was entered, or by `refused` when that is not in the list; `failed`
-// follows any other refusal the user was told of. Strict: the server saves
-// it only if the whole draft is then valid, since a patch alone is checked
-// for its own fields
+// follows any other refusal the user was told of
 function save(row, {
   patch, inverse, patchKey = row.patchKey
 }, {
@@ -531,10 +529,7 @@ function save(row, {
   saving.value = true;
   invalid.value = false;
   apos.bus.$emit('context-edited', {
-    patch: {
-      ...patch,
-      _strict: true
-    },
+    patch,
     inverse,
     target: {
       docId: store.docId,
