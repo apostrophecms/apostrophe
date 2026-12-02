@@ -212,7 +212,8 @@ module.exports = {
           self.apos.modal.addTrigger('assistant', {
             componentName: 'AposAssistant',
             label: 'aposAssistant:assistantOpen',
-            icon: 'creation-icon'
+            icon: 'creation-icon',
+            permission: self.getPermission()
           });
           // Every widget type's menus, now that the assistant can open
           for (const [ name, { label, icon } ] of Object.entries(self.widgetOperations)) {
@@ -463,6 +464,9 @@ module.exports = {
         if (!self.active) {
           throw self.apos.error('notfound');
         }
+        if (!self.canUse(req)) {
+          throw self.apos.error('forbidden');
+        }
         self.getOwnerId(req);
         return handler(req);
       };
@@ -513,7 +517,9 @@ module.exports = {
       ...require('./lib/render')(self),
       // Only once active: a site without the assistant sends nothing of it
       getBrowserData(req) {
-        if (!self.active) {
+        // Not on the login page either, which is in the `apos` scene
+        // without a user
+        if (!self.active || !self.canUse(req)) {
           return null;
         }
         return {
