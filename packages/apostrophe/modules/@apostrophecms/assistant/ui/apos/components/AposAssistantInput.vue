@@ -45,6 +45,11 @@ const props = defineProps({
   aria: {
     type: Object,
     default: () => ({})
+  },
+  // Text alone: no `@` search, and no mention tokens in or out
+  plain: {
+    type: Boolean,
+    default: false
   }
 });
 const emit = defineEmits([ 'update:modelValue', 'send', 'query', 'key', 'files' ]);
@@ -124,8 +129,9 @@ watch(() => props.label, label => editor?.view.dom.setAttribute('aria-label', la
 
 // Another chat tab's draft, or a draft changed outside: a fresh state, so
 // undo never reaches into another draft
-watch(() => [ props.chatId, props.modelValue ], ([ chatId, draft ], [ oldChatId ]) => {
-  if ((chatId === oldChatId) && (draft === last)) {
+watch(() => [ props.chatId, props.modelValue, props.plain ], (now, before) => {
+  const [ chatId, draft, plain ] = now;
+  if ((chatId === before[0]) && (plain === before[2]) && (draft === last)) {
     return;
   }
   last = draft;
@@ -234,7 +240,7 @@ function mapAt(at, transaction) {
 }
 
 function reportQuery() {
-  const query = readQuery();
+  const query = props.plain ? null : readQuery();
   queryRange = (query === null)
     ? null
     : {
@@ -316,7 +322,8 @@ function focus(at = null) {
 
 function toDoc(draft) {
   const content = [];
-  for (const part of parseDraft(draft)) {
+  const parts = props.plain ? [ { text: draft || '' } ] : parseDraft(draft);
+  for (const part of parts) {
     if (part.mention) {
       content.push({
         type: 'mention',
@@ -349,7 +356,7 @@ function toDoc(draft) {
 function toDraft(json) {
   return (json.content || []).map(paragraph => (paragraph.content || []).map(node => {
     if (node.type === 'mention') {
-      return mentionToken(node.attrs);
+      return props.plain ? `@${node.attrs.title}` : mentionToken(node.attrs);
     }
     if (node.type === 'hardBreak') {
       return '\n';

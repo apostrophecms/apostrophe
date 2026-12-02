@@ -5,8 +5,8 @@ const t = require('../test-lib/test.js');
 
 // `generate_image` on the scripted mock: candidates held as chat files until
 // the ask resolves, Use saving the picked one through the one save into
-// Media (a new image, or the file of the image it replaces), Try again and
-// Refine generating the next round, Cancel and Skip leaving nothing, a save
+// Media (a new image, or the file of the image it replaces), Refine
+// generating the next round, Cancel and Skip leaving nothing, a save
 // Media refuses keeping the picked image, and no generation for a user who
 // may not upload.
 
@@ -116,6 +116,7 @@ describe('Assistant: images', function () {
     const result = resultOf(done, 'call-gen').output;
     assert.equal(result.used, true);
     assert.equal(result.option, 1);
+    assert.deepEqual(result.refinements, []);
     assert.equal(result.written[0].title, 'Night launch');
     assert.equal(result.written[0].published, true);
     assert.match(result.media, /"Night launch" is in the Media library/);
@@ -198,59 +199,62 @@ describe('Assistant: images', function () {
     assert.equal(await countImages(), before);
   });
 
-  it('makes new options on Try again and Refine, from the picked image or from the original', async function () {
+  it('refines the image shown into the next round, and Accept gives the model every refinement', async function () {
     const req = userReq(editor);
     const chat = await apos.aposAssistant.createChat(req);
     script = sequence([ toolTurn('generate_image', INPUT, 'gen'), { text: 'Done.' } ]);
     const first = (await runToEnd(req, chat, 'Make a launch image')).asks[0].payload;
 
-    const again = (await answerAndWait(req, chat, { action: 'again' })).asks[0].payload;
-    assert.equal(again.round, 2);
-    assert.equal(imageCalls[1].prompt, INPUT.prompt);
-    assert.equal(await countHeld(first.candidates), 0);
-
-    const picked = again.candidates[0]._id;
-    const fromPick = (await answerAndWait(req, chat, {
+    const moon = first.candidates[0]._id;
+    const second = (await answerAndWait(req, chat, {
       action: 'refine',
-      candidate: picked,
+      candidate: moon,
       notes: 'Add a full moon'
     })).asks[0].payload;
-    assert.equal(fromPick.round, 3);
-    assert.equal(fromPick.source, picked);
-    assert.equal(imageCalls[2].images.length, 1);
-    assert.match(imageCalls[2].prompt, /Add a full moon/);
-    const kept = await apos.aposAssistant.attachments.findOne({ _id: picked });
+    assert.equal(second.round, 2);
+    assert.equal(second.source, moon);
+    assert.equal(imageCalls[1].images.length, 1);
+    assert.match(imageCalls[1].prompt, /Add a full moon$/);
+    const kept = await apos.aposAssistant.attachments.findOne({ _id: moon });
     assert.equal(kept.kept, true);
-    assert.equal(await countHeld(again.candidates), 1);
 
-    const fromOriginal = (await answerAndWait(req, chat, {
+    const dawn = second.candidates[0]._id;
+    const third = (await answerAndWait(req, chat, {
       action: 'refine',
+      candidate: dawn,
       notes: 'Make it dawn'
     })).asks[0].payload;
-    assert.equal(fromOriginal.source, null);
-    assert.equal(imageCalls[3].images, undefined);
-    assert.match(imageCalls[3].prompt, /^A rocket launch at night\n\n.*Add a full moon Make it dawn$/);
-    assert.equal(await countHeld(fromPick.candidates), 0);
+    assert.equal(third.source, dawn);
+    assert.match(imageCalls[2].prompt, /Make it dawn$/);
+    assert.doesNotMatch(imageCalls[2].prompt, /full moon/);
 
-    const done = await answer(req, chat, 'call-gen', { action: 'cancel' });
+    const done = await answer(req, chat, 'call-gen', {
+      action: 'use',
+      candidate: third.candidates[0]._id
+    });
+    assert.equal(done.status, 'completed');
+    // The model knows the image by more than its own prompt
+    assert.deepEqual(resultOf(done, 'call-gen').output.refinements, [
+      'Add a full moon',
+      'Make it dawn'
+    ]);
     assert.deepEqual(done.imageAsks[0].rounds, [
-      { action: 'again' },
       {
         action: 'refine',
         notes: 'Add a full moon',
-        kept: picked
+        kept: moon
       },
       {
         action: 'refine',
         notes: 'Make it dawn',
-        kept: null
+        kept: dawn
       }
     ]);
-    // The image picked on Refine stays with the chat, as the thread shows it
+    // Each image refined stays with the chat, as the thread shows it
     const left = await apos.aposAssistant.attachments
       .find({ requestId: done._id })
       .toArray();
-    assert.deepEqual(left.map(record => record._id), [ picked ]);
+    assert.deepEqual(left.map(record => record._id).sort(), [ dawn, moon ].sort());
     await apos.aposAssistant.deleteChat(req, chat._id);
     await assertGone(kept.storage);
   });
@@ -310,6 +314,11 @@ describe('Assistant: images', function () {
         candidate: 'nope'
       },
       { action: 'refine' },
+      {
+        action: 'refine',
+        notes: 'No image named'
+      },
+      { action: 'again' },
       { action: 'pick' }
     ]) {
       await assert.rejects(apos.aposAssistant.answer(req, chat._id, {
@@ -341,8 +350,7 @@ describe('Assistant: images', function () {
       title: 'Hero product shot'
     });
     // The Media image is copied into the chat as the source
-    assert(payload.original);
-    assert.equal(payload.source, payload.original);
+    assert(payload.source);
     assert.equal(imageCalls[0].images.length, 1);
     assert.equal(imageCalls[0].images[0].mediaType, 'image/png');
     const done = await answer(req, chat, 'call-gen', {
@@ -592,12 +600,6 @@ describe('Assistant: images', function () {
 
   function countRequestFiles(request) {
     return apos.aposAssistant.attachments.countDocuments({ requestId: request._id });
-  }
-
-  async function countHeld(candidates) {
-    return apos.aposAssistant.attachments.countDocuments({
-      _id: { $in: candidates.map(each => each._id) }
-    });
   }
 
   async function insertImage(title) {

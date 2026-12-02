@@ -67,14 +67,15 @@
 
 <script setup>
 import {
-  computed, inject, watch
+  computed, inject, onBeforeUnmount, onMounted
 } from 'vue';
 import { useAssistantStore } from '../stores/assistant.js';
 import { getFileUrl } from '../lib/attachments.js';
 
 // A generated image, at the end of the thread: Accept saves it to Media,
-// Cancel ends the ask, and while it shows the composer refines it (see
-// AposAssistantComposer). Nothing reaches Media before Accept
+// Cancel ends the ask, and while it shows it holds the composer, whose
+// text refines it (`takeComposer` in the store). Nothing reaches Media
+// before Accept
 const props = defineProps({
   chatId: {
     type: String,
@@ -106,13 +107,19 @@ const imageStyle = computed(() => {
   };
 });
 
-// Refine notes the server refused go back into the composer
-watch(() => [ props.ask.callId, props.ask.payload.round ], () => {
-  const given = store.takeRefusedAnswer(props.ask.callId);
-  if (given?.notes) {
-    store.prefill(props.chatId, given.notes);
-  }
-}, { immediate: true });
+// The composer says how to change the image, and sends it as Refine
+onMounted(() => store.takeComposer(props.chatId, {
+  callId: props.ask.callId,
+  label: 'apostrophe:assistantRefineLabel',
+  placeholder: 'apostrophe:assistantRefinePlaceholder',
+  sendLabel: 'apostrophe:assistantRefine',
+  submit: notes => store.answer(props.chatId, props.ask.callId, {
+    action: 'refine',
+    notes,
+    candidate: candidate.value._id
+  })
+}));
+onBeforeUnmount(() => store.releaseComposer(props.chatId, props.ask.callId));
 
 function zoom() {
   apos.modal.execute('AposAssistantLightbox', {
@@ -121,8 +128,10 @@ function zoom() {
   });
 }
 
+// Accept or Cancel: notes typed and not sent go with the image
 function answer(value) {
   if (!sending.value) {
+    store.dropAskDraft(props.ask.callId);
     store.answer(props.chatId, props.ask.callId, value);
   }
 }
