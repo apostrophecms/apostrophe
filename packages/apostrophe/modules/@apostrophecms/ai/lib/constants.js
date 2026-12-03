@@ -76,9 +76,14 @@ const ENTRY_KEYS = Object.freeze([
 // clobber what it collides with
 const RESERVED_SETTING_NAMES = Object.freeze([
   ...ENTRY_KEYS,
-  'name', 'label', 'settings', 'provider',
+  'name', 'label', 'describes', 'settings', 'provider',
   'validate', 'chat', 'image', 'wireModel', 'normalizeError'
 ]);
+
+// What an adapter's tables describe: one service, which every entry of
+// the adapter reaches, or only the native service of a dialect that
+// other services speak too
+const ADAPTER_DESCRIBES = Object.freeze([ 'service', 'dialect' ]);
 
 // Doc types no AI action may touch, whatever the user's own permissions:
 // accounts and permission grants, where a model's mistake is a privilege
@@ -107,5 +112,6 @@ module.exports = {
   IMAGE_OPTIONS,
   ENTRY_KEYS,
   RESERVED_SETTING_NAMES,
+  ADAPTER_DESCRIBES,
   DENIED_TYPES
 };
