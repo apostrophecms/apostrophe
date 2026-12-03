@@ -88,13 +88,7 @@ module.exports = (self) => {
       }
 
       self.printLabels('apos', true);
-      if (self.options.adminBuildInChildProcess) {
-        await self.buildAposInChildProcess(options);
-      } else {
-        const { build, config } = await self.getViteBuild('apos', options);
-        self.printDebug('build-apos', { viteConfig: config });
-        await build(config);
-      }
+      await self.buildAposInChildProcess(options);
       self.printLabels('apos', false);
     },
 

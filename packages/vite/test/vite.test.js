@@ -723,7 +723,7 @@ describe('@apostrophecms/vite', function () {
       assert.ok(Object.keys(inChild.build.rollupOptions.input).includes('apos'));
     });
 
-    it('should build the admin UI in a child process by default', async function () {
+    it('should build the admin UI in a child process', async function () {
       const original = apos.vite.buildAposInChildProcess;
       let calls = 0;
       apos.vite.buildAposInChildProcess = async (...args) => {
@@ -764,32 +764,6 @@ describe('@apostrophecms/vite', function () {
     });
   });
 
-  describe('Build in the same process', function () {
-    before(async function () {
-      await t.destroy(apos);
-      const modules = getAppConfig(getBuildModules());
-      modules['@apostrophecms/vite'].options.adminBuildInChildProcess = false;
-      apos = await t.create({
-        root: module,
-        testModule: true,
-        autoBuild: false,
-        modules
-      });
-    });
-
-    it('should build the admin UI in this process when adminBuildInChildProcess is false', async function () {
-      apos.vite.buildAposInChildProcess = async () => {
-        throw new Error('should not be called');
-      };
-      await apos.vite.reset();
-      await apos.task.invoke('@apostrophecms/asset:build', {
-        'check-apos-build': false
-      });
-      const bundleDir = apos.asset.getBundleRootDir();
-      assert.ok(fs.existsSync(path.join(bundleDir, 'apos-module-bundle.js')));
-      assert.ok(fs.existsSync(path.join(bundleDir, 'apos-bundle.css')));
-    });
-  });
 });
 
 // Plugins compared by name, functions by name: enough to tell two configs

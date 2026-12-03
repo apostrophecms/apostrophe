@@ -3,13 +3,6 @@ const internalLib = require('./lib/internals.js');
 
 module.exports = {
   before: '@apostrophecms/asset',
-  options: {
-    // Build the admin UI (`apos` build) in a child process, with a heap of its
-    // own, rather than in the process that has loaded the whole project. This
-    // keeps the build within Node's default heap limit on small servers. Set
-    // to `false` to build in the same process, as releases before this one did.
-    adminBuildInChildProcess: true
-  },
   i18n: {
     aposVite: {}
   },

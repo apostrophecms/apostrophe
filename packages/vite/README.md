@@ -171,16 +171,7 @@ While the `apos` build (the code living in the`ui/apos/` directory of every modu
 
 ### The admin UI is built in a separate process
 
-Because the `apos` build is preconfigured, it runs in a child process of its own, with its own heap. The process running the build task has loaded every module of the project, and building the admin UI is the largest part of the work, so this keeps a production build within Node's default heap limit on small servers. The output is the same either way. To build the admin UI in the same process instead, as releases before 1.3.0 did, set the `adminBuildInChildProcess` option to `false`:
-
-```javascript
-// modules/@apostrophecms/vite/index.js
-export default {
-  options: {
-    adminBuildInChildProcess: false
-  }
-};
-```
+Because the `apos` build is preconfigured, it runs in a child process of its own, with its own heap. The process running the build task has loaded every module of the project, and building the admin UI is the largest part of the work, so this keeps a production build within Node's default heap limit on small servers.
 
 ### Pre-configured Aliases
 
