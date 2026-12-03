@@ -711,8 +711,74 @@ describe('@apostrophecms/vite', function () {
         : [];
       assert.deepEqual(hashed, [], 'no hashed copies of fonts expected');
     });
+
+    it('should give the admin UI build process the config it would get in this process', async function () {
+      const { getAposBuildConfig } = require('../lib/apos-build-config.js');
+      const options = { sourcemaps: true };
+      const inProcess = await apos.vite.getViteConfig('apos', options);
+      delete inProcess.customLogger;
+      const inChild = await getAposBuildConfig(apos.vite.getAposBuildParams(options));
+
+      assert.deepEqual(normalizeViteConfig(inChild), normalizeViteConfig(inProcess));
+      assert.ok(Object.keys(inChild.build.rollupOptions.input).includes('apos'));
+    });
+
+    it('should build the admin UI in a child process', async function () {
+      const original = apos.vite.buildAposInChildProcess;
+      let calls = 0;
+      apos.vite.buildAposInChildProcess = async (...args) => {
+        calls++;
+        return original(...args);
+      };
+      try {
+        await apos.vite.reset();
+        await apos.task.invoke('@apostrophecms/asset:build', {
+          'check-apos-build': false
+        });
+      } finally {
+        apos.vite.buildAposInChildProcess = original;
+      }
+      assert.equal(calls, 1);
+      const bundleDir = apos.asset.getBundleRootDir();
+      assert.ok(fs.existsSync(path.join(bundleDir, 'apos-module-bundle.js')));
+    });
+
+    it('should report a failed admin UI build process with vite\'s error', async function () {
+      const params = apos.vite.getAposBuildParams({});
+      const original = apos.vite.getAposBuildParams;
+      apos.vite.getAposBuildParams = () => ({
+        ...params,
+        input: { apos: path.join(apos.vite.buildRootSource, 'does-not-exist.js') }
+      });
+      try {
+        await assert.rejects(
+          () => apos.vite.buildAposInChildProcess({}),
+          (error) => {
+            assert.match(error.message, /does-not-exist\.js/);
+            return true;
+          }
+        );
+      } finally {
+        apos.vite.getAposBuildParams = original;
+      }
+    });
   });
+
 });
+
+// Plugins compared by name, functions by name: enough to tell two configs
+// apart, since the same plugin factories make both
+function normalizeViteConfig(config) {
+  return JSON.parse(JSON.stringify(config, (key, value) => {
+    if (key === 'plugins' && Array.isArray(value)) {
+      return value.flat().map(p => p?.name || p?.postcssPlugin || typeof p);
+    }
+    if (typeof value === 'function') {
+      return `function ${value.name}`;
+    }
+    return value;
+  }));
+}
 
 function getBuildModules(assetOptions = {}) {
   return {
