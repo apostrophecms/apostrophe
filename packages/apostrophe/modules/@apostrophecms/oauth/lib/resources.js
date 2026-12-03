@@ -22,17 +22,37 @@ module.exports = (self) => {
     // limits, so it supplies this, next to the code that enforces them. A
     // string, or a function of `req` returning one, for translation
     // (`req => req.t('...')`)
-    addResource(path, { name, description } = {}) {
+    //
+    // `label` names the resource beside its URL in the user's Connected
+    // tools, where they copy the URL to paste into a tool to connect it.
+    // A string, translated in the browser, so usually an i18n key. Defaults
+    // to `name`
+    addResource(path, {
+      name, description, label
+    } = {}) {
       if (!((typeof path === 'string') && path.startsWith('/') && !path.endsWith('/'))) {
         throw new Error(`An OAuth resource's path must start with / and not end with /: "${path}".`);
       }
       if ((description != null) && ![ 'string', 'function' ].includes(typeof description)) {
         throw new Error(`An OAuth resource's description must be a string or a function of req: "${path}".`);
       }
+      if ((label != null) && (typeof label !== 'string')) {
+        throw new Error(`An OAuth resource's label must be a string: "${path}".`);
+      }
       self.resources.set(path, {
         name,
-        description
+        description,
+        label
       });
+    },
+
+    // For the user's Connected Tools: `{ label, url }` for each resource,
+    // the URL being what the user pastes into a tool to connect it
+    getConnectableResources() {
+      return [ ...self.resources ].map(([ path, { name, label } ]) => ({
+        label: label || name || path,
+        url: self.getResourceUrl(path)
+      }));
     },
 
     // The approval page's description of the resource whose identifier is

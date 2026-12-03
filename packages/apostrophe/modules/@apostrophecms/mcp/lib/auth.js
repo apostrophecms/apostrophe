@@ -67,6 +67,10 @@ module.exports = (self) => {
       }
       const identity = await self.verifyToken(token);
       if (!identity) {
+        // Not the first request without a token, which is how every tool
+        // starts. A refused token is one that is unknown, expired, revoked
+        // or for another resource
+        self.logWarn(req, 'mcp-token-refused', 'An MCP request was refused: its token is unknown, expired, revoked or for another resource.');
         self.getOauth().challenge(res, self.action, { error: 'invalid_token' });
         return false;
       }

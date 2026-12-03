@@ -217,6 +217,8 @@ describe('OAuth: metadata and the challenge', function () {
     it('requires baseUrl while on', function () {
       withOption(apos, 'baseUrl', undefined, () => {
         assert.throws(() => apos.modules['@apostrophecms/oauth'].validateBaseUrl(), /OAuth is on because these routes accept its tokens: \/api\/v1\/oauth-test-resource. It needs the site's baseUrl/);
+        // Says what to do in local development too
+        assert.throws(() => apos.modules['@apostrophecms/oauth'].validateBaseUrl(), /For local development, set APOS_BASE_URL=http:\/\/localhost:3000, or your Astro front end's address/);
       });
     });
 

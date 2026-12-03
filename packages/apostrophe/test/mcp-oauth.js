@@ -92,6 +92,18 @@ describe('MCP: OAuth', function () {
       assert.match(description, /users or groups/);
     });
 
+    it('offers its URL in Connected Tools, to paste into a tool', function () {
+      const modal = apos.modal.modals
+        .find(modal => modal.itemName === '@apostrophecms/oauth:connections');
+      assert.deepEqual(
+        modal.props.resources.find(({ url }) => url === RESOURCE_URL),
+        {
+          label: 'apostrophe:mcpConnectUrl',
+          url: RESOURCE_URL
+        }
+      );
+    });
+
     it('points a request with no token at the route\'s metadata', async function () {
       const response = await post(apos, { authorization: null });
       assert.equal(response.status, 401);
