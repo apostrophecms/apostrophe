@@ -1,4 +1,10 @@
-const XLSX = require('@e965/xlsx');
+// Required on first use: the xlsx library costs ~12MB of heap to load, which
+// processes that never import or export, like the asset build, should not pay
+let XLSX;
+function getXLSX() {
+  XLSX ||= require('@e965/xlsx');
+  return XLSX;
+}
 
 // `logDebug`, `logInfo`, `logWarn` and `logError` are not declared here:
 // `registerFormats` in `@apostrophecms/import-export` stamps them onto every
@@ -11,6 +17,7 @@ module.exports = {
   allowedExtension: '.xlsx',
   allowedTypes: [ 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ],
   async input(filepath) {
+    const XLSX = getXLSX();
     const workbook = XLSX.readFile(filepath);
 
     const sheet = workbook.Sheets[workbook.SheetNames[0]];
@@ -19,6 +26,7 @@ module.exports = {
     return { docs: docs.map(parse) };
   },
   async output(filepath, { docs }) {
+    const XLSX = getXLSX();
     const workbook = XLSX.utils.book_new();
     const worksheet = XLSX.utils.json_to_sheet(
       docs.map(stringify)
