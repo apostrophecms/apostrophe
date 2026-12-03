@@ -48,8 +48,7 @@ module.exports = (self) => {
     /**
      * Registers a browser tool on the AI engine. Last registration wins by
      * name, and the admin UI's executor of the same name runs it. Like any
-     * tool, it must be registered before "apostrophe:ready"; with the
-     * assistant not enabled, nothing is registered.
+     * tool, it must be registered before "apostrophe:ready".
      *
      * @param {object} tool
      * @param {string} tool.name
@@ -83,9 +82,6 @@ module.exports = (self) => {
       name, description, label, screenEffect, input, schema = {}, prepare,
       whenHidden = HIDDEN, accept, maxResultChars, summary
     }) {
-      if (!self.options.enabled) {
-        return;
-      }
       if (!SCREEN_EFFECTS.includes(screenEffect)) {
         throw new Error(
           `The browser tool "${name}" needs a screenEffect: ${SCREEN_EFFECTS.join(' or ')}.`

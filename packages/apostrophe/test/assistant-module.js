@@ -1,9 +1,10 @@
 const assert = require('assert').strict;
 const t = require('../test-lib/test.js');
 
-// The assistant is off by default: unless it is enabled and the AI engine
-// is active, it adds no routes, no halo and no browser data, and creates no
-// collections. Its options are checked at startup.
+// The assistant is off by default: unless it is enabled it is not
+// instantiated at all, and unless the AI engine is active too, it adds no
+// routes, no halo and no browser data, and creates no collections. Its
+// options are checked at startup.
 
 const COLLECTIONS = [ 'aposChats', 'aposChatRequests' ];
 
@@ -14,14 +15,28 @@ describe('Assistant: module and options', function () {
     delete process.env.APOS_AI_MOCK;
   });
 
-  it('adds nothing when not enabled', async function () {
+  it('is not instantiated when not enabled', async function () {
     process.env.APOS_AI_MOCK = '1';
     await withApos({}, async (apos) => {
-      assert.equal(apos.aposAssistant.active, false);
+      assert.equal(apos.aposAssistant, undefined);
+      assert.equal(apos.modules['@apostrophecms/assistant'], undefined);
+      assert(apos.disabledModules.has('@apostrophecms/assistant'));
       await assertAbsent(apos);
       assert.equal(apos.ai.getTool('read_screen'), undefined);
       assert.equal(apos.ai.getTool('t_show'), undefined);
     }, { modules: browserToolModule('keeps') });
+  });
+
+  it('keeps its strings out of the browser unless enabled', async function () {
+    await withApos({}, async (apos) => {
+      assert(!Object.hasOwn(apos.i18n.getBrowserBundles('en'), 'aposAssistant'));
+    });
+    await withApos({ enabled: true }, async (apos) => {
+      assert.equal(
+        apos.i18n.getBrowserBundles('en').aposAssistant.assistantRetry,
+        'Retry'
+      );
+    });
   });
 
   it('adds nothing when enabled with no active AI engine', async function () {
@@ -78,17 +93,32 @@ describe('Assistant: module and options', function () {
         },
         alias: 'aposAssistant'
       });
-      // Attaching takes the right to upload a file
+      // Using it takes the right to view drafts, which a guest lacks
       const guest = await apos.template.getBodyData(apos.task.getReq({
         user: {
           _id: 'guest',
           role: 'guest'
         }
       }));
-      assert.equal(guest.modules['@apostrophecms/assistant'].attachments.canUpload, false);
+      assert(!guest.modules['@apostrophecms/modal'].triggers
+        .some(trigger => trigger.name === 'assistant'));
+      assert.equal(guest.modules['@apostrophecms/assistant'], undefined);
+      await t.createUser(apos, 'guest');
+      await assert.rejects(
+        apos.http.get('/api/v1/@apostrophecms/assistant/chat', {
+          jar: await t.loginAs(apos, 'guest')
+        }),
+        { status: 403 }
+      );
       const anonymous = await apos.template.getBodyData(apos.task.getAnonReq());
       assert.equal(anonymous.modules['@apostrophecms/modal'], undefined);
       assert.equal(anonymous.modules['@apostrophecms/assistant'], undefined);
+      // The login page is in the `apos` scene without a user
+      const loginReq = apos.task.getAnonReq();
+      loginReq.scene = 'apos';
+      const login = await apos.template.getBodyData(loginReq);
+      assert.deepEqual(login.modules['@apostrophecms/modal'].triggers, []);
+      assert.equal(login.modules['@apostrophecms/assistant'], undefined);
     });
   });
 
@@ -428,7 +458,6 @@ describe('Assistant: module and options', function () {
 
   it('refuses options of the wrong shape', async function () {
     const cases = [
-      [ { enabled: 'yes' }, /enabled option must be a boolean/ ],
       [ { modelDisplay: 1 }, /modelDisplay option must be a boolean/ ],
       [ { maxSteps: 0 }, /maxSteps option must be a positive integer/ ],
       [ { screenWait: 1.5 }, /screenWait option must be a positive integer/ ],
@@ -454,10 +483,8 @@ describe('Assistant: module and options', function () {
       [ { contextThreshold: 91 }, /contextThreshold option must be a whole number from 10 to 90/ ],
       [ { contextThreshold: 75.5 }, /contextThreshold option must be a whole number from 10 to 90/ ]
     ];
-    // Startup runs the check
-    await assert.rejects(withApos({ enabled: 'yes' }, () => {}), /enabled option must be a boolean/);
     // One startup on the defaults, each case checked against it
-    await withApos({}, (apos) => {
+    await withApos({ enabled: true }, (apos) => {
       const assistant = apos.aposAssistant;
       const defaults = assistant.options;
       try {
@@ -496,7 +523,8 @@ function browserToolModule(screenEffect, extra = {}) {
   return {
     'assistant-test-tools': {
       init(self) {
-        self.apos.aposAssistant.addBrowserTool({
+        // The assistant does not exist when it is not enabled
+        self.apos.aposAssistant?.addBrowserTool({
           name: 't_show',
           description: 'Shows things.',
           screenEffect,
@@ -533,7 +561,7 @@ async function withApos(options, fn, { provider = false, modules = {} } = {}) {
             }
           }
         },
-        '@apostrophecms/assistant': { options },
+        '@apostrophecms/assistant': assistantConfig(options),
         ...modules
       }
     });
@@ -543,13 +571,21 @@ async function withApos(options, fn, { provider = false, modules = {} } = {}) {
   }
 }
 
+// `enabled` is a top level property, everything else is an option
+function assistantConfig({ enabled, ...options }) {
+  return {
+    ...((enabled !== undefined) && { enabled }),
+    options
+  };
+}
+
 async function assertAbsent(apos) {
   const jar = await login(apos);
   await assert.rejects(
     apos.http.get('/api/v1/@apostrophecms/assistant/chat', { jar }),
     { status: 404 }
   );
-  assert.equal(apos.aposAssistant.chats, undefined);
+  assert.equal(apos.aposAssistant?.chats, undefined);
   assert(!apos.modal.triggers.some(trigger => trigger.name === 'assistant'));
   const data = await apos.template.getBodyData(apos.task.getReq());
   assert.equal(data.modules['@apostrophecms/assistant'], undefined);

@@ -74,8 +74,8 @@ describe('Assistant: attachments', function () {
           }
         },
         '@apostrophecms/assistant': {
+          enabled: true,
           options: {
-            enabled: true,
             titleEffort: 'none',
             effort: 'high'
           }
