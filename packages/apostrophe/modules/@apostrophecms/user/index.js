@@ -30,6 +30,25 @@
 // secret property. This is convenient when implementing a module
 // such as `@apostrophecms/signup`.
 //
+// ### `afterPasswordChange` event
+//
+// Emitted as `(req, user)` once an existing user's new password is saved,
+// however it was set: by users themselves, by an admin, by a password
+// reset or by the `change-password` task. Not emitted for a new user.
+// Prior sessions and bearer tokens are already invalidated by then (see
+// `invalidatePriorLogins`); handle it to end anything else that a
+// password should guard:
+//
+// ```javascript
+// handlers(self) {
+//   return {
+//     '@apostrophecms/user:afterPasswordChange': {
+//       async endMyAccess(req, user) { ... }
+//     }
+//   };
+// }
+// ```
+//
 // ### `adminLocale` schema field
 // A select field auto-created by the module, allowing the user to choose
 // their preferred language for the admin UI. It will be added only if
@@ -239,6 +258,15 @@ module.exports = {
             criteria._id = { $ne: req.token };
           }
           return self.apos.login.bearerTokens.removeMany(criteria);
+        }
+      },
+      afterUpdate: {
+        // See "afterPasswordChange event" above. After the update, so a
+        // save that fails emits nothing
+        async emitAfterPasswordChange(req, doc, options) {
+          if (doc._passwordUpdated) {
+            await self.emit('afterPasswordChange', req, doc);
+          }
         }
       },
       // Reflect email and username changes in the safe after deduplicating in

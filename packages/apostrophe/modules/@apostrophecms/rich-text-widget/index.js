@@ -11,6 +11,14 @@ const util = require('util');
 module.exports = {
   extend: '@apostrophecms/widget-type',
   cascades: [ 'linkFields' ],
+  // The markup, kept outside the schema and edited in place
+  shadowFields: {
+    add: {
+      content: {
+        type: 'richText'
+      }
+    }
+  },
   linkFields(self, options) {
     const linkWithType = (Array.isArray(options.linkWithType)
       ? options.linkWithType
@@ -875,10 +883,13 @@ module.exports = {
       // widget, so that both permit exactly the same markup for a given
       // configuration
       sanitizeRichText(html, options = {}) {
-        return self.sanitizeHtml(
-          html || '',
-          self.optionsToSanitizeHtml(self.combineOptions(options))
-        );
+        return self.sanitizeHtml(html || '', self.getSanitizeHtmlOptions(options));
+      },
+
+      // The sanitize-html options rich text with the given per-instance rich
+      // text options is saved with: the markup it keeps
+      getSanitizeHtmlOptions(options = {}) {
+        return self.optionsToSanitizeHtml(self.combineOptions(options));
       },
 
       // Returns the `aposDocId`s of all of the permalinks found in the given
@@ -1078,12 +1089,16 @@ module.exports = {
             if (!updateTitle) {
               continue;
             }
+            // Replace the entire link text, including any nested markup
+            // such as `<strong>`, so the title is not rendered next to
+            // the original text. Links cannot nest, so the next `</a>`
+            // closes this one
             const right = content.indexOf('>', left);
-            const nextLeft = content.indexOf('<', right);
-            if ((right !== -1) && (nextLeft !== -1)) {
+            const end = content.indexOf('</a>', right);
+            if ((right !== -1) && (end !== -1)) {
               content = content.substring(0, right + 1) +
                 self.apos.util.escapeHtml(doc.title) +
-                content.substring(nextLeft);
+                content.substring(end);
             }
           }
         }
