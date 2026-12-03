@@ -3,8 +3,15 @@
 // content with the harness's tools, through the `mcp` door. The outside tool
 // brings its own model; this module never calls Apostrophe's AI.
 //
-// Off by default. Unless `enabled` is set it adds no routes and no tools. It
-// serves one HTTP route, `self.action`, for both the current MCP spec
+// Off by default. To turn it on, add `enabled: true` to its configuration,
+// outside of `options`:
+//
+// '@apostrophecms/mcp': {
+//   enabled: true
+// }
+//
+// Until then the module is not instantiated at all. It serves one HTTP
+// route, `self.action`, for both the current MCP spec
 // (2026-07-28) and 2025-era clients, on the official TypeScript SDK.
 //
 // The route is an OAuth protected resource: the user approves the outside
@@ -15,8 +22,8 @@
 // images (lib/image-tools.js), which only the `mcp` door selects.
 
 module.exports = {
+  enabled: false,
   options: {
-    enabled: false,
     // How many documents each connection remembers for the stale-write
     // guard: the most recently read or written. A write to a document it no
     // longer remembers isn't checked (see lib/seen.js)
@@ -42,13 +49,9 @@ module.exports = {
   },
   async init(self) {
     self.validateOptions();
-    if (!self.options.enabled) {
-      return;
-    }
     self.devToken = self.getDevToken();
-    // Turns the OAuth server on, unless the site turned it off. Then only
-    // the development token works
-    self.oauthResource = self.getOauth().addResource(self.action, {
+    // Turns the OAuth server on
+    self.getOauth().addResource(self.action, {
       name: 'Apostrophe MCP server',
       // What the approval page promises the user who sees it
       description: req => req.t(self.canPublish(req)
@@ -61,9 +64,6 @@ module.exports = {
     self.enableHttp();
   },
   middleware(self) {
-    if (!self.options.enabled) {
-      return {};
-    }
     return {
       // Before the express module's middleware, so that for the route:
       //
@@ -90,18 +90,12 @@ module.exports = {
     };
   },
   handlers(self) {
-    const seen = {
+    return {
       '@apostrophecms/harness:documentSeen': {
         async storeSeen(req, docId) {
           await self.storeSeen(req, docId);
         }
-      }
-    };
-    if (!self.options.enabled) {
-      return seen;
-    }
-    return {
-      ...seen,
+      },
       'apostrophe:ready': {
         startSweeps() {
           self.startSweeps();
@@ -116,7 +110,6 @@ module.exports = {
   },
   tasks(self) {
     return {
-      // Also on a site with the server off, for the entries it left
       'expire-changes': {
         usage: 'Delete the MCP change log entries past changeLogExpireAfter, as the ' +
           'in-process sweep does.\n' +
@@ -132,9 +125,6 @@ module.exports = {
     };
   },
   routes(self) {
-    if (!self.options.enabled) {
-      return {};
-    }
     // The 2025-era session operations (GET, DELETE) reach the SDK too, which
     // answers them itself
     const handler = (req, res) => self.handleHttp(req, res);
@@ -177,7 +167,6 @@ module.exports = {
 
       validateOptions() {
         const {
-          enabled,
           allowedOrigins,
           title,
           seenLimit,
@@ -185,9 +174,6 @@ module.exports = {
           maxImageSize,
           changeLogExpireAfter
         } = self.options;
-        if (typeof enabled !== 'boolean') {
-          throw new Error('The "@apostrophecms/mcp" module\'s enabled option must be a boolean.');
-        }
         if (typeof publish !== 'boolean') {
           throw new Error('The "@apostrophecms/mcp" module\'s publish option must be a boolean.');
         }

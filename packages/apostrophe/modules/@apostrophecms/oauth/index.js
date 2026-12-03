@@ -12,10 +12,10 @@
 // there at this server. The MCP server is the first such module. Resources
 // only check tokens; only this module issues them.
 //
-// Off unless a resource registers, or `enabled: true` is set. `enabled:
-// false` keeps it off even then: `addResource` is ignored, and resources
-// fall back to whatever else they accept. While it's on, the site's
-// `baseUrl` is required, since the issuer must be one stable URL.
+// Off unless a resource registers: with none, its routes answer 404 and
+// its middleware does nothing. To keep it off, turn off the modules that
+// register resources. While it's on, the site's `baseUrl` is required,
+// since the issuer must be one stable URL.
 //
 // It serves the two metadata documents, registers clients (see
 // lib/clients.js), asks the user's approval at the authorize endpoint (see
@@ -31,9 +31,6 @@ const BODY_LIMIT = '16kb';
 
 module.exports = {
   options: {
-    // enabled: true turns the server on with no resource registered,
-    //   false keeps it off. Unset, it's on once a resource registers.
-    //
     // false for hosts that allow no outbound requests: clients then
     // register with DCR (see lib/cimd.js)
     clientMetadataDocuments: true,
@@ -91,13 +88,22 @@ module.exports = {
             await self.removeUserConnections(doc._id);
           }
         }
+      },
+      '@apostrophecms/user:afterPasswordChange': {
+        // A new password ends every connection the user approved, as it
+        // ends their other sessions and bearer tokens. Each tool must go
+        // through login and approval again. Unlike a session, none
+        // survives, even the one that made the change: a new password
+        // means every tool asks again
+        async removeConnectionsOnPasswordChange(req, doc) {
+          if (self.isEnabled()) {
+            await self.removeUserConnections(doc._id);
+          }
+        }
       }
     };
   },
   middleware(self) {
-    if (self.options.enabled === false) {
-      return {};
-    }
     return {
       // Before the express module's middleware, so that for the endpoints
       // posted to:
@@ -114,7 +120,9 @@ module.exports = {
       ownEndpoints: {
         before: '@apostrophecms/express',
         middleware(req, res, next) {
-          if (req.method !== 'POST') {
+          // Resources register after middleware is compiled, so this is
+          // decided per request: with none, the server is off
+          if ((req.method !== 'POST') || !self.isEnabled()) {
             return next();
           }
           if (req.path === self.getEndpointPath('register')) {
@@ -169,12 +177,9 @@ module.exports = {
     };
   },
   routes(self) {
-    if (self.options.enabled === false) {
-      return {};
-    }
     // Resources register during other modules' init, which may come after
-    // this module's routes are compiled, so the routes exist whenever the
-    // server could be on and answer 404 while it's off
+    // this module's routes are compiled, so the routes always exist and
+    // answer 404 while the server is off
     return {
       get: {
         '/.well-known/oauth-authorization-server': self.whenEnabled(
@@ -225,9 +230,6 @@ module.exports = {
     };
   },
   apiRoutes(self) {
-    if (self.options.enabled === false) {
-      return {};
-    }
     // The logged-in user's own connections, for their personal settings.
     // Ordinary API routes: a session and Apostrophe's CSRF check
     return {
@@ -263,10 +265,7 @@ module.exports = {
       ...require('./lib/connections')(self),
 
       validateOptions() {
-        const { enabled, clientMetadataDocuments } = self.options;
-        if ((enabled != null) && (typeof enabled !== 'boolean')) {
-          throw new Error('The "@apostrophecms/oauth" module\'s enabled option must be a boolean.');
-        }
+        const { clientMetadataDocuments } = self.options;
         if (typeof clientMetadataDocuments !== 'boolean') {
           throw new Error('The "@apostrophecms/oauth" module\'s clientMetadataDocuments option must be a boolean.');
         }
@@ -340,7 +339,7 @@ module.exports = {
         throw new Error(
           `OAuth is on because ${self.getEnabledReason()}. It needs the site's baseUrl: set ` +
           'the top-level baseUrl option in app.js, or APOS_BASE_URL. To turn OAuth off ' +
-          'instead, set enabled: false on the "@apostrophecms/oauth" module.'
+          'instead, turn off the modules that provide those routes.'
         );
       },
 
@@ -353,22 +352,18 @@ module.exports = {
         }
         throw new Error(
           `OAuth is on because ${self.getEnabledReason()}, but it doesn't support a site ` +
-          `with a prefix ("${self.apos.prefix}") yet. To turn OAuth off, set enabled: false ` +
-          'on the "@apostrophecms/oauth" module.'
+          `with a prefix ("${self.apos.prefix}") yet. To turn OAuth off, turn off the ` +
+          'modules that provide those routes.'
         );
       },
 
       // For error messages: why the server is on
       getEnabledReason() {
-        return self.options.enabled
-          ? 'its enabled option is true'
-          : `these routes accept its tokens: ${[ ...self.resources.keys() ].join(', ')}`;
+        return `these routes accept its tokens: ${[ ...self.resources.keys() ].join(', ')}`;
       },
 
+      // On once at least one resource registers
       isEnabled() {
-        if (self.options.enabled != null) {
-          return self.options.enabled;
-        }
         return self.resources.size > 0;
       },
 

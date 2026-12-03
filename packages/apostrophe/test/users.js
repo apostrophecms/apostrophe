@@ -312,3 +312,89 @@ describe('Users', function() {
   });
 
 });
+
+describe('Users: afterPasswordChange event', function() {
+
+  let apos;
+  const heard = [];
+
+  // Password hashing can be slow
+  this.timeout(20000);
+
+  before(async function() {
+    apos = await t.create({
+      root: module,
+      modules: {
+        'password-listener': {
+          handlers() {
+            return {
+              '@apostrophecms/user:afterPasswordChange': {
+                record(req, user) {
+                  heard.push({
+                    req,
+                    user
+                  });
+                }
+              }
+            };
+          }
+        }
+      }
+    });
+  });
+
+  after(async function() {
+    return t.destroy(apos);
+  });
+
+  beforeEach(function() {
+    heard.length = 0;
+  });
+
+  async function insertUser(username) {
+    const user = apos.user.newInstance();
+    Object.assign(user, {
+      title: username,
+      username,
+      email: `${username}@example.com`,
+      password: 'first-password',
+      role: 'editor'
+    });
+    await apos.user.insert(apos.task.getAdminReq(), user);
+    return apos.user.find(apos.task.getReq(), { username }).toObject();
+  }
+
+  it('is not emitted for a new user', async function() {
+    await insertUser('newcomer');
+    assert.strictEqual(heard.length, 0);
+  });
+
+  it('is emitted once a new password is saved, with the req and the user', async function() {
+    const user = await insertUser('changer');
+    const req = apos.task.getAdminReq();
+    user.password = 'second-password';
+    await apos.user.update(req, user);
+    assert.strictEqual(heard.length, 1);
+    assert.strictEqual(heard[0].req, req);
+    assert.strictEqual(heard[0].user._id, user._id);
+    // Saved by then: the new password works, and the cleartext is gone
+    assert.strictEqual(heard[0].user.password, undefined);
+    const saved = await apos.user.find(apos.task.getReq(), { _id: user._id }).toObject();
+    await apos.user.verifyPassword(saved, 'second-password');
+  });
+
+  it('is not emitted for an edit that leaves the password alone', async function() {
+    const user = await insertUser('renamer');
+    user.title = 'Renamed';
+    await apos.user.update(apos.task.getReq(), user);
+    assert.strictEqual(heard.length, 0);
+  });
+
+  it('is not emitted when the save fails', async function() {
+    const user = await insertUser('failer');
+    user.password = 'never-saved';
+    user.role = 'not-a-role';
+    await assert.rejects(apos.user.update(apos.task.getReq(), user));
+    assert.strictEqual(heard.length, 0);
+  });
+});
