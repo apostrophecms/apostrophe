@@ -52,6 +52,16 @@ module.exports = {
       allowedRegistrations: 20,
       perMinutes: 60
     },
+    // How many client metadata documents (CIMD) one address may make this
+    // server fetch per `perMinutes`. The authorize endpoint fetches the
+    // document of whatever client a request names, before anyone logs in,
+    // so this keeps a script from using the server to send requests to
+    // other sites. Cached documents don't count. The address is counted as
+    // for `registrationThrottle`. `false` turns the limit off
+    documentFetchThrottle: {
+      allowedFetches: 20,
+      perMinutes: 60
+    },
     // How many registered clients (DCR) may wait for a user's approval at
     // once. Past it, registering is refused until some expire, a day after
     // registering. Far above normal use: it only stops registrations from
@@ -284,6 +294,19 @@ module.exports = {
             throw new Error(
               'The "@apostrophecms/oauth" module\'s registrationThrottle option must be false, or ' +
               '{ allowedRegistrations, perMinutes } with whole numbers greater than 0.'
+            );
+          }
+        }
+        const fetchThrottle = self.options.documentFetchThrottle;
+        if (fetchThrottle !== false) {
+          const valid = fetchThrottle && (typeof fetchThrottle === 'object') &&
+            [ 'allowedFetches', 'perMinutes' ].every(name => {
+              return Number.isInteger(fetchThrottle[name]) && (fetchThrottle[name] > 0);
+            });
+          if (!valid) {
+            throw new Error(
+              'The "@apostrophecms/oauth" module\'s documentFetchThrottle option must be false, or ' +
+              '{ allowedFetches, perMinutes } with whole numbers greater than 0.'
             );
           }
         }
