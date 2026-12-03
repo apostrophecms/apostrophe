@@ -35,9 +35,7 @@ describe('MCP: tools', function () {
     describe(`with a ${mode === 'auto' ? '2026-07-28' : '2025-era'} client`, function () {
       it('lists the door\'s tools', async function () {
         const { tools } = await withClient(apos, mode, client => client.listTools());
-        const expected = apos.aposHarness.getDoorTools('mcp')
-          .filter(tool => tool.kind !== 'agent')
-          .map(tool => tool.name);
+        const expected = apos.aposHarness.getDoorTools('mcp').map(tool => tool.name);
         assert.deepEqual(tools.map(tool => tool.name), expected);
         assert(expected.includes('mcp_echo'));
         assert(expected.includes('get_document'));
@@ -45,21 +43,20 @@ describe('MCP: tools', function () {
         assert(!expected.includes('browser_only'));
       });
 
-      // The harness selects it for the door by its tags; the MCP module
-      // drops it, so the assistant's selection is untouched
+      // Its tags would select it; the harness refuses its kind for the
+      // door, so the assistant's selection is untouched
       it('never lists a tool that runs Apostrophe\'s AI, whatever its tags', async function () {
         const { tools } = await withClient(apos, mode, client => client.listTools());
         assert(!tools.some(tool => tool.name === 'content_agent'));
-        assert(apos.aposHarness.getDoorTools('mcp').some(tool => tool.name === 'content_agent'));
+        assert(!apos.aposHarness.getDoorTools('mcp').some(tool => tool.name === 'content_agent'));
         assert(apos.aposHarness.getDoorTools('assistant').some(tool => tool.name === 'content_agent'));
       });
 
       it('lists the same tools in the list-tools task', async function () {
         const { tools } = await withClient(apos, mode, client => client.listTools());
-        const { names, note } = await listToolsTask(apos);
+        const names = await listToolsTask(apos);
         assert.deepEqual(names, tools.map(tool => tool.name));
         assert(!names.includes('content_agent'));
-        assert.equal(note, '');
       });
 
       it('describes each tool as the engine holds it', async function () {

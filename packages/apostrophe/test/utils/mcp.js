@@ -137,8 +137,7 @@ function withEnv(values, fn) {
   }
 }
 
-// The tool names the list-tools task prints for `door`, in its order, and
-// the line under the door's heading (empty unless the task adds a note)
+// The tool names the list-tools task prints for `door`, in its order
 async function listToolsTask(apos, door = 'mcp') {
   /* eslint-disable no-console */
   const lines = [];
@@ -150,13 +149,9 @@ async function listToolsTask(apos, door = 'mcp') {
     console.log = log;
   }
   /* eslint-enable no-console */
-  const printed = lines.join('\n').split('\n');
-  return {
-    names: printed
-      .filter(line => line.startsWith('## '))
-      .map(line => line.slice(3).split(' ')[0]),
-    note: printed[1]
-  };
+  return lines.join('\n').split('\n')
+    .filter(line => line.startsWith('## '))
+    .map(line => line.slice(3).split(' ')[0]);
 }
 
 module.exports = {

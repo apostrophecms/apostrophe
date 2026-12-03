@@ -1,43 +1,17 @@
-// Shown under the `mcp` heading while the MCP server is off
-const MCP_OFF = 'The MCP server is off, so this lists every tool tagged for it. ' +
-  'Once it is on, it leaves out agent tools, and publishing tools when its ' +
-  '`publish` option is false.';
-
 module.exports = (self) => {
-  // The tools a door lists to its clients. For `mcp`, the MCP server's own
-  // list, which leaves out some the door selects; while the server is off,
-  // the door's selection, with a note saying so
-  function getListedTools(door) {
-    if (door !== 'mcp') {
-      return { tools: self.getDoorTools(door) };
-    }
-    const mcp = self.getMcp();
-    return mcp
-      ? { tools: [ ...mcp.getTools().values() ] }
-      : {
-        tools: self.getDoorTools(door),
-        note: MCP_OFF
-      };
-  }
-
   return {
     'list-tools': {
       usage: 'List the AI tools a door sends the model, with the size of each definition.\n' +
         'Usage: node app @apostrophecms/harness:list-tools [--door=assistant|mcp]\n' +
-        'Without --door, every door is listed. For mcp, the tools the MCP server ' +
-        'lists to clients.',
+        'Without --door, every door is listed.',
       task(argv) {
         const doors = argv.door ? [ argv.door ] : self.getDoorNames();
         const lines = [];
         for (const door of doors) {
-          const { tools, note } = getListedTools(door);
+          const tools = self.getDoorTools(door);
           const sizes = tools.map(getDefinitionSize);
           const total = sizes.reduce((sum, size) => sum + size, 0);
-          lines.push(
-            `# ${door}: ${tools.length} tools, definitions ${total} characters`,
-            ...(note ? [ note ] : []),
-            ''
-          );
+          lines.push(`# ${door}: ${tools.length} tools, definitions ${total} characters`, '');
           tools.forEach((tool, i) => {
             const input = inputLines(tool.input);
             lines.push(
