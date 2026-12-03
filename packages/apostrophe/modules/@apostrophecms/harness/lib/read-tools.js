@@ -193,12 +193,21 @@ module.exports = (self) => {
       name: 'get_guidance',
       label: 'apostrophe:aiToolGetGuidance',
       description: 'How to use types the instructions mark "(aiHow)": their guidance, ' +
-        'to read before working with them.',
-      // One definition for every door: the types with guidance for any
+        'to read before working with them. Name each type as the instructions do.',
+      // One definition for every door: the types with guidance for any. A
+      // name a doc type and a widget type share also by each kind with
+      // guidance, as the instructions name it: `article (widget)`
       input: () => {
-        const types = self.getTypeNames()
-          .filter(type => self.getDoorNames()
-            .some(door => self.getTypeGuidance(type, door)));
+        const types = self.getTypeNames().flatMap(type => {
+          const kinds = self.getTypeKinds(type).filter(({ kind }) => self.getDoorNames()
+            .some(door => self.getTypeGuidance(type, door, kind)));
+          if (!kinds.length) {
+            return [];
+          }
+          return (self.getTypeKinds(type).length > 1)
+            ? [ type, ...kinds.map(({ kind }) => `${type} (${kind})`) ]
+            : [ type ];
+        });
         return {
           type: 'object',
           properties: {
@@ -218,8 +227,8 @@ module.exports = (self) => {
       },
       maxResultChars: BUDGETS.configuration,
       kind: 'query',
-      summary: ({ types }) => types.map(type => ({
-        type,
+      summary: ({ types }) => types.map(name => ({
+        type: self.splitTypeName(name).type,
         action: 'readGuidance'
       })),
       handler: handler('getGuidance')

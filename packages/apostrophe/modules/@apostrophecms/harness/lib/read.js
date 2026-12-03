@@ -397,19 +397,8 @@ module.exports = (self) => {
       const fieldTypes = new Set();
       const lines = [];
       for (const type of types) {
-        const doc = self.apos.doc.getManager(type);
-        const widget = self.apos.area.getWidgetManager(type);
-        if (doc) {
-          const kind = self.apos.instanceOf(doc, '@apostrophecms/page-type') ? 'page' : 'piece';
-          lines.push(`# ${type} (${kind})`, ...await self.renderSchema(req, doc, {
-            legend,
-            markup,
-            fieldTypes,
-            fields
-          }));
-        }
-        if (widget) {
-          lines.push(`# ${type} (widget)`, ...await self.renderSchema(req, widget, {
+        for (const { kind, manager } of self.getTypeKinds(type)) {
+          lines.push(`# ${type} (${kind})`, ...await self.renderSchema(req, manager, {
             legend,
             markup,
             fieldTypes,
@@ -426,10 +415,22 @@ module.exports = (self) => {
     async getGuidance(req, { types }) {
       const door = self.getDoor(req)?.door;
       return {
-        guidance: types.map(type => ({
-          type,
-          aiHow: self.getTypeGuidance(type, door)
-        }))
+        guidance: types.flatMap(name => {
+          const { type, kind: named } = self.splitTypeName(name);
+          const kinds = self.getTypeKinds(type);
+          // A name a doc type and a widget type share: each kind's own, or
+          // the one kind named
+          return (kinds.length > 1)
+            ? kinds.filter(({ kind }) => !named || (kind === named)).map(({ kind }) => ({
+              type,
+              kind,
+              aiHow: self.getTypeGuidance(type, door, kind)
+            }))
+            : [ {
+              type,
+              aiHow: self.getTypeGuidance(type, door)
+            } ];
+        })
       };
     },
 
@@ -636,6 +637,39 @@ module.exports = (self) => {
     getTypeOptions(type) {
       return (self.apos.doc.getManager(type) || self.apos.area.getWidgetManager(type))
         ?.options || {};
+    },
+
+    // A type as the instructions name it: `article`, or `article (widget)`
+    // for one kind of a name a doc type and a widget type share
+    splitTypeName(name) {
+      const [ , type, kind ] = name.match(/^(\S+) \((page|piece|widget)\)$/) || [];
+      return type
+        ? {
+          type,
+          kind
+        }
+        : {
+          type: name,
+          kind: null
+        };
+    },
+
+    // The kinds a type name stands for, `page`, `piece` or `widget`, each
+    // with its module: a doc type and a widget type can share a name
+    // (`article`, `@apostrophecms/image`). The doc type first.
+    getTypeKinds(type) {
+      const doc = self.apos.doc.getManager(type);
+      const widget = self.apos.area.getWidgetManager(type);
+      return [
+        doc && {
+          kind: self.apos.instanceOf(doc, '@apostrophecms/page-type') ? 'page' : 'piece',
+          manager: doc
+        },
+        widget && {
+          kind: 'widget',
+          manager: widget
+        }
+      ].filter(Boolean);
     },
 
     // `text` as the model reads it: an i18n key or plain text, translated
