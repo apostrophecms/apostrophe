@@ -12,7 +12,8 @@ const LEGEND = {
   style: 'style: the CSS property the field sets, and its unit; "style class": it ' +
     'adds a class instead.',
   area: 'area: the widget types it accepts, in [ ]; "html A" after one names the ' +
-    'markup a save keeps in it.',
+    'markup a save keeps in it; "default [ ]" the widgets a new item starts with ' +
+    'when it omits the area.',
   html: 'html: rich text markup. "html A" names the markup a save keeps, listed as ' +
     '"markup A" below, a style\'s name in quotes after its class; a save removes any ' +
     'other tag. Attributes and inline styles are not listed.',
@@ -192,7 +193,11 @@ module.exports = (self) => {
         switch (field.type) {
           case 'area': {
             legend.add('area');
-            const widgets = Object.entries(self.apos.area.getWidgets(field.options || {}))
+            const accepted = self.apos.area.getWidgets(field.options || {});
+            // The widgets a new item gets, as `newInstance` creates them
+            const def = (Array.isArray(field.def) ? field.def : [])
+              .filter(type => accepted[type] && self.apos.area.getWidgetManager(type));
+            const widgets = Object.entries(accepted)
               .filter(([ type ]) => self.apos.area.getWidgetManager(type))
               .map(([ type, options ]) => {
                 // A widget type that keeps only some markup, as rich text does
@@ -206,7 +211,8 @@ module.exports = (self) => {
             return [
               `area [${widgets.join(', ')}]`,
               (field.options?.min !== undefined) && `min ${field.options.min}`,
-              (field.options?.max !== undefined) && `max ${field.options.max}`
+              (field.options?.max !== undefined) && `max ${field.options.max}`,
+              def.length && `default [${def.join(', ')}]`
             ].filter(Boolean).join(', ');
           }
           case 'relationship':

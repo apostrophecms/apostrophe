@@ -290,6 +290,24 @@ describe('Harness: read tools and the schema read', function () {
         },
         'read-page': {
           extend: '@apostrophecms/page-type'
+        },
+        'read-landing': {
+          extend: '@apostrophecms/piece-type',
+          fields: {
+            add: {
+              main: {
+                type: 'area',
+                // The image is not accepted, so a new landing never gets one
+                def: [ 'read-hero', '@apostrophecms/image', '@apostrophecms/rich-text' ],
+                options: {
+                  widgets: {
+                    'read-hero': {},
+                    '@apostrophecms/rich-text': {}
+                  }
+                }
+              }
+            }
+          }
         }
       }
     });
@@ -1014,6 +1032,20 @@ describe('Harness: read tools and the schema read', function () {
       }
       assert.equal(legend.includes('\ncolor:'), false);
       assert.equal(legend.includes('\ndate'), false);
+    });
+
+    it('should name the widgets an area starts with in a new item', async function () {
+      const { schema, legend } = await run('get_schema', { types: [ 'read-landing' ] });
+
+      assert(schema.split('\n').includes(
+        'main: area [read-hero, @apostrophecms/rich-text html A], ' +
+          'default [read-hero, @apostrophecms/rich-text]'
+      ));
+      assert.deepEqual(
+        apos.modules['read-landing'].newInstance().main.items.map(widget => widget.type),
+        [ 'read-hero', '@apostrophecms/rich-text' ]
+      );
+      assert(legend.includes('"default [ ]" the widgets a new item starts with'));
     });
 
     it('should give the value shapes of date and time fields', async function () {
