@@ -320,6 +320,7 @@ const {
   storageKey: props.modal.storageKey || null,
   // A window without an overlay sits beside the page, which stays in view
   blurPage: computed(() => props.modal.overlay !== 'none'),
+  avoidWindowsOnTop: computed(() => props.modal.stacking !== 'top'),
   getDefaultPosition: () => getDefaultPosition(props.modal.origin),
   minWidth: props.modal.minWidth || 300,
   maxWidth: props.modal.maxWidth || 800,

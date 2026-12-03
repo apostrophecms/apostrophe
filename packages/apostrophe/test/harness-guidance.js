@@ -93,6 +93,20 @@ describe('Harness: guidance and language', function () {
           options: {
             aiWhen: 'A landing page for a campaign.'
           }
+        },
+        // A piece type and a widget type of one name, as `article` often is
+        'guide-recipe': {
+          extend: '@apostrophecms/piece-type',
+          options: {
+            aiHow: 'List the ingredients before the steps.'
+          }
+        },
+        'guide-recipe-widget': {
+          extend: '@apostrophecms/widget-type',
+          options: {
+            aiWhen: 'A card teasing one recipe.',
+            aiHow: 'Tease a published recipe.'
+          }
         }
       }
     });
@@ -176,7 +190,9 @@ describe('Harness: guidance and language', function () {
         'guide-article: Guides and how-tos. (aiHow)',
         'guide-banner: A banner at the top of a landing page.',
         'guide-event (aiHow)',
-        'guide-page: A landing page for a campaign.'
+        'guide-page: A landing page for a campaign.',
+        'guide-recipe (piece) (aiHow)',
+        'guide-recipe (widget): A card teasing one recipe. (aiHow)'
       ]);
       // An empty section is left out
       assert.deepEqual(door, [ 'The editor is on /about.', 'The plan: one step left.' ]);
@@ -195,7 +211,7 @@ describe('Harness: guidance and language', function () {
         const instructions = apos.aposHarness.getInstructions(req);
 
         assert(instructions.includes('\nguide-banner: A banner at the top of a landing page.\n'));
-        assert(instructions.endsWith('\nguide-page: A landing page for a campaign.'));
+        assert(instructions.includes('\nguide-page: A landing page for a campaign.\n'));
       }
     });
 
@@ -208,7 +224,8 @@ describe('Harness: guidance and language', function () {
       assert.equal(instructions.includes('guide-secret'), false);
       // One definition for both doors: every type with guidance for either
       assert.deepEqual(input.properties.types.items.enum, [
-        '@apostrophecms/layout', 'guide-article', 'guide-event', 'guide-menu'
+        '@apostrophecms/layout', 'guide-article', 'guide-event', 'guide-menu',
+        'guide-recipe', 'guide-recipe (piece)', 'guide-recipe (widget)'
       ]);
       assert.deepEqual(await run('get_guidance', { types: [ 'guide-event' ] }), {
         guidance: [ {
@@ -234,6 +251,50 @@ describe('Harness: guidance and language', function () {
       assert.equal(
         (await run('get_guidance', { types: [ 'guide-event' ] })).guidance[0].aiHow,
         'Give every event a start date.'
+      );
+    });
+
+    it('should keep apart the guidance of a doc type and a widget type of one name', async function () {
+      assert.deepEqual(await run('get_guidance', { types: [ 'guide-recipe', 'guide-event' ] }), {
+        guidance: [
+          {
+            type: 'guide-recipe',
+            kind: 'piece',
+            aiHow: 'List the ingredients before the steps.'
+          },
+          {
+            type: 'guide-recipe',
+            kind: 'widget',
+            aiHow: 'Tease a published recipe.'
+          },
+          {
+            type: 'guide-event',
+            aiHow: 'Give every event a start date.'
+          }
+        ]
+      });
+      // Named as the instructions name it, the one kind
+      assert.deepEqual(await run('get_guidance', { types: [ 'guide-recipe (widget)' ] }), {
+        guidance: [ {
+          type: 'guide-recipe',
+          kind: 'widget',
+          aiHow: 'Tease a published recipe.'
+        } ]
+      });
+      assert.deepEqual(apos.ai.getTool('get_guidance').summary({
+        types: [ 'guide-recipe (widget)' ]
+      }), [ {
+        type: 'guide-recipe',
+        action: 'readGuidance'
+      } ]);
+      assert.equal(
+        apos.aposHarness.getTypeGuidance('guide-recipe', 'mcp', 'widget'),
+        'Tease a published recipe.'
+      );
+      // Without a kind, the doc type's
+      assert.equal(
+        apos.aposHarness.getTypeGuidance('guide-recipe', 'mcp'),
+        'List the ingredients before the steps.'
       );
     });
 

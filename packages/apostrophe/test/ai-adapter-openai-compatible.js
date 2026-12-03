@@ -10,10 +10,10 @@ describe('AI adapter: openai-compatible', function() {
   let savedLiveKey;
 
   before(async function() {
-    // A real key in the environment would override the fixture keys
-    // below (envKey); keep the suite hermetic and restore at the end
+    // OpenAI's key belongs to the openai adapter: no entry here sends
+    // it. Restored at the end
     savedLiveKey = process.env.APOS_OPENAI_KEY;
-    delete process.env.APOS_OPENAI_KEY;
+    process.env.APOS_OPENAI_KEY = 'sk-openai-env';
     apos = await t.create({
       root: module,
       modules: {
@@ -37,10 +37,14 @@ describe('AI adapter: openai-compatible', function() {
             provider: 'openai-compatible',
             providers: {
               'openai-compatible': { apiKey: 'sk-test' },
+              // Another service speaking the dialect
               gateway: {
                 adapter: 'openai-compatible',
                 apiKey: 'sk-gw',
-                baseUrl: 'https://llm-gateway.example.com/openai/v1'
+                baseUrl: 'https://llm-gateway.example.com/openai/v1',
+                models: {
+                  'llama-3.3-70b': { maxOutputTokens: 32768 }
+                }
               }
             },
             // Keep retried tests fast; the delay engine has its own suite
@@ -53,7 +57,9 @@ describe('AI adapter: openai-compatible', function() {
   });
 
   after(async function() {
-    if (savedLiveKey !== undefined) {
+    if (savedLiveKey === undefined) {
+      delete process.env.APOS_OPENAI_KEY;
+    } else {
       process.env.APOS_OPENAI_KEY = savedLiveKey;
     }
     if (apos) {
@@ -116,7 +122,8 @@ describe('AI adapter: openai-compatible', function() {
 
   it('registers the adapter and activates the provider', function() {
     assert(apos.ai.getAdapter('openai-compatible'));
-    assert.equal(apos.ai.getAdapter('openai-compatible').envKey, 'APOS_OPENAI_KEY');
+    assert.equal(apos.ai.getAdapter('openai-compatible').describes, 'dialect');
+    assert.equal(apos.ai.getAdapter('openai-compatible').envKey, undefined);
     assert.equal(apos.ai.active, true);
     const info = apos.ai.modelInfo();
     assert.equal(info.provider, 'openai-compatible');
@@ -759,16 +766,18 @@ describe('AI adapter: openai-compatible', function() {
       });
     });
 
-    it('honors an aliased entry: its baseUrl, key and merged model metadata', async function() {
+    it('honors an aliased entry: its baseUrl, key and own models alone', async function() {
+      const { models } = apos.ai.modelCatalog().providers.gateway;
+      assert.deepEqual(Object.keys(models), [ 'llama-3.3-70b' ]);
       httpScript = [ () => fixture() ];
       await apos.ai.generate(apos.task.getReq(), 'p', {
         provider: 'gateway',
-        model: 'gpt-6.1-sol'
+        model: 'llama-3.3-70b'
       });
       const [ call ] = httpCalls;
       assert.equal(call.url, 'https://llm-gateway.example.com/openai/v1/chat/completions');
       assert.equal(call.options.headers.authorization, 'Bearer sk-gw');
-      assert.equal(call.options.body.max_completion_tokens, 128000);
+      assert.equal(call.options.body.max_completion_tokens, 32768);
     });
 
     it('drops reasoning from a native tools request, keeping it everywhere else', async function() {
@@ -801,7 +810,7 @@ describe('AI adapter: openai-compatible', function() {
       httpScript = [ () => fixture() ];
       await apos.ai.generate(apos.task.getReq(), 'p', {
         provider: 'gateway',
-        model: 'gpt-6.1-sol',
+        model: 'llama-3.3-70b',
         tools: [ 'echo' ],
         reasoning: 'high'
       });

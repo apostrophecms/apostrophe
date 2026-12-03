@@ -392,6 +392,12 @@
  * @property {string} name The registry name. A provider entry names it with
  *   `adapter`, or shares its own key with it.
  * @property {string} label The service's human name ("Anthropic (Claude)").
+ * @property {'service'|'dialect'} [describes] What `models`, `effort` and
+ *   `envKey` describe. `'service'`, the default: the one service every entry
+ *   of the adapter reaches, whatever its name or `baseUrl`. `'dialect'`: the
+ *   native service of a wire dialect other services speak too. An aliased
+ *   entry of a dialect is another service and gets none of the three: it
+ *   declares its own models and key.
  * @property {string} [envKey] The environment variable the key is read from
  *   unless the entry names its own.
  * @property {string} [baseUrl]
@@ -409,7 +415,7 @@
  * @property {Object<string, AiModelMeta>} models
  * @property {Object<string, { model: string, reasoning?: string }>} effort The
  *   adapter's native routing rows, one per effort level. They do not apply to
- *   an aliased entry, which describes a different service.
+ *   an aliased entry, which declares its own.
  * @property {() => Promise<void>|void} validate Fail startup on a configuration
  *   this adapter cannot work with, a missing key above all. Required.
  * @property {(req: object, request: AiAdapterRequest) => Promise<AiTurn>} [chat]
