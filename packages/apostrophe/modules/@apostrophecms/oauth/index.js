@@ -64,6 +64,21 @@ module.exports = {
           }
         }
       },
+      '@apostrophecms/url:getLiteralContentRoutes': {
+        // The metadata is served at the host's root, outside /api/v1, where
+        // an external front end (Astro) would otherwise render a page of its
+        // own and clients would never find this server. Declared only while
+        // on, so a front end's own pages at those paths are left alone
+        // otherwise
+        addMetadataRoutes(req, patterns) {
+          if (self.isEnabled()) {
+            patterns.push(
+              '/.well-known/oauth-authorization-server',
+              '/.well-known/oauth-protected-resource/**'
+            );
+          }
+        }
+      },
       '@apostrophecms/user:afterDelete': {
         // Their tokens stop working anyway, since the user is gone. This
         // clears them, and the user's connections, without waiting for
