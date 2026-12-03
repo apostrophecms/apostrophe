@@ -291,7 +291,7 @@ describe('Harness: doors, the write path and guards', function () {
         '@apostrophecms/harness:list-tools',
         { door: 'mcp' }
       ));
-      assert.match(printed, /^# mcp: \d+ tools, definitions \d+ characters/);
+      assert.match(printed, /^# mcp: \d+ tools, definitions \d+ characters\nThe MCP server is off/);
       assert.match(printed, /## t_content \[action\] content, definition \d+ characters/);
       assert.match(printed, /- type: string \(one of [^)]*harness-article/);
       assert.equal(printed.includes('t_browser'), false);

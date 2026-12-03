@@ -67,6 +67,12 @@ module.exports = (self) => {
       return self.apos.ai.getTools({ tags: selection.tags })
         .filter(tool => !tool.tags?.some(tag => selection.refuse.includes(tag)))
         .sort((one, two) => one.name.localeCompare(two.name));
+    },
+
+    // The MCP server, or undefined while it is off. New core modules can't
+    // have an alias, so @apostrophecms/mcp has none
+    getMcp() {
+      return self.apos.modules['@apostrophecms/mcp'];
     }
   };
 };

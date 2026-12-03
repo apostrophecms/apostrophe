@@ -1,7 +1,7 @@
 const assert = require('assert').strict;
 const t = require('../test-lib/test.js');
 const {
-  MODES, createMcpApos, withClient
+  MODES, createMcpApos, withClient, listToolsTask
 } = require('./utils/mcp.js');
 const { PUBLISHING } = require('../modules/@apostrophecms/mcp/lib/tools.js');
 
@@ -62,6 +62,11 @@ describe('MCP: publishing', function () {
       const description = getApprovalDescription(apos, 'contributor');
       assert.match(description, /saved as drafts, except for content types that autopublish/);
       assert.doesNotMatch(description, /publish content/);
+    });
+
+    it('lists publish_document in the list-tools task', async function () {
+      const { names } = await listToolsTask(apos);
+      assert(names.includes('publish_document'));
     });
 
     for (const mode of MODES) {
@@ -133,6 +138,16 @@ describe('MCP: publishing', function () {
         );
       });
     }
+
+    it('leaves the publishing tools out of the list-tools task', async function () {
+      const { names } = await listToolsTask(apos);
+      assert(!names.some(name => PUBLISHING.has(name)));
+      assert(names.includes('update_document'));
+      const assistant = await listToolsTask(apos, 'assistant');
+      for (const name of PUBLISHING) {
+        assert(assistant.names.includes(name), name);
+      }
+    });
 
     it('leaves the assistant its publishing tools', function () {
       const names = apos.aposHarness.getDoorTools('assistant').map(tool => tool.name);

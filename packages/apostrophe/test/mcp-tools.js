@@ -1,7 +1,7 @@
 const assert = require('assert').strict;
 const t = require('../test-lib/test.js');
 const {
-  USERNAME, MODES, createMcpApos, withClient
+  USERNAME, MODES, createMcpApos, withClient, listToolsTask
 } = require('./utils/mcp.js');
 
 // The server lists the tools the harness selects for the `mcp` door, and
@@ -52,6 +52,14 @@ describe('MCP: tools', function () {
         assert(!tools.some(tool => tool.name === 'content_agent'));
         assert(apos.aposHarness.getDoorTools('mcp').some(tool => tool.name === 'content_agent'));
         assert(apos.aposHarness.getDoorTools('assistant').some(tool => tool.name === 'content_agent'));
+      });
+
+      it('lists the same tools in the list-tools task', async function () {
+        const { tools } = await withClient(apos, mode, client => client.listTools());
+        const { names, note } = await listToolsTask(apos);
+        assert.deepEqual(names, tools.map(tool => tool.name));
+        assert(!names.includes('content_agent'));
+        assert.equal(note, '');
       });
 
       it('describes each tool as the engine holds it', async function () {
