@@ -1,0 +1,16 @@
+{
+  "label": "منشور مدونة",
+  "pluralLabel": "منشورات المدونة",
+  "publishedAt": "تاريخ النشر",
+  "futureArticles": "المنشورات القادمة",
+  "future": "القادمة",
+  "past": "السابقة",
+  "both": "كلاهما",
+  "page": "صفحة المدونة",
+  "filters": "المرشّحات",
+  "filterAll": "الكل",
+  "filterYear": "السنة",
+  "filterMonth": "الشهر",
+  "filterDay": "اليوم",
+  "releasedOn": "نُشر في"
+}
