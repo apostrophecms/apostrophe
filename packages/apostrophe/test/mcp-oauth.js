@@ -92,6 +92,18 @@ describe('MCP: OAuth', function () {
       assert.match(description, /users or groups/);
     });
 
+    it('offers its URL in Connected Tools, to paste into a tool', function () {
+      const modal = apos.modal.modals
+        .find(modal => modal.itemName === '@apostrophecms/oauth:connections');
+      assert.deepEqual(
+        modal.props.resources.find(({ url }) => url === RESOURCE_URL),
+        {
+          label: 'apostrophe:mcpConnectUrl',
+          url: RESOURCE_URL
+        }
+      );
+    });
+
     it('lets no guest approve a tool, and refuses the token of a user who became one', async function () {
       await t.createUser(apos, 'guest', { username: 'gail' });
       const guestCookie = (await t.loginAs(apos, 'gail')).getCookieStringSync(apos.http.getBase());

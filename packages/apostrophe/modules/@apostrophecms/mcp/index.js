@@ -49,6 +49,8 @@ module.exports = {
     // Turns the OAuth server on
     self.getOauth().addResource(self.action, {
       name: 'Apostrophe MCP server',
+      // Beside the URL the user pastes into Claude, ChatGPT and the like
+      label: 'apostrophe:mcpConnectUrl',
       // What the approval page promises the user who sees it
       description: req => req.t(self.canPublish(req)
         ? 'apostrophe:mcpOauthDescriptionPublish'
