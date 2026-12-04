@@ -536,7 +536,8 @@ describe('Patch drops', function() {
           },
           _lossless: true
         }));
-        assert.equal(shortcut, true);
+        // Taken: it names the top level field holding the widget
+        assert.equal(shortcut, 'main');
         assert.equal(e.name, 'invalid');
         assert.deepEqual(
           e.data.drops.map(drop => drop.path),
