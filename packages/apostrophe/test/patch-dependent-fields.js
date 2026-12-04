@@ -379,6 +379,17 @@ describe('Patch dependent fields', function() {
     await patch(_id, { toggle: true });
   });
 
+  it('accepts a patched field hidden because the field it depends on is hidden', async function() {
+    // A PUT accepts this: toggle is hidden while outer is false, so deep is
+    // hidden however toggle is set, and its required rule does not apply
+    const { _id } = await story({
+      outer: false,
+      toggle: true,
+      deep: 'Deep'
+    });
+    await patch(_id, { deep: '' });
+  });
+
   it('checks an array whose subfields depend on a patched field via <', async function() {
     const { _id } = await story({
       showRows: false,

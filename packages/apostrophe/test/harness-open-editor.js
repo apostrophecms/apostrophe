@@ -55,6 +55,19 @@ describe('Harness: content in an open editor', function () {
         'open-topic': {
           extend: '@apostrophecms/piece-type'
         },
+        // A note required while the flag is on
+        'open-conditional': {
+          extend: '@apostrophecms/piece-type',
+          fields: {
+            add: {
+              flag: { type: 'boolean' },
+              note: {
+                type: 'string',
+                requiredIf: { flag: true }
+              }
+            }
+          }
+        },
         'open-card-widget': {
           extend: '@apostrophecms/widget-type',
           fields: {
@@ -542,6 +555,28 @@ describe('Harness: content in an open editor', function () {
       assert.deepEqual(fieldsOf(missing.result.refused[0]).map(field => field.path), [
         '_related.0'
       ]);
+    });
+
+    it('should refuse a change that leaves a field depending on it invalid, as a save would', async function () {
+      const manager = apos.modules['open-conditional'];
+      const inserted = await manager.insert(userReq(), {
+        title: 'Conditional',
+        flag: false,
+        note: ''
+      });
+      const doc = await manager.findOneForEditing(userReq(), { _id: inserted._id });
+
+      const { result } = await apos.aposHarness.editContent(
+        userReq(),
+        documentRoot(doc),
+        {
+          action: 'update_document',
+          values: { flag: true }
+        }
+      );
+
+      assert.equal(result.refused[0].reason, 'invalid');
+      assert.deepEqual(fieldsOf(result.refused[0]).map(field => field.path), [ 'note' ]);
     });
 
     it('should give relationships back with titles, in the editor\'s locale', async function () {

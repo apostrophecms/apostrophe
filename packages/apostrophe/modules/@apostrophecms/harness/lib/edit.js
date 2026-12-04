@@ -1321,17 +1321,12 @@ module.exports = (self) => {
         // A never-saved page has no ancestors yet
         doc._ancestors ||= [];
       }
-      for (const patch of patches) {
-        const input = {
-          _lossless: true,
-          ...klona(patch)
-        };
-        if (isPage) {
-          await self.apos.page.applyPatch(req, doc, input);
-        } else {
-          await opened.manager.applyPatch(req, doc, input);
-        }
-      }
+      const inputs = patches.map(patch => ({
+        _lossless: true,
+        ...klona(patch)
+      }));
+      await (isPage ? self.apos.page : opened.manager)
+        .applyPatches(req, doc, inputs);
       return doc;
     }
     const value = klona(opened.value);

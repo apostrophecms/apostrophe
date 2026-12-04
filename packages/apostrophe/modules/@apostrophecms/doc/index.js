@@ -1605,6 +1605,25 @@ module.exports = {
           return entries.length ? Object.fromEntries(entries) : null;
         }
       },
+      // The advisory lock a PATCH body asks for, as its `_advisoryLock`
+      // gives it: `{ tabId, lock, force }`, `tabId` null when there is none.
+      // Pass a `tabId` with `lock: true` to `lock`, with `lock: false` to
+      // `unlock`
+      getPatchLock(input) {
+        const advisoryLock = input._advisoryLock;
+        if (!advisoryLock || ((typeof advisoryLock) !== 'object')) {
+          return {
+            tabId: null,
+            lock: false,
+            force: false
+          };
+        }
+        return {
+          tabId: self.apos.launder.string(advisoryLock.tabId) || null,
+          lock: self.apos.launder.boolean(advisoryLock.lock),
+          force: self.apos.launder.boolean(advisoryLock.force)
+        };
+      },
       // Lock the given doc to a given `tabId`, such
       // that other calls to `apos.doc.lock` for that doc id will
       // fail unless they have the same `tabId`. If
