@@ -24,7 +24,8 @@ const assert = require('assert/strict');
 // cent each.
 //
 // Model pins, so a bump is a conscious edit here rather than drift: the
-// openai row pins gpt-image-2, the google row gemini-3.1-flash-image.
+// openai row pins gpt-image-2.6-sunburst, the google row
+// gemini-nano-banana-2.1.
 
 // Every low route reasons, so each cap leaves headroom for the reasoning
 // tokens ahead of the text
@@ -41,7 +42,7 @@ const PROVIDERS = [
   {
     name: 'openai',
     envKey: 'APOS_OPENAI_KEY',
-    imageModel: 'gpt-image-2',
+    imageModel: 'gpt-image-2.6-sunburst',
     maxTokens: 2000,
     cacheShares: {
       cold: 'cacheWriteTokens',
@@ -52,7 +53,7 @@ const PROVIDERS = [
   {
     name: 'google',
     envKey: 'APOS_GEMINI_KEY',
-    imageModel: 'gemini-3.1-flash-image',
+    imageModel: 'gemini-nano-banana-2.1',
     maxTokens: 2000,
     // No write report; the implicit cache is best effort, from a
     // 4,096-token prefix on the Flash models

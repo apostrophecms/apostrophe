@@ -1566,7 +1566,7 @@ describe('AI adapter: google', function() {
     const imageResponse = (extras = {}) => ({
       object: 'interaction',
       status: 'completed',
-      model: 'gemini-3.1-flash-image',
+      model: 'gemini-nano-banana-2.1',
       steps: [
         thoughtStep('sig-img'),
         {
@@ -1590,7 +1590,7 @@ describe('AI adapter: google', function() {
         '1:1', '3:2', '2:3', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'
       ];
       const flashAspects = [ ...aspects, '1:4', '4:1', '1:8', '8:1' ];
-      assert.deepEqual(models['gemini-3.1-flash-image'].aspects, flashAspects);
+      assert.deepEqual(models['gemini-nano-banana-2.1'].aspects, flashAspects);
       assert.deepEqual(models['gemini-3-pro-image'].aspects, aspects);
       assert.deepEqual(models['gemini-3.1-flash-lite-image'].aspects, flashAspects);
     });
@@ -1603,7 +1603,7 @@ describe('AI adapter: google', function() {
         // The core resolved the requested aspect to a declared ratio
         aspect: '16:9',
         quality: 'high',
-        model: 'gemini-3.1-flash-image'
+        model: 'gemini-nano-banana-2.1'
       });
       const [ call ] = httpCalls;
       assert.equal(
@@ -1613,7 +1613,7 @@ describe('AI adapter: google', function() {
       assert.equal(call.options.headers['x-goog-api-key'], 'sk-test');
       assert.equal(call.options.timeout, 600000);
       assert.deepEqual(call.options.body, {
-        model: 'gemini-3.1-flash-image',
+        model: 'gemini-nano-banana-2.1',
         store: false,
         input: [ {
           type: 'user_input',
@@ -1630,7 +1630,7 @@ describe('AI adapter: google', function() {
           type: 'jpeg',
           data: 'aW1n'
         } ],
-        model: 'gemini-3.1-flash-image',
+        model: 'gemini-nano-banana-2.1',
         usage: {
           inputTokens: 14,
           outputTokens: 1487
@@ -1644,7 +1644,7 @@ describe('AI adapter: google', function() {
         prompt: 'a fox',
         count: 1,
         quality: 'medium',
-        model: 'gemini-3.1-flash-image'
+        model: 'gemini-nano-banana-2.1'
       });
       assert.deepEqual(httpCalls[0].options.body.response_format, {
         type: 'image',
@@ -1695,7 +1695,7 @@ describe('AI adapter: google', function() {
       const result = await instance().image(apos.task.getReq(), {
         prompt: 'a fox',
         count: 2,
-        model: 'gemini-3.1-flash-image'
+        model: 'gemini-nano-banana-2.1'
       });
       assert.equal(httpCalls.length, 2);
       // The second request start is staggered with jitter into its
@@ -1772,7 +1772,7 @@ describe('AI adapter: google', function() {
       const result = await instance().image(apos.task.getReq(), {
         prompt: 'a fox',
         count: 2,
-        model: 'gemini-3.1-flash-image'
+        model: 'gemini-nano-banana-2.1'
       });
       assert.deepEqual(result.usage, {
         inputTokens: 1146,
@@ -1799,7 +1799,7 @@ describe('AI adapter: google', function() {
       const result = await instance().image(apos.task.getReq(), {
         prompt: 'a fox',
         count: 1,
-        model: 'gemini-3.1-flash-image'
+        model: 'gemini-nano-banana-2.1'
       });
       assert.deepEqual(result.images, [ {
         type: 'jpeg',
@@ -1823,7 +1823,7 @@ describe('AI adapter: google', function() {
       const result = await instance().image(apos.task.getReq(), {
         prompt: 'a fox',
         count: 3,
-        model: 'gemini-3.1-flash-image'
+        model: 'gemini-nano-banana-2.1'
       });
       assert.equal(result.images.length, 2);
       // Usage sums over the surviving requests only
@@ -1837,7 +1837,7 @@ describe('AI adapter: google', function() {
       assert.equal(record.type, 'image-partial');
       assert.equal(record.message, 'internal error');
       assert.equal(record.data.provider, 'google');
-      assert.equal(record.data.model, 'gemini-3.1-flash-image');
+      assert.equal(record.data.model, 'gemini-nano-banana-2.1');
       assert.equal(record.data.code, 'aiRetry');
       assert.equal(record.data.kind, 'overload');
       assert.equal(record.data.requested, 3);
@@ -1856,7 +1856,7 @@ describe('AI adapter: google', function() {
       await assert.rejects(instance().image(apos.task.getReq(), {
         prompt: 'a fox',
         count: 2,
-        model: 'gemini-3.1-flash-image'
+        model: 'gemini-nano-banana-2.1'
       }), (e) => {
         // Raw, not normalized — the engine's retry wrapper owns that
         assert.equal(e.status, 500);
@@ -1887,7 +1887,7 @@ describe('AI adapter: google', function() {
         prompt: 'make the fox wear a red scarf',
         count: 1,
         aspect: '1:1',
-        model: 'gemini-3.1-flash-image',
+        model: 'gemini-nano-banana-2.1',
         images: [
           {
             data: 'aGk=',
@@ -1930,7 +1930,7 @@ describe('AI adapter: google', function() {
       await instance().image(apos.task.getReq(), {
         prompt: 'edit',
         count: 1,
-        model: 'gemini-3.1-flash-image',
+        model: 'gemini-nano-banana-2.1',
         images: [ { url: 'https://example.com/fox.jpg' } ]
       });
       assert.equal(fetchCalls[0].url, 'https://example.com/fox.jpg');
@@ -1950,7 +1950,7 @@ describe('AI adapter: google', function() {
       await assert.rejects(instance().image(apos.task.getReq(), {
         prompt: 'edit',
         count: 1,
-        model: 'gemini-3.1-flash-image',
+        model: 'gemini-nano-banana-2.1',
         images: [ { url: 'https://example.com/missing.png' } ]
       }), (e) => e.name === 'invalid');
       assert.equal(httpCalls.length, 0);
@@ -1968,7 +1968,7 @@ describe('AI adapter: google', function() {
       const error = await instance().image(apos.task.getReq(), {
         prompt: 'p',
         count: 1,
-        model: 'gemini-3.1-flash-image'
+        model: 'gemini-nano-banana-2.1'
       }).catch((e) => e);
       assert.equal(error.status, 400);
       assert.equal(instance().normalizeError(error).name, 'aiRefusal');
@@ -1986,7 +1986,7 @@ describe('AI adapter: google', function() {
       await assert.rejects(instance().image(apos.task.getReq(), {
         prompt: 'p',
         count: 1,
-        model: 'gemini-3.1-flash-image'
+        model: 'gemini-nano-banana-2.1'
       }), (e) => e.name === 'aiRefusal');
       httpScript = [ () => imageResponse({
         status: 'failed',
@@ -1999,7 +1999,7 @@ describe('AI adapter: google', function() {
       await assert.rejects(instance().image(apos.task.getReq(), {
         prompt: 'p',
         count: 1,
-        model: 'gemini-3.1-flash-image'
+        model: 'gemini-nano-banana-2.1'
       }), (e) => e.name === 'aiRetry');
     });
 
@@ -2018,7 +2018,7 @@ describe('AI adapter: google', function() {
       const result = await instance().image(apos.task.getReq(), {
         prompt: 'p',
         count: 2,
-        model: 'gemini-3.1-flash-image'
+        model: 'gemini-nano-banana-2.1'
       });
       assert.deepEqual(result.images, [ {
         type: 'jpeg',
