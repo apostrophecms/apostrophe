@@ -499,7 +499,10 @@ module.exports = {
         if (!url || (url.origin !== base)) {
           return null;
         }
-        return `${url.pathname}${url.search}${url.hash}`;
+        const path = `${url.pathname}${url.search}${url.hash}`;
+        // Checked again as parsed: dot segments are gone by now, so
+        // "/.//host" has become "//host", another site
+        return /^\/[/\\]/.test(path) ? null : path;
       },
 
       // The text direction of the login page for this request: the `direction`

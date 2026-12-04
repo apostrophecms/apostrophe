@@ -84,18 +84,24 @@ module.exports = (self) => {
       return slots.length ? slots.join('\n\n') : null;
 
       // One line per type with guidance: `type: aiWhen`, marked `(aiHow)`
-      // when it has some for the door
+      // when it has some for the door. A name a doc type and a widget type
+      // share gets a line per kind, named as the schema read names them:
+      // `article (widget)`.
       function getTypeLines() {
         const door = self.getDoor(req)?.door;
         const lines = [];
         for (const type of self.getTypeNames()) {
-          const aiWhen = self.getTypeOptions(type).aiWhen?.trim();
-          const aiHow = self.getTypeGuidance(type, door);
-          if (aiWhen || aiHow) {
-            lines.push([
-              aiWhen ? `${type}: ${aiWhen}` : type,
-              aiHow && '(aiHow)'
-            ].filter(Boolean).join(' '));
+          const kinds = self.getTypeKinds(type);
+          for (const { kind, manager: { options } } of kinds) {
+            const name = (kinds.length > 1) ? `${type} (${kind})` : type;
+            const aiWhen = options.aiWhen?.trim();
+            const aiHow = self.getTypeGuidance(type, door, kind);
+            if (aiWhen || aiHow) {
+              lines.push([
+                aiWhen ? `${name}: ${aiWhen}` : name,
+                aiHow && '(aiHow)'
+              ].filter(Boolean).join(' '));
+            }
           }
         }
         return lines.length ? [ TYPES_INTRO, ...lines ].join('\n') : null;
@@ -115,10 +121,15 @@ module.exports = (self) => {
      *
      * @param {string} type
      * @param {string} [door]
+     * @param {string} [kind] `page`, `piece` or `widget`, for a name a doc
+     *   type and a widget type share (`getTypeKinds`). Without it, the doc
+     *   type's guidance when there is one.
      * @returns {string|null}
      */
-    getTypeGuidance(type, door) {
-      const options = self.getTypeOptions(type);
+    getTypeGuidance(type, door, kind) {
+      const kinds = self.getTypeKinds(type);
+      const options = (kind ? kinds.find(entry => entry.kind === kind) : kinds[0])
+        ?.manager.options || {};
       const own = Object.hasOwn(DOORS, door) ? options[DOORS[door].howOption] : null;
       return [ options.aiHow, own ]
         .map(text => text?.trim())

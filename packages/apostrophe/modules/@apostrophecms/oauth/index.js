@@ -85,6 +85,17 @@ module.exports = {
             await self.removeUserConnections(doc._id);
           }
         }
+      },
+      '@apostrophecms/user:afterLoginBarred': {
+        // A disabled or archived user's tokens stop working anyway (see
+        // verifyAccessToken). This ends the connections for good, as a new
+        // password does, so none works again if the user is enabled or
+        // rescued later
+        async removeConnectionsOnLoginBarred(req, doc) {
+          if (self.isEnabled()) {
+            await self.removeUserConnections(doc._id);
+          }
+        }
       }
     };
   },

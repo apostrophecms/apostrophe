@@ -1318,17 +1318,40 @@ function onChipClick(event) {
       color: var(--a-base-1);
     }
 
+    // A table wider than the panel scrolls, a shadow on the edge that
+    // hides columns: the covers scroll with the table, the shadows don't
     :deep(table) {
+      --apos-table-cover: var(--a-background-primary);
+      --apos-table-shadow: color-mix(in srgb, var(--a-text-primary) 18%, transparent);
+
       display: block;
       overflow-x: auto;
       border-collapse: collapse;
+      background:
+        linear-gradient(to right, var(--apos-table-cover) 30%, transparent)
+          left / 32px 100% no-repeat local,
+        linear-gradient(to left, var(--apos-table-cover) 30%, transparent)
+          right / 32px 100% no-repeat local,
+        radial-gradient(farthest-side at 0 50%, var(--apos-table-shadow), transparent)
+          left / 12px 100% no-repeat scroll,
+        radial-gradient(farthest-side at 100% 50%, var(--apos-table-shadow), transparent)
+          right / 12px 100% no-repeat scroll;
     }
 
+    // `anywhere` would let a column shrink to one letter
     :deep(th),
     :deep(td) {
       padding: $spacing-half;
       border: 1px solid var(--a-base-8);
       text-align: start;
+      vertical-align: top;
+      overflow-wrap: break-word;
+    }
+
+    // A percentage can't cap a chip's share of a column
+    :deep(td .apos-assistant-chip),
+    :deep(th .apos-assistant-chip) {
+      max-width: 10rem;
     }
 
     :deep(a) {

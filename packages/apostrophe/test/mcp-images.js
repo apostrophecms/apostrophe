@@ -369,7 +369,9 @@ describe('MCP: image tools', function () {
   }
 });
 
-// A user who may neither add images nor read the media library's drafts
+// A user who may neither add images nor read the media library's drafts.
+// The route itself refuses a guest (see test/mcp-auth.js), so the tools are
+// run as one directly: they must refuse by themselves too
 describe('MCP: image tools for a user without media rights', function () {
   this.timeout(t.timeout);
 
@@ -393,37 +395,34 @@ describe('MCP: image tools for a user without media rights', function () {
     await t.destroy(apos);
   });
 
-  for (const mode of MODES) {
-    describe(`with a ${mode === 'auto' ? '2026-07-28' : '2025-era'} client`, function () {
-      it('refuses to save an image, storing nothing', async function () {
-        const before = await apos.attachment.db.countDocuments({});
-        const result = await call(mode, 'save_image_to_media', {
-          data: JPG.toString('base64'),
-          fileName: 'photo.jpg',
-          title: 'Not allowed',
-          alt: 'Not allowed'
-        });
-
-        assert.equal(result.isError, true);
-        assert.match(result.content[0].text, /may not add images/);
-        assert.equal(await apos.attachment.db.countDocuments({}), before);
-      });
-
-      it('refuses to read an image it can\'t see, as not found', async function () {
-        const result = await call(mode, 'get_image', { _id: image._id });
-
-        assert.equal(result.isError, true);
-        assert.match(result.content[0].text, /^No document ".+" the user can read/);
-        assert(!result.content[0].text.includes('An image'));
-      });
+  it('refuses to save an image, storing nothing', async function () {
+    const before = await apos.attachment.db.countDocuments({});
+    const outcome = await run('save_image_to_media', {
+      data: JPG.toString('base64'),
+      fileName: 'photo.jpg',
+      title: 'Not allowed',
+      alt: 'Not allowed'
     });
-  }
 
-  function call(mode, name, args) {
-    return withClient(apos, mode, client => client.callTool({
-      name,
-      arguments: args
-    }));
+    assert.match(outcome.error, /may not add images/);
+    assert.equal(await apos.attachment.db.countDocuments({}), before);
+  });
+
+  it('refuses to read an image it can\'t see, as not found', async function () {
+    const outcome = await run('get_image', { _id: image._id });
+
+    assert.match(outcome.error, /^No document ".+" the user can read/);
+    assert(!outcome.error.includes('An image'));
+  });
+
+  async function run(name, input) {
+    const user = await apos.user
+      .find(apos.task.getReq(), { username: USERNAME })
+      .toObject();
+    return apos.modules['@apostrophecms/mcp'].runTool(apos.task.getReq({
+      user,
+      role: 'guest'
+    }), name, input);
   }
 });
 

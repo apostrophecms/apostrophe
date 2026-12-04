@@ -1,4 +1,5 @@
 const path = require('node:path');
+const { fork } = require('node:child_process');
 const { stripVTControlCharacters } = require('node:util');
 const fs = require('fs-extra');
 const postcssrc = require('postcss-load-config');
@@ -8,6 +9,7 @@ const viteAposConfig = require('./vite-apos-config');
 const vitePublicConfig = require('./vite-public-config');
 const viteServeConfig = require('./vite-serve-config');
 const vitePostcssConfig = require('./vite-postcss-config');
+const { getAposPostcssPlugins } = require('./apos-build-config');
 
 // Vite's own output is indented under the build entry that precedes it, which
 // is what the human formats do with anything belonging to the entry above.
@@ -86,10 +88,69 @@ module.exports = (self) => {
       }
 
       self.printLabels('apos', true);
-      const { build, config } = await self.getViteBuild('apos', options);
-      self.printDebug('build-apos', { viteConfig: config });
-      await build(config);
+      await self.buildAposInChildProcess(options);
       self.printLabels('apos', false);
+    },
+
+    // The plain data the `apos` build config is made from: see
+    // `lib/apos-build-config.js`.
+    getAposBuildParams(options) {
+      const env = {
+        command: 'build',
+        mode: self.apos.asset.isProductionMode() ? 'production' : 'development'
+      };
+      return {
+        base: self.getBaseViteConfigParams('apos', options, env),
+        sourceRoot: self.buildRootSource,
+        input: self.getBuildInputs('apos')
+      };
+    },
+
+    // Runs the `apos` build in a child process, which gets a heap of its own
+    // rather than sharing this one with every module and library the project
+    // has loaded: see `lib/apos-build-child.js`. Vite's output goes through
+    // our logger as usual.
+    async buildAposInChildProcess(options) {
+      const params = self.getAposBuildParams(options);
+      self.printDebug('build-apos', { viteConfigParams: params });
+      const logger = await self.getViteLogger();
+      // Flags such as --max-old-space-size and the environment, including
+      // NODE_ENV, carry over to the child
+      const child = fork(path.join(__dirname, 'apos-build-child.js'), [], {
+        stdio: 'inherit'
+      });
+      await new Promise((resolve, reject) => {
+        let done = false;
+        let error = null;
+        child.on('message', (message) => {
+          if (message.type === 'log') {
+            logger[message.level](message.msg, message.options);
+          } else if (message.type === 'done') {
+            done = true;
+          } else if (message.type === 'error') {
+            error = Object.assign(new Error(message.error.message), message.error);
+          }
+        });
+        child.on('error', reject);
+        // `close` rather than `exit`: it comes after the IPC channel has
+        // closed too, so every message the child sent has arrived by then
+        child.on('close', (code, signal) => {
+          if (error) {
+            return reject(error);
+          }
+          if (done && (code === 0)) {
+            return resolve();
+          }
+          // For instance, the child ran out of heap
+          reject(new Error(
+            `The admin UI build process exited with ${signal ? `signal ${signal}` : `code ${code}`} before finishing`
+          ));
+        });
+        child.send({
+          ...params,
+          forwardLogs: !!logger
+        });
+      });
     },
 
     // Builds the public assets.
@@ -891,14 +952,22 @@ module.exports = (self) => {
      */
     async getBaseViteConfig(id, options, env) {
       return viteBaseConfig({
+        ...self.getBaseViteConfigParams(id, options, env),
+        assetOptions: self.apos.asset.options
+      });
+    },
+
+    // The plain data the base Vite configuration is made from. Same arguments
+    // as `getBaseViteConfig`.
+    getBaseViteConfigParams(id, options, env) {
+      return {
         mode: env.mode,
         base: self.apos.asset.getAssetBaseUrl(),
         root: self.buildRoot,
         cacheDir: path.join(self.cacheDirBase, id),
         manifestRelPath: self.buildManifestPath[`${id}Rel`],
-        sourceMaps: options.sourcemaps,
-        assetOptions: self.apos.asset.options
-      });
+        sourceMaps: options.sourcemaps
+      };
     },
 
     /**
@@ -1012,9 +1081,7 @@ module.exports = (self) => {
       }
 
       if (id === 'apos') {
-        postcssPlugins.push(
-          require('autoprefixer')()
-        );
+        postcssPlugins.push(...getAposPostcssPlugins());
       }
 
       return vitePostcssConfig({ plugins: postcssPlugins });

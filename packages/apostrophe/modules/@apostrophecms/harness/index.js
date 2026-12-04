@@ -19,9 +19,16 @@ module.exports = {
     alias: 'aposHarness',
     // Site-level text, added after the base instructions on every request
     // through either door
-    guidance: null
+    guidance: null,
+    // Whether the assistant's model may publish drafts, as far as the
+    // editor may. `false` takes the publishing tools away from the
+    // assistant alone. Writes to a type that is live on save still go live
+    publishAssistant: true,
+    // The same for MCP clients
+    publishMcp: true
   },
   async init(self) {
+    self.validatePublishOptions();
     self.addTools();
     await self.enableChangeLog();
   },

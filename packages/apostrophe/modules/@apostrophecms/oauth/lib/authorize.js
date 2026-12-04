@@ -133,6 +133,21 @@ module.exports = (self) => {
         return res.redirect(`${loginUrl}?returnTo=${encodeURIComponent(req.url)}`);
       }
 
+      // Shown to the user, sent nowhere: the tool did nothing wrong, and
+      // another user of this browser may still connect it
+      if (request.resource && !self.canConnectResource(req, request.resource)) {
+        self.logInfo(req, 'user-may-not-connect', {
+          username: req.user.username,
+          clientId: client.clientId,
+          resource: request.resource
+        });
+        return self.sendErrorPage(req, res, 403, {
+          reason: req.t('apostrophe:oauthMayNotConnect'),
+          advice: 'site',
+          clientName: client.metadata.client_name
+        });
+      }
+
       const approvalId = crypto.randomBytes(32).toString('base64url');
       await self.pendingApprovals.insertOne({
         _id: approvalId,
@@ -213,6 +228,15 @@ module.exports = (self) => {
         return self.redirectToClient(res, request, {
           error: 'access_denied',
           error_description: 'The user declined.'
+        });
+      }
+      // Checked again: the form may have waited while the user's rights
+      // changed
+      if (request.resource && !self.canConnectResource(req, request.resource)) {
+        return self.sendErrorPage(req, res, 403, {
+          reason: req.t('apostrophe:oauthMayNotConnect'),
+          advice: 'site',
+          clientName: request.clientName
         });
       }
       const code = await self.createCode(req.user, request);

@@ -4,11 +4,7 @@
 // result budget and stamps each save with its tool call for the change log.
 
 const { fromJsonSchema } = require('@modelcontextprotocol/server');
-
-// Tools that put drafts live. The `publish` option turns them off for MCP
-// alone; a tool that publishes must be named here, or `publish: false`
-// would not hold it back
-const PUBLISHING = new Set([ 'publish_document' ]);
+const { PUBLISHING } = require('../../harness/lib/tools');
 
 // Tools whose writes remove content or put it live. Every other action
 // only adds or changes, in the draft or live for a type with no drafts
@@ -36,18 +32,13 @@ const PASS_THROUGH = {
 
 module.exports = (self) => {
   return {
-    // The definitions the door selects, as a Map by name, as the engine
-    // takes them. Never an agent tool, one that runs Apostrophe's own AI,
-    // whatever its tags: an MCP client brings its own model, and must not
-    // spend the site's. No publishing tool with `publish: false`. The list
-    // and the calls both come from here, so a tool left out is neither
+    // The harness's tools for the `mcp` door, as a Map by name, as the
+    // engine takes them. The harness decides what the door gets; the list
+    // and the calls both come from here, so a tool it leaves out is neither
     // listed nor callable
     getTools() {
       return new Map(
-        self.apos.aposHarness.getDoorTools('mcp')
-          .filter(tool => tool.kind !== 'agent')
-          .filter(tool => self.options.publish || !PUBLISHING.has(tool.name))
-          .map(tool => [ tool.name, tool ])
+        self.apos.aposHarness.getDoorTools('mcp').map(tool => [ tool.name, tool ])
       );
     },
 
@@ -180,6 +171,3 @@ function errorResult(message) {
 function isPlainObject(value) {
   return Boolean(value) && (typeof value === 'object') && !Array.isArray(value);
 }
-
-// For tests that check the list against the registered tools
-module.exports.PUBLISHING = PUBLISHING;

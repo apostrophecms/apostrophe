@@ -340,13 +340,54 @@ describe('OAuth: connections', function () {
       assert.equal((await refresh(tokens)).error, 'invalid_grant');
     });
 
-    it('is the only change that ends them: other edits leave them working', async function () {
+    it('leaves them working on other edits', async function () {
       const { session, user } = await newUser('renamed');
       const tokens = await connectAs(session);
       user.title = 'Renamed';
       await apos.user.update(apos.task.getReq(), user);
       assert.equal(await countConnections(user), 1);
       assert.ok(await verify(tokens.access_token));
+    });
+
+    it('ends every connection when the user is disabled, for good', async function () {
+      const { session, user } = await newUser('to-disable');
+      const tokens = await connectAs(session);
+      const kept = await connectAs(other);
+      user.disabled = true;
+      await apos.user.update(apos.task.getReq(), user);
+      assert.equal(await countConnections(user), 0);
+      assert.equal(await countTokens(user), 0);
+      // Enabled again, nothing comes back: each tool must approve again
+      const disabled = await apos.user
+        .find(apos.task.getReq(), { _id: user._id })
+        .toObject();
+      disabled.disabled = false;
+      await apos.user.update(apos.task.getReq(), disabled);
+      assert.equal(await verify(tokens.access_token), null);
+      assert.equal((await refresh(tokens)).error, 'invalid_grant');
+      assert.ok(await verify(kept.access_token));
+    });
+
+    it('ends every connection when the user is archived, for good', async function () {
+      const { session, user } = await newUser('to-archive');
+      const tokens = await connectAs(session);
+      const req = apos.task.getReq();
+      await apos.user.update(req, {
+        ...user,
+        archived: true
+      });
+      assert.equal(await countConnections(user), 0);
+      assert.equal(await countTokens(user), 0);
+      const archived = await apos.user
+        .find(req, { _id: user._id })
+        .archived(true)
+        .toObject();
+      await apos.user.update(req, {
+        ...archived,
+        archived: false
+      });
+      assert.equal(await verify(tokens.access_token), null);
+      assert.equal((await refresh(tokens)).error, 'invalid_grant');
     });
   });
 });

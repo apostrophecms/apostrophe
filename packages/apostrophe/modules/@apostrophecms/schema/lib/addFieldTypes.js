@@ -269,13 +269,18 @@ module.exports = (self) => {
     getSanitizeHtmlOptions(field) {
       return richTextManager().getSanitizeHtmlOptions(field.options || {});
     },
-    convert(req, field, data, destination) {
+    // The label of each of the field's styles that adds classes
+    getStyleLabels(field) {
+      return richTextManager().getStyleLabels(field.options || {});
+    },
+    convert(req, field, data, destination, { drops, dropPath } = {}) {
       const manager = richTextManager();
-      const content = manager.sanitizeRichText(
-        self.apos.launder.string(data[field.name]),
-        field.options || {}
-      );
+      const given = self.apos.launder.string(data[field.name]);
+      const content = manager.sanitizeRichText(given, field.options || {});
       destination[field.name] = content;
+      if (drops) {
+        manager.addMarkupDrop(drops, dropPathOf(dropPath, field.name), given, content);
+      }
       if (field.required && manager.isEmptyRichText(content)) {
         throw self.apos.error('required');
       }

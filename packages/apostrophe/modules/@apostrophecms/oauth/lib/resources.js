@@ -22,17 +22,40 @@ module.exports = (self) => {
     // limits, so it supplies this, next to the code that enforces them. A
     // string, or a function of `req` returning one, for translation
     // (`req => req.t('...')`)
-    addResource(path, { name, description } = {}) {
+    //
+    // `canConnect` is an optional function of `req` saying whether its user
+    // may connect a tool to this resource at all. When it returns false the
+    // approval page is replaced by an error and nothing is issued. The
+    // resource must still refuse such a user's requests itself: a user's
+    // rights can change after they approve
+    addResource(path, {
+      name, description, canConnect
+    } = {}) {
       if (!((typeof path === 'string') && path.startsWith('/') && !path.endsWith('/'))) {
         throw new Error(`An OAuth resource's path must start with / and not end with /: "${path}".`);
       }
       if ((description != null) && ![ 'string', 'function' ].includes(typeof description)) {
         throw new Error(`An OAuth resource's description must be a string or a function of req: "${path}".`);
       }
+      if ((canConnect != null) && (typeof canConnect !== 'function')) {
+        throw new Error(`An OAuth resource's canConnect must be a function of req: "${path}".`);
+      }
       self.resources.set(path, {
         name,
-        description
+        description,
+        canConnect
       });
+    },
+
+    // Whether the user of `req` may connect a tool to the resource whose
+    // identifier is `url`: true unless the resource's `canConnect` says no
+    canConnectResource(req, url) {
+      for (const [ path, { canConnect } ] of self.resources) {
+        if (self.getResourceUrl(path) === url) {
+          return !canConnect || Boolean(canConnect(req));
+        }
+      }
+      return true;
     },
 
     // The approval page's description of the resource whose identifier is

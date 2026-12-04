@@ -340,7 +340,9 @@ module.exports = (self) => {
     },
 
     // One copy of the pass, fetched fresh for the editor: the draft in its
-    // locale, through the module that saves it
+    // locale, through the module that saves it. What the tools read is what
+    // the editor may view (`viewPermission`). Writes do not come through
+    // here (see `writeTarget`), so the stored values of hidden fields are kept
     async fetchCopy(req, copy) {
       const pass = self.pass(req);
       const _id = copy === 'source' ? pass.sourceId : pass.targetId;
@@ -362,6 +364,7 @@ module.exports = (self) => {
           `the ${copy} copy is not available to the current user`
         );
       }
+      self.apos.doc.removeForbiddenFieldsDeep(draftReq, doc);
       return {
         doc,
         manager,

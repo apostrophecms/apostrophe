@@ -23,6 +23,8 @@ postgres://localhost:5432/mydb
 
 Single-database mode. All collections are stored as tables in the `public` schema.
 
+PostgreSQL 15 or later is required.
+
 ### SQLite
 
 ```
