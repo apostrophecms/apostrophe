@@ -28,12 +28,6 @@
       v-bind="dock"
       @action="onDockAction"
     />
-    <AposAssistantAsk
-      v-else-if="question"
-      :key="question.callId"
-      :chat-id="chatId"
-      :ask="question"
-    />
     <AposAssistantPlan
       v-else-if="plan"
       :request="plan.request"

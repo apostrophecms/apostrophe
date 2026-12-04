@@ -1,11 +1,11 @@
 <template>
-  <AposAssistantDock
-    tone="default"
+  <div
+    class="apos-assistant-ask"
     role="group"
-    :label="$t('aposAssistant:assistantQuestion')"
+    :aria-label="$t('aposAssistant:assistantQuestion')"
     data-apos-test="assistant-ask"
   >
-    <template #toolbar>
+    <div class="apos-assistant-ask__toolbar">
       <p
         :id="`${id}-label`"
         class="apos-assistant-ask__label"
@@ -19,8 +19,6 @@
             total: questions.length
           }) }}
       </p>
-    </template>
-    <template #aside>
       <button
         type="button"
         class="apos-assistant-ask__skip"
@@ -30,7 +28,7 @@
       >
         {{ $t('aposAssistant:assistantSkip') }}
       </button>
-    </template>
+    </div>
     <div
       ref="body"
       class="apos-assistant-ask__body"
@@ -192,7 +190,7 @@
         {{ $t('aposAssistant:assistantSendAnswers') }}
       </button>
     </div>
-  </AposAssistantDock>
+  </div>
 </template>
 
 <script setup>
@@ -202,7 +200,7 @@ import {
 import { createId } from 'apostrophe/lib/beneath.js';
 import { useAssistantStore } from '../stores/assistant.js';
 
-// The questions of a waiting request, in the dock above the composer: each
+// The questions of a waiting request, at the end of the thread: each
 // one answered with an option, the editor's own words where it takes them,
 // or "You decide". A single question goes as soon as it is answered. Several
 // show one at a time: an answer moves on to the next unanswered one, the
@@ -393,16 +391,18 @@ function skip() {
     }
   }
 
-  // A question that outgrows the panel scrolls inside the dock, so the
-  // composer stays in view; the padding keeps focus rings and shadows clear
-  // of the edge
-  .apos-assistant-ask__body {
-    overflow-y: auto;
-    flex: 0 1 auto;
-    min-height: 0;
-    max-height: 45vh;
-    margin: -4px;
-    padding: 4px;
+  // Part of the thread, scrolling with the rest of the chat
+  .apos-assistant-ask {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .apos-assistant-ask__toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
   }
 
   .apos-assistant-ask__question {
@@ -621,8 +621,8 @@ function skip() {
     gap: 10px;
   }
 
-  // See Changes' navigator buttons: light on the dock, a disabled one fades.
-  // Squares as tall as Send answers, so the footer keeps the dock's rhythm
+  // See Changes' navigator buttons: light, a disabled one fades. Squares as
+  // tall as Send answers, so the footer keeps its rhythm
   .apos-assistant-ask__nav {
     display: flex;
     gap: 5px;
