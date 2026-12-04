@@ -493,6 +493,7 @@
   "oauthReturnToLocal": "{{ name }}, en este equipo",
   "oauthServerError": "Algo salió mal en este sitio.",
   "oauthSite": "Sitio",
+  "oauthTooManyRequests": "Este sitio ha comprobado demasiadas herramientas para su red en poco tiempo. Espere un momento y vuelva a intentarlo.",
   "oauthUnknownClient": "Este sitio no reconoce la herramienta que lo envió aquí.",
   "oauthUser": "Como",
   "office": "Documentos de Office",
