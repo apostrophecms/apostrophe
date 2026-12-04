@@ -204,6 +204,11 @@ module.exports = {
         // module order
         async activate() {
           if (!self.apos.ai.active) {
+            // Enabled but invisible otherwise: say why
+            self.apos.util.warnDevOnce(
+              'assistant-ai-inactive',
+              '@apostrophecms/assistant is enabled, but the AI engine is not active: configure a provider in the "providers" option of @apostrophecms/ai. Until then the assistant adds nothing to the admin UI.'
+            );
             return;
           }
           self.validateEffortOptions();
