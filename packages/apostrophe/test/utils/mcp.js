@@ -137,6 +137,23 @@ function withEnv(values, fn) {
   }
 }
 
+// The tool names the list-tools task prints for `door`, in its order
+async function listToolsTask(apos, door = 'mcp') {
+  /* eslint-disable no-console */
+  const lines = [];
+  const log = console.log;
+  console.log = (...args) => lines.push(args.join(' '));
+  try {
+    await apos.task.invoke('@apostrophecms/harness:list-tools', { door });
+  } finally {
+    console.log = log;
+  }
+  /* eslint-enable no-console */
+  return lines.join('\n').split('\n')
+    .filter(line => line.startsWith('## '))
+    .map(line => line.slice(3).split(' ')[0]);
+}
+
 module.exports = {
   BASE_URL,
   PATH,
@@ -147,6 +164,7 @@ module.exports = {
   getUrl,
   withClient,
   initializeMessage,
+  listToolsTask,
   post,
   readJsonOrSse,
   withEnv
