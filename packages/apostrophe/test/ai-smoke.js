@@ -64,7 +64,7 @@ const PROVIDERS = [
   {
     name: 'google',
     envKey: 'APOS_GEMINI_KEY',
-    imageModel: 'gemini-3.1-flash-image',
+    imageModel: 'gemini-nano-banana-2.1',
     maxTokens: 2000,
     // No write report; the implicit cache is best effort, from a
     // 4,096-token prefix on the Flash models
