@@ -175,23 +175,26 @@ describe('MCP: module and transport', function () {
   describe('options', function () {
     it('refuses options of the wrong shape at startup', async function () {
       const cases = [
-        [ { publish: 'yes' }, /publish option must be a boolean/ ],
-        [ { allowedOrigins: 'example.com' }, /allowedOrigins option must be an array/ ],
-        [ { allowedOrigins: [ '' ] }, /allowedOrigins option must be an array/ ]
+        [ {}, { publishMcp: 'yes' }, /harness" module's publishMcp option must be a boolean/ ],
+        [ { allowedOrigins: 'example.com' }, {}, /allowedOrigins option must be an array/ ],
+        [ { allowedOrigins: [ '' ] }, {}, /allowedOrigins option must be an array/ ]
       ];
-      for (const [ options, pattern ] of cases) {
-        // Captured by a module that inits before this one, which throws
-        // in its own init
+      for (const [ options, harnessOptions, pattern ] of cases) {
+        // Captured by a module that inits before the harness and this one,
+        // either of which throws in its own init
         let apos;
         await assert.rejects(async () => {
           apos = await t.create({
             root: module,
             exit: 'throw',
             modules: {
-              '@apostrophecms/harness': {
+              '@apostrophecms/i18n': {
                 init(self) {
                   apos = self.apos;
                 }
+              },
+              '@apostrophecms/harness': {
+                options: harnessOptions
               },
               '@apostrophecms/mcp': {
                 enabled: true,

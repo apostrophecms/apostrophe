@@ -1,4 +1,3 @@
-const { google } = require('googleapis');
 const fs = require('fs');
 const has = require('lodash.has');
 const { klona } = require('klona');
@@ -201,6 +200,10 @@ module.exports = {
       process.env.GOOGLE_APPLICATION_CREDENTIALS &&
       process.env.GOOGLE_APPLICATION_CREDENTIALS !== 'undefined'
     ) {
+      // Required here, not at the top: googleapis costs ~64MB of heap just to
+      // load, and processes that never get this far, like the asset build,
+      // should not pay for it
+      const { google } = require('googleapis');
       try {
         // Make google auth connection.
         self.googleSheetAuth = await google.auth.getClient({

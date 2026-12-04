@@ -1,13 +1,14 @@
 const assert = require('assert').strict;
 const t = require('../test-lib/test.js');
 const {
-  MODES, createMcpApos, withClient
+  MODES, createMcpApos, withClient, listToolsTask
 } = require('./utils/mcp.js');
-const { PUBLISHING } = require('../modules/@apostrophecms/mcp/lib/tools.js');
+const { PUBLISHING } = require('../modules/@apostrophecms/harness/lib/tools.js');
 
 // An outside AI tool may publish, as far as the connected user may, unless
-// the project sets the MCP module's `publish` option to false. That keeps
-// the publishing tools off the MCP server alone: the assistant keeps them.
+// the project sets the harness's `publishMcp` option to false. The harness
+// then leaves the publishing tools out of the `mcp` door alone: the
+// assistant keeps them. `publishAssistant` is the same switch the other way.
 
 // The approval page's description of the MCP server, in English, as a user
 // with `role` sees it
@@ -38,8 +39,8 @@ describe('MCP: publishing', function () {
       await t.destroy(apos);
     });
 
-    // A rename or a new publishing tool must reach the list, or
-    // `publish: false` would not hold it back
+    // A rename or a new publishing tool must reach the list, or a publish
+    // option set to false would not hold it back
     it('names every registered tool that publishes', function () {
       const names = apos.ai.getTools().map(tool => tool.name);
       for (const name of PUBLISHING) {
@@ -62,6 +63,11 @@ describe('MCP: publishing', function () {
       const description = getApprovalDescription(apos, 'contributor');
       assert.match(description, /saved as drafts, except for content types that autopublish/);
       assert.doesNotMatch(description, /publish content/);
+    });
+
+    it('lists publish_document in the list-tools task', async function () {
+      const names = await listToolsTask(apos);
+      assert(names.includes('publish_document'));
     });
 
     for (const mode of MODES) {
@@ -95,13 +101,17 @@ describe('MCP: publishing', function () {
     });
   });
 
-  describe('with publish: false', function () {
+  describe('with publishMcp: false', function () {
     let apos;
 
     before(async function () {
       apos = await createMcpApos(module, {
         role: 'editor',
-        options: { publish: false }
+        modules: {
+          '@apostrophecms/harness': {
+            options: { publishMcp: false }
+          }
+        }
       });
     });
 
@@ -134,11 +144,55 @@ describe('MCP: publishing', function () {
       });
     }
 
+    it('leaves the publishing tools out of the list-tools task', async function () {
+      const names = await listToolsTask(apos);
+      assert(!names.some(name => PUBLISHING.has(name)));
+      assert(names.includes('update_document'));
+      const assistant = await listToolsTask(apos, 'assistant');
+      for (const name of PUBLISHING) {
+        assert(assistant.includes(name), name);
+      }
+    });
+
     it('leaves the assistant its publishing tools', function () {
       const names = apos.aposHarness.getDoorTools('assistant').map(tool => tool.name);
       for (const name of PUBLISHING) {
         assert(names.includes(name), name);
       }
+    });
+  });
+
+  describe('with publishAssistant: false', function () {
+    let apos;
+
+    before(async function () {
+      apos = await createMcpApos(module, {
+        role: 'editor',
+        modules: {
+          '@apostrophecms/harness': {
+            options: { publishAssistant: false }
+          }
+        }
+      });
+    });
+
+    after(async function () {
+      await t.destroy(apos);
+    });
+
+    it('takes the publishing tools from the assistant alone', async function () {
+      const assistant = apos.aposHarness.getDoorTools('assistant').map(tool => tool.name);
+      assert(!assistant.some(name => PUBLISHING.has(name)));
+      assert(assistant.includes('update_document'));
+      assert(!(await listToolsTask(apos, 'assistant')).some(name => PUBLISHING.has(name)));
+      const { tools } = await withClient(apos, 'auto', client => client.listTools());
+      for (const name of PUBLISHING) {
+        assert(tools.some(tool => tool.name === name), name);
+      }
+    });
+
+    it('still says on the approval page that an MCP client can publish', function () {
+      assert.match(getApprovalDescription(apos, 'admin'), /create, edit and publish content/);
     });
   });
 });

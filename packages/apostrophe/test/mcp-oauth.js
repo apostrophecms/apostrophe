@@ -86,7 +86,7 @@ describe('MCP: OAuth', function () {
         apos.task.getReq(),
         RESOURCE_URL
       );
-      // An admin, with the publish option on by default. Drafts or
+      // An admin, with the harness's publishMcp option on by default. Drafts or
       // publishing, by option and user: see test/mcp-publish.js
       assert.match(description, /find, read, create, edit and publish content/);
       assert.match(description, /users or groups/);

@@ -9,6 +9,8 @@ import {
 const DRAG_THRESHOLD = 5; // pixels
 const RESIZE_THRESHOLD = 5; // pixels
 const VALID_EDGES = [ 'n', 's', 'e', 'w', 'se', 'sw', 'ne', 'nw' ];
+// Between a window and one stacked above every modal that it moves aside for
+const WINDOW_GAP = 30; // pixels
 
 // Edge configuration for resize calculations
 // Each edge defines multipliers for how deltaX and deltaY affect
@@ -72,13 +74,16 @@ const EDGE_DELTAS = {
  * edge 'n'|'s'|'e'|'w'|'se'|'sw'|'ne'|'nw' for top, right, bottom, left handles.
  * With `storageKey`, the position is stored after a drag, and the size too
  * once the window has been resized. The page is blurred while dragging unless
- * `blurPage` is false.
+ * `blurPage` is false. A window placed under one stacked above every modal,
+ * such as the assistant's panel, moves beside it, unless `avoidWindowsOnTop`
+ * is false, as it is for those windows themselves.
  *
  * @param {{
  *   size: import('vue').Ref<{ width: number; height: number }>
  *   | { width: number; height: number };
  *   storageKey?: string;
  *   blurPage?: boolean | import('vue').Ref<boolean>;
+ *   avoidWindowsOnTop?: boolean | import('vue').Ref<boolean>;
  *   getDefaultPosition?: () => { left: number; top: number };
  *   minWidth?: number;
  *   maxWidth?: number;
@@ -107,6 +112,7 @@ export function useDraggableWindow({
   size,
   storageKey = null,
   blurPage = true,
+  avoidWindowsOnTop = true,
   getDefaultPosition = null,
   minWidth = null,
   maxWidth = null,
@@ -463,10 +469,10 @@ export function useDraggableWindow({
             };
           }
           if (typeof left === 'number' && typeof top === 'number') {
-            position.value = {
+            position.value = clearOfWindowsOnTop({
               left: getAxisPos('x', left),
               top: getAxisPos('y', top)
-            };
+            });
             return;
           }
         }
@@ -488,11 +494,67 @@ export function useDraggableWindow({
     }
     if (getDefaultPosition) {
       const { left, top } = getDefaultPosition();
-      position.value = {
+      position.value = clearOfWindowsOnTop({
         left: getAxisPos('x', left),
         top: getAxisPos('y', top)
-      };
+      });
     }
+  }
+
+  // A window placed under one stacked above every modal, such as the
+  // assistant's panel, can't be seen. Where it is, beside that window or
+  // below it, it goes where most of it shows, the nearest such spot first:
+  // all of it where there is room, else as much as there is room for.
+  function clearOfWindowsOnTop(placed) {
+    const s = unref(size);
+    if (!s || !unref(avoidWindowsOnTop)) {
+      return placed;
+    }
+    const covering = [
+      ...document.querySelectorAll(
+        '[data-apos-modal][data-apos-stacking="top"] [data-apos-modal-inner]'
+      )
+    ]
+      .map(el => el.getBoundingClientRect())
+      .filter(rect => rect.width && rect.height);
+    if (!covering.length) {
+      return placed;
+    }
+    const overlap = (a1, a2, b1, b2) => Math.max(0, Math.min(a2, b2) - Math.max(a1, b1));
+    // Windows on top hardly ever overlap one another: what each hides adds up
+    const shown = ({ left, top }) => {
+      const right = Math.min(left + s.width, window.innerWidth);
+      const bottom = Math.min(top + s.height, window.innerHeight);
+      const hidden = covering.reduce((sum, rect) => sum +
+        overlap(left, right, rect.left, rect.right) *
+        overlap(top, bottom, rect.top, rect.bottom), 0);
+      return (right - left) * (bottom - top) - hidden;
+    };
+    const distance = ({ left, top }) => Math.abs(left - placed.left) +
+      Math.abs(top - placed.top);
+    const spots = [
+      placed,
+      ...covering.flatMap(rect => [
+        {
+          left: rect.left - WINDOW_GAP - s.width,
+          top: placed.top
+        },
+        {
+          left: rect.right + WINDOW_GAP,
+          top: placed.top
+        },
+        {
+          left: placed.left,
+          top: rect.bottom + WINDOW_GAP
+        }
+      ]).map(({ left, top }) => ({
+        left: getAxisPos('x', left),
+        top: getAxisPos('y', top)
+      }))
+    ];
+    const [ best ] = spots.sort((a, b) => (shown(b) - shown(a)) ||
+      (distance(a) - distance(b)));
+    return best;
   }
 
   function constrainPosition() {

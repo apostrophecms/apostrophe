@@ -12,10 +12,11 @@ const LEGEND = {
   style: 'style: the CSS property the field sets, and its unit; "style class": it ' +
     'adds a class instead.',
   area: 'area: the widget types it accepts, in [ ]; "html A" after one names the ' +
-    'markup a save keeps in it.',
+    'markup a save keeps in it; "default [ ]" the widgets a new item starts with ' +
+    'when it omits the area.',
   html: 'html: rich text markup. "html A" names the markup a save keeps, listed as ' +
-    '"markup A" below; a save removes any other tag. Attributes and inline styles ' +
-    'are not listed.',
+    '"markup A" below, a style\'s name in quotes after its class; a save removes any ' +
+    'other tag. Attributes and inline styles are not listed.',
   relationship: 'relationship → type: an array of {"_id"} of documents of that type, ' +
     'found with search_content.',
   box: 'box: {"top", "right", "bottom", "left"}, integers in the field\'s unit, null ' +
@@ -179,7 +180,10 @@ module.exports = (self) => {
         const fieldType = self.apos.schema.fieldTypes[field.type];
         if (fieldType?.getSanitizeHtmlOptions) {
           legend.add('html');
-          const name = getMarkupName(fieldType.getSanitizeHtmlOptions(field));
+          const name = getMarkupName(
+            fieldType.getSanitizeHtmlOptions(field),
+            fieldType.getStyleLabels?.(field)
+          );
           return name ? `html ${name}` : 'html';
         }
         const bounds = [
@@ -189,19 +193,26 @@ module.exports = (self) => {
         switch (field.type) {
           case 'area': {
             legend.add('area');
-            const widgets = Object.entries(self.apos.area.getWidgets(field.options || {}))
+            const accepted = self.apos.area.getWidgets(field.options || {});
+            // The widgets a new item gets, as `newInstance` creates them
+            const def = (Array.isArray(field.def) ? field.def : [])
+              .filter(type => accepted[type] && self.apos.area.getWidgetManager(type));
+            const widgets = Object.entries(accepted)
               .filter(([ type ]) => self.apos.area.getWidgetManager(type))
               .map(([ type, options ]) => {
                 // A widget type that keeps only some markup, as rich text does
                 const manager = self.apos.area.getWidgetManager(type);
-                const name = manager.getSanitizeHtmlOptions &&
-                  getMarkupName(manager.getSanitizeHtmlOptions(options));
+                const name = manager.getSanitizeHtmlOptions && getMarkupName(
+                  manager.getSanitizeHtmlOptions(options),
+                  manager.getStyleLabels?.(options)
+                );
                 return name ? `${type} html ${name}` : type;
               });
             return [
               `area [${widgets.join(', ')}]`,
               (field.options?.min !== undefined) && `min ${field.options.min}`,
-              (field.options?.max !== undefined) && `max ${field.options.max}`
+              (field.options?.max !== undefined) && `max ${field.options.max}`,
+              def.length && `default [${def.join(', ')}]`
             ].filter(Boolean).join(', ');
           }
           case 'relationship':
@@ -258,16 +269,25 @@ module.exports = (self) => {
       }
 
       // The name of the markup sanitize-html `options` keep (`p, br, strong,
-      // p.lead`: tags, then classes as `tag.class`), added to `markup` the
-      // first time; `null` when they keep any tag
-      function getMarkupName(options) {
+      // p.lead "Lead"`: tags, then classes as `tag.class`, each style's
+      // translated label after it), added to `markup` the first time; `null`
+      // when they keep any tag
+      function getMarkupName(options, labels = {}) {
         if (!Array.isArray(options.allowedTags)) {
           return null;
         }
         legend.add('html');
         const classes = Object.entries(options.allowedClasses || {})
           .flatMap(([ tag, names ]) => [ names ].flat().map(name => `${tag}.${name}`));
-        const list = [ ...new Set([ ...options.allowedTags, ...classes ]) ].join(', ');
+        const entries = [ ...new Set([ ...options.allowedTags, ...classes ]) ];
+        // A style with several classes is named on its own entry
+        const named = [
+          ...entries,
+          ...Object.keys(labels).filter(key => !entries.includes(key))
+        ].map(entry => (labels[entry]
+          ? `${entry} ${JSON.stringify(self.translate(req, labels[entry]))}`
+          : entry));
+        const list = named.join(', ');
         if (!markup.has(list)) {
           markup.set(list, getName(markup.size));
         }
