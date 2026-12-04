@@ -88,8 +88,8 @@ export const useAssistantStore = defineStore('assistant', () => {
   // `{ callId, label, placeholder, sendLabel, submit }`
   const takeovers = ref({});
   // What the editor types into a composer an ask holds, by the ask's call
-  // id: apart from the chat tab's draft, which comes back once the ask
-  // gives the composer back
+  // id: `{ chatId, text }`, apart from the chat tab's draft, which comes
+  // back once the ask gives the composer back
   const askDrafts = ref({});
   // A prompt asked for from outside the panel, for the composer of the chat
   // tab it names to translate and put in: `{ chatId, key, count }`
@@ -1054,6 +1054,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     }
     reverts.value[id] = merge('revert', reverts.value[id], result.reverts, tick);
     returnMessages(id);
+    returnAskDrafts(id);
     serveAsks(id);
   }
 
@@ -1123,6 +1124,26 @@ export const useAssistantStore = defineStore('assistant', () => {
         requests.value[id]?.find(request => request._id === first)?.message;
       if (message) {
         prependDraft(id, message);
+      }
+    }
+  }
+
+  // What was typed for an ask that is gone, answered or ended elsewhere,
+  // returns to the composer, in front of any draft. An ask only out of
+  // view, its chat tab inactive or the panel closed, keeps it
+  function returnAskDrafts(id) {
+    const list = requests.value[id];
+    if (!list) {
+      return;
+    }
+    for (const [ callId, { chatId, text } ] of Object.entries(askDrafts.value)) {
+      if ((chatId !== id) ||
+        list.some(request => request.asks?.some(ask => ask.callId === callId))) {
+        continue;
+      }
+      delete askDrafts.value[callId];
+      if (text.trim()) {
+        prependDraft(id, text);
       }
     }
   }
@@ -1465,6 +1486,11 @@ export const useAssistantStore = defineStore('assistant', () => {
   function forget(id) {
     chats.value = chats.value.filter(chat => chat._id !== id);
     delete requests.value[id];
+    for (const [ callId, { chatId } ] of Object.entries(askDrafts.value)) {
+      if (chatId === id) {
+        delete askDrafts.value[callId];
+      }
+    }
     delete reverts.value[id];
     delete confirmations.value[id];
     delete refusals.value[id];
@@ -1723,6 +1749,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     if (![ 'running', 'waiting', 'stopping' ].includes(request.status)) {
       releaseAhead(request._id);
     }
+    returnAskDrafts(request.chatId);
   }
 
   function setRevert(revert) {
@@ -2454,8 +2481,15 @@ export const useAssistantStore = defineStore('assistant', () => {
     return takeovers.value[id] || null;
   }
 
-  function setAskDraft(callId, text) {
-    askDrafts.value[callId] = text;
+  function getAskDraft(callId) {
+    return askDrafts.value[callId]?.text || '';
+  }
+
+  function setAskDraft(id, callId, text) {
+    askDrafts.value[callId] = {
+      chatId: id,
+      text
+    };
   }
 
   // The ask was answered otherwise: what was typed for it goes with it
@@ -2473,7 +2507,7 @@ export const useAssistantStore = defineStore('assistant', () => {
    */
   async function submitAsk(id) {
     const takeover = takeovers.value[id];
-    const text = (askDrafts.value[takeover?.callId] || '').trim();
+    const text = getAskDraft(takeover?.callId).trim();
     if (!text) {
       return;
     }
@@ -2485,8 +2519,8 @@ export const useAssistantStore = defineStore('assistant', () => {
     // The ask, refused, shows again once the view is drawn
     await nextTick();
     if (takeovers.value[id]?.callId === callId) {
-      const typed = askDrafts.value[callId] || '';
-      askDrafts.value[callId] = typed.trim() ? `${text}\n\n${typed}` : text;
+      const typed = getAskDraft(callId);
+      setAskDraft(id, callId, typed.trim() ? `${text}\n\n${typed}` : text);
     } else {
       prependDraft(id, text);
     }
@@ -2656,7 +2690,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     dismissSuggestion,
     findMentions,
     setDraft,
-    askDrafts,
+    getAskDraft,
     takeComposer,
     releaseComposer,
     getTakeover,

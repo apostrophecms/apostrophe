@@ -251,7 +251,7 @@ const canSelect = computed(() => !editMode.value &&
 // text and Send, the chat tab's draft kept until it gives the composer back
 const takeover = computed(() => store.getTakeover(props.chatId));
 const draft = computed(() => (takeover.value
-  ? store.askDrafts[takeover.value.callId]
+  ? store.getAskDraft(takeover.value.callId)
   : store.drafts[props.chatId]) || '');
 const chat = computed(() => store.getChat(props.chatId));
 const owner = computed(() => store.getOwner(chat.value));
@@ -465,7 +465,7 @@ async function selectOnPage() {
 
 function onInput(value) {
   if (takeover.value) {
-    store.setAskDraft(takeover.value.callId, value);
+    store.setAskDraft(props.chatId, takeover.value.callId, value);
   } else {
     store.setDraft(props.chatId, value);
   }
