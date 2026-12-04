@@ -169,10 +169,6 @@ While the `apos` build (the code living in the`ui/apos/` directory of every modu
 - `Modules/` alias to simplify module within the same build 
 - `@/` alias to allow easy access to cross-module and cross-build source code
 
-### The admin UI is built in a separate process
-
-Because the `apos` build is preconfigured, it runs in a child process of its own, with its own heap. The process running the build task has loaded every module of the project, and building the admin UI is the largest part of the work, so this keeps a production build within Node's default heap limit on small servers.
-
 ### Pre-configured Aliases
 
 The `Modules/` alias is available for both public and admin UI builds and allows you to import modules in your project without worrying about the relative path, but restricts you to only sources inside of `ui/src/` directories.
