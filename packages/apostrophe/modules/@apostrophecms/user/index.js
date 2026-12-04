@@ -49,6 +49,14 @@
 // }
 // ```
 //
+// ### `afterLoginBarred` event
+//
+// Emitted as `(req, user)` once an existing user is saved disabled or in
+// the archive, so each time such a user is saved. Their sessions and
+// bearer tokens are already invalidated by then, as for a new password,
+// and stay so if the user is enabled or rescued later; handle it to end
+// anything else the user's login should guard.
+//
 // ### `adminLocale` schema field
 // A select field auto-created by the module, allowing the user to choose
 // their preferred language for the admin UI. It will be added only if
@@ -241,10 +249,15 @@ module.exports = {
           // field changes. When users change their own password, the session
           // or bearer token used to make the change survives, but all others
           // are invalidated.
-          if (!(doc._id && doc._passwordUpdated)) {
+          //
+          // A user who is disabled or archived can't log in, and nothing of
+          // theirs survives: every session and bearer token ends, so none
+          // works again if the user is enabled or rescued later.
+          const barred = self.isBarred(doc);
+          if (!(doc._id && (doc._passwordUpdated || barred))) {
             return;
           }
-          const isSelf = req.user && (req.user._id === doc._id);
+          const isSelf = !barred && req.user && (req.user._id === doc._id);
           const now = Date.now();
           doc.loginInvalidBefore = now;
           if (isSelf && req.user._viaSession && req.session) {
@@ -266,6 +279,12 @@ module.exports = {
         async emitAfterPasswordChange(req, doc, options) {
           if (doc._passwordUpdated) {
             await self.emit('afterPasswordChange', req, doc);
+          }
+        },
+        // See "afterLoginBarred event" above
+        async emitAfterLoginBarred(req, doc, options) {
+          if (self.isBarred(doc)) {
+            await self.emit('afterLoginBarred', req, doc);
           }
         }
       },
@@ -289,6 +308,11 @@ module.exports = {
   },
   methods(self) {
     return {
+
+      // Whether the user may not log in at all: disabled, or in the archive
+      isBarred(user) {
+        return Boolean(user.disabled || user.archived);
+      },
 
       // Add `username` and `email` to the list of fields that automatically
       // get uniquely prefixed when a user is in the archive, so that they can

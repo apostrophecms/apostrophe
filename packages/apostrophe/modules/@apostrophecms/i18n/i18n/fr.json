@@ -485,6 +485,7 @@
   "oauthHeading": "{{ client }} souhaite se connecter à votre compte",
   "oauthHeadingUnnamed": "Un outil souhaite se connecter à votre compte",
   "oauthLoggedOut": "Votre session a pris fin.",
+  "oauthMayNotConnect": "Votre compte sur ce site ne peut pas connecter d'outils : il ne peut que consulter le contenu publié.",
   "oauthNoLogin": "Ce site n'a pas de page de connexion vers laquelle vous envoyer.",
   "oauthNotYou": "Ce n'est pas vous ?",
   "oauthOnlyIfYouStarted": "N'approuvez que si vous avez lancé cette connexion vous-même.",

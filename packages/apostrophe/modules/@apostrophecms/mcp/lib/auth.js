@@ -19,6 +19,9 @@
 // `APOS_MCP_DEV_TOKEN=<token>:<username>` works too. A request with no
 // token, or any other token, gets the OAuth server's 401, which points the
 // tool at the route's metadata and from there at the server.
+//
+// A valid token is not enough: its user must be able to view drafts (see
+// `canConnect`), or the request is refused with a 403.
 
 const crypto = require('node:crypto');
 
@@ -71,6 +74,16 @@ module.exports = (self) => {
         return false;
       }
       req.user = identity.user;
+      // Only for those who work on content: a guest's token is refused, as
+      // the approval page refuses to connect a guest (see `canConnect`)
+      if (!self.canConnect(req)) {
+        req.user = null;
+        res.status(403).send({
+          name: 'forbidden',
+          message: 'this user may not work on content'
+        });
+        return false;
+      }
       req.aposMcpConnection = identity.connection;
       req.aposMcpClient = {
         id: identity.clientId,
@@ -87,6 +100,13 @@ module.exports = (self) => {
         extra: { req }
       };
       return true;
+    },
+
+    // Whether `req.user` may use the server at all: with at least the right
+    // to view drafts (a contributor, an editor or an admin), as for the
+    // assistant. A guest, who only reads what is published, may not
+    canConnect(req) {
+      return self.apos.permission.can(req, 'view-draft');
     },
 
     // `{ user, connection, clientId, clientName, clientHost, redirectTo,

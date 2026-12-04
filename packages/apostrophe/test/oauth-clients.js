@@ -138,6 +138,10 @@ describe('OAuth: clients', function () {
         'javascript:alert(1)',
         'data:text/html,hi',
         'file:///etc/passwd',
+        'mailto:someone@example.com',
+        'tel:+15555550100',
+        'intent://tool.example.com/#Intent;end',
+        'view-source:https://tool.example.com/',
         '/relative/callback',
         'not a url'
       ]) {
