@@ -163,15 +163,16 @@ describe('AI adapter: openai', function() {
 
   it('declares the image models and their aspects', function() {
     const { models } = apos.ai.getAdapter('openai');
-    assert.deepEqual(
-      models['gpt-image-2'].aspects,
-      [ '1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16' ]
-    );
-    assert.deepEqual(models['gpt-image-1'].aspects, [ '1:1', '3:2', '2:3' ]);
+    for (const model of [ 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare' ]) {
+      assert.deepEqual(
+        models[model].aspects,
+        [ '1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16' ]
+      );
+    }
     // What the core's aspect resolution sees for an image call
     const info = apos.ai.modelInfo({
       provider: 'openai',
-      model: 'gpt-image-2',
+      model: 'gpt-image-2.6-sunburst',
       capability: 'image'
     });
     assert.deepEqual(
@@ -1032,14 +1033,14 @@ describe('AI adapter: openai', function() {
         // The core resolved the requested aspect to a declared 'W:H'
         aspect: '3:2',
         quality: 'high',
-        model: 'gpt-image-1'
+        model: 'gpt-image-2.6-sunburst'
       });
       const [ call ] = httpCalls;
       assert.equal(call.url, 'https://api.openai.com/v1/images/generations');
       assert.equal(call.options.headers.authorization, 'Bearer sk-test');
       assert.equal(call.options.timeout, 600000);
       assert.deepEqual(call.options.body, {
-        model: 'gpt-image-1',
+        model: 'gpt-image-2.6-sunburst',
         prompt: 'a watercolor fox',
         n: 1,
         size: '1536x1024',
@@ -1050,7 +1051,7 @@ describe('AI adapter: openai', function() {
           type: 'png',
           data: 'aW1n'
         } ],
-        model: 'gpt-image-1',
+        model: 'gpt-image-2.6-sunburst',
         usage: {
           inputTokens: 9,
           outputTokens: 42
@@ -1059,13 +1060,13 @@ describe('AI adapter: openai', function() {
       });
     });
 
-    it('maps the wide aspects gpt-image-2 declares', async function() {
+    it('maps the wide aspects the 2.6 models declare', async function() {
       httpScript = [ () => imageResponse() ];
       const result = await instance().image(apos.task.getReq(), {
         prompt: 'a fox',
         count: 1,
         aspect: '16:9',
-        model: 'gpt-image-2'
+        model: 'gpt-image-2.6-sunburst'
       });
       assert.equal(httpCalls[0].options.body.size, '1536x864');
       assert.equal(result.size, '1536x864');
@@ -1076,10 +1077,10 @@ describe('AI adapter: openai', function() {
       const result = await instance().image(apos.task.getReq(), {
         prompt: 'a fox',
         count: 2,
-        model: 'gpt-image-1'
+        model: 'gpt-image-2.6-sunburst'
       });
       assert.deepEqual(httpCalls[0].options.body, {
-        model: 'gpt-image-1',
+        model: 'gpt-image-2.6-sunburst',
         prompt: 'a fox',
         n: 2
       });
@@ -1088,7 +1089,7 @@ describe('AI adapter: openai', function() {
           type: 'png',
           data: 'aW1n'
         } ],
-        model: 'gpt-image-1'
+        model: 'gpt-image-2.6-sunburst'
       });
     });
 
@@ -1113,7 +1114,7 @@ describe('AI adapter: openai', function() {
       const result = await instance().image(apos.task.getReq(), {
         prompt: 'make the fox green',
         count: 1,
-        model: 'gpt-image-2',
+        model: 'gpt-image-2.6-sunburst',
         images: [ {
           data: 'aGk=',
           mediaType: 'image/png'
@@ -1133,7 +1134,7 @@ describe('AI adapter: openai', function() {
         prompt: 'make the fox wear a red scarf',
         count: 1,
         aspect: '1:1',
-        model: 'gpt-image-1',
+        model: 'gpt-image-2.6-sunburst',
         images: [ {
           data: 'aGk=',
           mediaType: 'image/png'
@@ -1143,7 +1144,7 @@ describe('AI adapter: openai', function() {
       assert.equal(call.url, 'https://api.openai.com/v1/images/edits');
       assert(call.options.body instanceof FormData);
       const form = call.options.body;
-      assert.equal(form.get('model'), 'gpt-image-1');
+      assert.equal(form.get('model'), 'gpt-image-2.6-sunburst');
       assert.equal(form.get('prompt'), 'make the fox wear a red scarf');
       assert.equal(form.get('n'), '1');
       assert.equal(form.get('size'), '1024x1024');
@@ -1174,7 +1175,7 @@ describe('AI adapter: openai', function() {
       await instance().image(apos.task.getReq(), {
         prompt: 'edit',
         count: 1,
-        model: 'gpt-image-1',
+        model: 'gpt-image-2.6-sunburst',
         images: [ { url: 'https://example.com/fox.png' } ]
       });
       assert.equal(fetchCalls[0].url, 'https://example.com/fox.png');
@@ -1193,7 +1194,7 @@ describe('AI adapter: openai', function() {
       await assert.rejects(instance().image(apos.task.getReq(), {
         prompt: 'edit',
         count: 1,
-        model: 'gpt-image-1',
+        model: 'gpt-image-2.6-sunburst',
         images: [ { url: 'https://example.com/missing.png' } ]
       }), (e) => e.name === 'invalid');
       assert.equal(httpCalls.length, 0);

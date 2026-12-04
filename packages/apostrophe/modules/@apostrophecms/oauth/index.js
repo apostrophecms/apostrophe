@@ -64,6 +64,21 @@ module.exports = {
           }
         }
       },
+      '@apostrophecms/url:getLiteralContentRoutes': {
+        // The metadata is served at the host's root, outside /api/v1, where
+        // an external front end (Astro) would otherwise render a page of its
+        // own and clients would never find this server. Declared only while
+        // on, so a front end's own pages at those paths are left alone
+        // otherwise
+        addMetadataRoutes(req, patterns) {
+          if (self.isEnabled()) {
+            patterns.push(
+              '/.well-known/oauth-authorization-server',
+              '/.well-known/oauth-protected-resource/**'
+            );
+          }
+        }
+      },
       '@apostrophecms/user:afterDelete': {
         // Their tokens stop working anyway, since the user is gone. This
         // clears them, and the user's connections, without waiting for
@@ -313,7 +328,8 @@ module.exports = {
         }
         throw new Error(
           `OAuth is on because ${self.getEnabledReason()}. It needs the site's baseUrl: set ` +
-          'the top-level baseUrl option in app.js, or APOS_BASE_URL. To turn OAuth off ' +
+          'the top-level baseUrl option in app.js, or APOS_BASE_URL. For local development, ' +
+          'set APOS_BASE_URL=http://localhost:3000, or your Astro front end\'s address. To turn OAuth off ' +
           'instead, turn off the modules that provide those routes.'
         );
       },
@@ -360,8 +376,9 @@ module.exports = {
         };
       },
 
-      // "Connected tools" in the user's own menu, beside Log Out, where they
-      // see and end their connections. Not in the Settings modal, which
+      // "Connected Tools" in the user's own menu, beside Log Out, where they
+      // find the URL to paste into a tool to connect it, and see and end
+      // their connections. Not in the Settings modal, which
       // exists only on projects that configure it and edits user fields
       addConnectionsMenu() {
         self.apos.adminBar.add(
@@ -373,8 +390,12 @@ module.exports = {
         self.apos.modal.add(
           `${self.__meta.name}:connections`,
           self.getComponentName('connectionsModal', 'AposOauthConnections'),
-          // The module sends no browser data, so the API's path comes here
-          { action: `${self.action}/connections` }
+          // The module sends no browser data, so the API's path and the
+          // resources' URLs come here. Every resource has registered by now
+          {
+            action: `${self.action}/connections`,
+            resources: self.getConnectableResources()
+          }
         );
       },
 

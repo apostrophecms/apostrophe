@@ -261,7 +261,7 @@ describe('OAuth: connections', function () {
   });
 
   describe('the user menu', function () {
-    it('offers "Connected tools" beside Log Out, opening the connections modal', function () {
+    it('offers "Connected Tools" beside Log Out, opening the connections modal', function () {
       const item = apos.adminBar.items
         .find(item => item.action === '@apostrophecms/oauth:connections');
       assert.ok(item);
@@ -270,7 +270,15 @@ describe('OAuth: connections', function () {
       const modal = apos.modal.modals
         .find(modal => modal.itemName === '@apostrophecms/oauth:connections');
       assert.equal(modal.componentName, 'AposOauthConnections');
-      assert.deepEqual(modal.props, { action: CONNECTIONS });
+      assert.deepEqual(modal.props, {
+        action: CONNECTIONS,
+        // The URL to paste into a tool to connect it. A resource with no
+        // label is shown by its name
+        resources: [ {
+          label: 'Test resource',
+          url: RESOURCE_URL
+        } ]
+      });
     });
   });
 
@@ -407,7 +415,7 @@ describe('OAuth: connections, while the server is off', function () {
     await t.destroy(apos);
   });
 
-  it('offers no "Connected tools" and no connections API', async function () {
+  it('offers no "Connected Tools" and no connections API', async function () {
     assert.equal(
       apos.adminBar.items.some(item => item.action === '@apostrophecms/oauth:connections'),
       false

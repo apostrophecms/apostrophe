@@ -52,8 +52,16 @@ module.exports = (self) => {
       if (!self.apos.ai.toolsActive) {
         return res.status(404).send({ name: 'notfound' });
       }
-      // Each answers the request itself on a refusal (403, 401)
-      if (!self.validateOrigin(req, res) || !await self.authenticate(req, res)) {
+      // Each answers the request itself on a refusal (403, 401). Logged, as
+      // the tool tells the user only that the site refused it
+      if (!self.validateOrigin(req, res)) {
+        self.logWarn(req, 'mcp-origin-refused', 'An MCP request was refused: its Origin header names a host not in the allowedOrigins option.', {
+          origin: self.apos.launder.string(req.headers.origin).slice(0, 2000),
+          allowedOrigins: self.getAllowedOrigins()
+        });
+        return;
+      }
+      if (!await self.authenticate(req, res)) {
         return;
       }
       // `_body` is body-parser's flag that it read and parsed the stream. With

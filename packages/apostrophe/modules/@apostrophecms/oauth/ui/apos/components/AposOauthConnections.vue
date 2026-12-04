@@ -70,6 +70,35 @@
               />
             </li>
           </ul>
+          <section
+            v-if="resources.length"
+            class="apos-oauth-connections__connect"
+            data-apos-test="oauthConnect"
+          >
+            <h2 class="apos-oauth-connections__heading">
+              {{ $t('apostrophe:oauthConnect') }}
+            </h2>
+            <p class="apos-oauth-connections__help">
+              {{ $t('apostrophe:oauthConnectHelp') }}
+            </p>
+            <div
+              v-for="resource in resources"
+              :key="resource.url"
+              class="apos-oauth-connections__resource"
+            >
+              <label
+                class="apos-oauth-connections__label"
+                :for="getInputId(resource)"
+              >
+                {{ $t(resource.label) }}
+              </label>
+              <AposCopyUrl
+                :id="getInputId(resource)"
+                :url="resource.url"
+                label="apostrophe:oauthCopyServerUrl"
+              />
+            </div>
+          </section>
         </template>
       </AposModalBody>
     </template>
@@ -79,8 +108,9 @@
 <script>
 import dayjs from 'dayjs';
 
-// The user's own connected tools (see the oauth module's lib/connections.js),
-// each of which they can disconnect
+// The user's own connected tools (see the oauth module's
+// lib/connections.js), each of which they can disconnect, then the URL to
+// paste into a tool to connect it, for each protected resource
 export default {
   name: 'AposOauthConnections',
   props: {
@@ -88,6 +118,12 @@ export default {
     action: {
       type: String,
       required: true
+    },
+    // `{ label, url }` for each protected resource: the URL is what the
+    // user pastes into a tool (Claude, ChatGPT...) to connect it
+    resources: {
+      type: Array,
+      default: () => []
     }
   },
   emits: [ 'modal-result' ],
@@ -109,6 +145,9 @@ export default {
     await this.load();
   },
   methods: {
+    getInputId(resource) {
+      return `apos-oauth-connections-url-${this.resources.indexOf(resource)}`;
+    },
     close() {
       this.modal.showModal = false;
     },
@@ -194,14 +233,43 @@ export default {
     max-height: calc(100vh - #{$vertical-spacing * 2});
   }
 
-  :deep(.apos-modal__body-inner) {
+  :deep(.apos-modal__body) {
     padding: $spacing-double $spacing-triple;
   }
 }
 
 .apos-oauth-connections__help {
-  margin: 0 0 $spacing-double;
-  color: var(--a-base-3);
+  @include type-base;
+
+  & {
+    line-height: var(--a-line-tall);
+    margin: 0 0 $spacing-double;
+    color: var(--a-base-2);
+  }
+}
+
+.apos-oauth-connections__connect {
+  margin-top: $spacing-double;
+  padding-top: $spacing-double;
+  border-top: 1px solid var(--a-base-9);
+}
+
+.apos-oauth-connections__heading {
+  @include type-large;
+
+  & {
+    margin: 0 0 $spacing-base;
+  }
+}
+
+.apos-oauth-connections__resource + .apos-oauth-connections__resource {
+  margin-top: $spacing-double;
+}
+
+.apos-oauth-connections__label {
+  display: block;
+  margin-bottom: $spacing-half;
+  font-weight: var(--a-weight-bold);
 }
 
 .apos-oauth-connections__empty {

@@ -48,10 +48,14 @@ module.exports = {
     // Models whose thinking is adaptive: the model decides when and how
     // deeply to think, and a reasoning level names an effort level
     // instead of a token budget. Extend the list when configuring a
-    // newer model of the same kind
+    // newer model of the same kind.
+    // claude-fable-5-2 is listed although the adapter does not declare
+    // it: it rejects a token budget with a 400, so a project that
+    // configures it and passes a reasoning level would fail if it were
+    // treated as budgeted
     adaptiveModels: [
       'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5',
-      'claude-opus-5', 'claude-sonnet-5'
+      'claude-opus-5', 'claude-sonnet-5', 'claude-fable-5-2'
     ]
   },
   init(self) {

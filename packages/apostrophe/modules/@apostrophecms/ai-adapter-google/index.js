@@ -21,7 +21,8 @@
 // The Interactions API version the adapter speaks: the stable surface
 const API_VERSION = 'v1';
 // The ratio sets the image models take — what the core's nearest-match
-// resolves against; the Flash models add the extreme banner ratios
+// resolves against; Nano Banana 2.1 and Flash-Lite add the extreme
+// banner ratios
 const ASPECTS = Object.freeze([
   '1:1', '3:2', '2:3', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'
 ]);
@@ -129,8 +130,8 @@ module.exports = {
               reasoning: FLASH_THINKING_LEVELS,
               ...DOCUMENTS
             },
-            'gemini-3.1-flash-image': {
-              label: 'Gemini 3.1 Flash Image',
+            'gemini-nano-banana-2.1': {
+              label: 'Gemini Nano Banana 2.1',
               aspects: FLASH_ASPECTS
             },
             'gemini-3-pro-image': {

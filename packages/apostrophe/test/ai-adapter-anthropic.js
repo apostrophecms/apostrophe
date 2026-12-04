@@ -346,6 +346,15 @@ describe('AI adapter: anthropic', function() {
       assert.equal(body.thinking.budget_tokens, undefined);
     });
 
+    it('treats claude-fable-5-2 as adaptive although it is not declared', function() {
+      const body = adapter.buildBody(request({
+        model: 'claude-fable-5-2',
+        reasoning: 'high'
+      }));
+      assert.deepEqual(body.thinking, { type: 'adaptive' });
+      assert.deepEqual(body.output_config, { effort: 'high' });
+    });
+
     it('reads which models are adaptive from the adaptiveModels option', function() {
       const saved = adapter.options.adaptiveModels;
       try {

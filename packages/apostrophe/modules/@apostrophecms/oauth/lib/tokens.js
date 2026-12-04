@@ -114,7 +114,7 @@ module.exports = (self) => {
         clientId: doc.clientId,
         // The name is the tool's own. `clientHost` and `redirectTo` are
         // what tell a real tool from one that borrowed its name, as
-        // "Connected tools" shows them (see getConnections)
+        // "Connected Tools" shows them (see getConnections)
         clientName: connection.clientName || null,
         clientHost: self.getClientHost(doc.clientId),
         redirectTo: self.describeRedirect(connection.redirectUri),
