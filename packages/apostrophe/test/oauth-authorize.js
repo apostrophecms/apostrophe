@@ -749,6 +749,11 @@ describe('Login: return to', function () {
       'https://evil.example.com/',
       '//evil.example.com/',
       '/\\evil.example.com/',
+      // Dot segments the parser removes, leaving "//evil.example.com"
+      '/.//evil.example.com/',
+      '/..//evil.example.com/',
+      '/%2e//evil.example.com/',
+      '/a/..//evil.example.com/',
       '\\\\evil.example.com/',
       '/\t/evil.example.com/',
       '/\n/evil.example.com',

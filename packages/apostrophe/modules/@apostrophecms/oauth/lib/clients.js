@@ -22,10 +22,13 @@ const MAX_REDIRECT_URIS = 10;
 const MAX_URL_LENGTH = 2000;
 const MAX_TEXT_LENGTH = 200;
 const GRANT_TYPES = [ 'authorization_code', 'refresh_token' ];
-// Never valid as a redirect: they run or show content instead of reaching
-// the client
+// Never valid as a redirect: a URL of these runs or shows content, or
+// starts a call or a message, instead of reaching the client. What a browser
+// does with them is fixed, so they can be listed; any other scheme is a
+// desktop app's own
 const REFUSED_SCHEMES = [
-  'javascript:', 'data:', 'vbscript:', 'file:', 'blob:', 'about:', 'ws:', 'wss:', 'ftp:'
+  'javascript:', 'data:', 'vbscript:', 'file:', 'blob:', 'about:', 'ws:', 'wss:', 'ftp:',
+  'mailto:', 'tel:', 'sms:', 'intent:', 'view-source:'
 ];
 // RFC 8252 section 7.3. `localhost` isn't recommended there, but CLI
 // clients use it
@@ -172,7 +175,9 @@ module.exports = (self) => {
     // - https
     // - http on a loopback host, for CLI clients (RFC 8252 section 7.3)
     // - a private-use scheme, for desktop apps (`cursor://...`, RFC 8252
-    //   section 7.1), except schemes that run or show content
+    //   section 7.1), except schemes that run or show content. Another app
+    //   on the user's computer may claim a scheme, but the code it would
+    //   get is useless without the client's PKCE verifier
     //
     // and never has a fragment or credentials (RFC 6749 section 3.1.2)
     validateRedirectUri(uri) {

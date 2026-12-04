@@ -490,6 +490,7 @@
   "oauthHeading": "{{ client }} vuole collegarsi al tuo account",
   "oauthHeadingUnnamed": "Uno strumento vuole collegarsi al tuo account",
   "oauthLoggedOut": "La tua sessione è terminata.",
+  "oauthMayNotConnect": "Il tuo account su questo sito non può collegare strumenti: può solo visualizzare i contenuti pubblicati.",
   "oauthNoLogin": "Questo sito non ha una pagina di accesso a cui mandarti.",
   "oauthNotYou": "Non sei tu?",
   "oauthOnlyIfYouStarted": "Approva solo se hai avviato tu questa connessione.",

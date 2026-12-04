@@ -8,7 +8,9 @@
 // A mention token, `@[title](kind:_id)`, becomes a chip after sanitizing,
 // so no text can make one: each token is set aside as a placeholder of
 // private-use characters, which the input can't carry, and comes back as a
-// chip only for a document the server checked.
+// chip only for a document the server checked. Only in text: a token inside
+// an attribute (a link's title, say) comes back as its title alone, so a
+// chip's markup never lands inside a tag.
 
 const { replaceMentions } = require('../ui/apos/universal/message.js');
 
@@ -41,19 +43,36 @@ const SANITIZE = {
   },
   allowedSchemes: [ 'http', 'https', 'mailto' ],
   allowProtocolRelative: false,
-  disallowedTagsMode: 'discard',
-  transformTags: {
+  disallowedTagsMode: 'discard'
+};
+
+// The sanitizer's `transformTags` for one reply: in every attribute, each
+// placeholder becomes its token's title, as plain text the sanitizer
+// escapes, so the placeholders left afterwards are all in text
+function getTransformTags(tokens) {
+  const clean = (attribs) => Object.fromEntries(Object.entries(attribs)
+    .map(([ name, value ]) => [
+      name,
+      String(value)
+        .replace(PLACEHOLDER, (placeholder, index) => tokens[index]?.title ?? '')
+        .replace(PRIVATE, '')
+    ]));
+  return {
+    '*': (tagName, attribs) => ({
+      tagName,
+      attribs: clean(attribs)
+    }),
     // A link in a reply leaves the editing session
     a: (tagName, attribs) => ({
       tagName,
       attribs: {
-        ...attribs,
+        ...clean(attribs),
         target: '_blank',
         rel: 'noopener noreferrer'
       }
     })
-  }
-};
+  };
+}
 
 module.exports = (self) => {
   return {
@@ -105,8 +124,13 @@ module.exports = (self) => {
         return `\uE000${tokens.length - 1}\uE001`;
       });
       const html = self.apos.modules['@apostrophecms/rich-text-widget']
-        .sanitizeHtml(self.markdown.parse(marked), SANITIZE);
-      return html.replace(PLACEHOLDER, (placeholder, index) => renderChip(tokens[index]));
+        .sanitizeHtml(self.markdown.parse(marked), {
+          ...SANITIZE,
+          transformTags: getTransformTags(tokens)
+        });
+      return html.replace(PLACEHOLDER, (placeholder, index) => {
+        return tokens[index] ? renderChip(tokens[index]) : '';
+      });
     }
   };
 

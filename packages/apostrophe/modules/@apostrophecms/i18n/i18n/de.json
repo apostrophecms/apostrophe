@@ -490,6 +490,7 @@
   "oauthHeading": "{{ client }} möchte sich mit deinem Konto verbinden",
   "oauthHeadingUnnamed": "Ein Tool möchte sich mit deinem Konto verbinden",
   "oauthLoggedOut": "Du bist nicht mehr angemeldet.",
+  "oauthMayNotConnect": "Dein Konto auf dieser Website kann keine Tools verbinden: Es kann nur veröffentlichte Inhalte ansehen.",
   "oauthNoLogin": "Diese Website hat keine Anmeldeseite, an die du weitergeleitet werden kannst.",
   "oauthNotYou": "Nicht du?",
   "oauthOnlyIfYouStarted": "Genehmige nur, wenn du diese Verbindung selbst gestartet hast.",

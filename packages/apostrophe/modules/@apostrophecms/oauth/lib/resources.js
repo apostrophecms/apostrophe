@@ -27,8 +27,14 @@ module.exports = (self) => {
     // tools, where they copy the URL to paste into a tool to connect it.
     // A string, translated in the browser, so usually an i18n key. Defaults
     // to `name`
+    //
+    // `canConnect` is an optional function of `req` saying whether its user
+    // may connect a tool to this resource at all. When it returns false the
+    // approval page is replaced by an error and nothing is issued. The
+    // resource must still refuse such a user's requests itself: a user's
+    // rights can change after they approve
     addResource(path, {
-      name, description, label
+      name, description, label, canConnect
     } = {}) {
       if (!((typeof path === 'string') && path.startsWith('/') && !path.endsWith('/'))) {
         throw new Error(`An OAuth resource's path must start with / and not end with /: "${path}".`);
@@ -39,11 +45,26 @@ module.exports = (self) => {
       if ((label != null) && (typeof label !== 'string')) {
         throw new Error(`An OAuth resource's label must be a string: "${path}".`);
       }
+      if ((canConnect != null) && (typeof canConnect !== 'function')) {
+        throw new Error(`An OAuth resource's canConnect must be a function of req: "${path}".`);
+      }
       self.resources.set(path, {
         name,
         description,
-        label
+        label,
+        canConnect
       });
+    },
+
+    // Whether the user of `req` may connect a tool to the resource whose
+    // identifier is `url`: true unless the resource's `canConnect` says no
+    canConnectResource(req, url) {
+      for (const [ path, { canConnect } ] of self.resources) {
+        if (self.getResourceUrl(path) === url) {
+          return !canConnect || Boolean(canConnect(req));
+        }
+      }
+      return true;
     },
 
     // For the user's Connected Tools: `{ label, url }` for each resource,

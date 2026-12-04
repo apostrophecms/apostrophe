@@ -54,7 +54,9 @@ module.exports = {
       // What the approval page promises the user who sees it
       description: req => req.t(self.canPublish(req)
         ? 'apostrophe:mcpOauthDescriptionPublish'
-        : 'apostrophe:mcpOauthDescription')
+        : 'apostrophe:mcpOauthDescription'),
+      // Who may approve a tool: the users the route serves (see lib/auth.js)
+      canConnect: req => self.canConnect(req)
     });
     await self.ensureSeenCollection();
     self.maxImageSize = self.getMaxImageSize();
