@@ -154,11 +154,12 @@ describe('AI adapter: openai-compatible', function() {
 
   it('declares the same image models as the openai adapter', function() {
     const { models } = apos.ai.getAdapter('openai-compatible');
-    assert.deepEqual(
-      models['gpt-image-2'].aspects,
-      [ '1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16' ]
-    );
-    assert.deepEqual(models['gpt-image-1'].aspects, [ '1:1', '3:2', '2:3' ]);
+    for (const model of [ 'gpt-image-2.6-sunburst', 'gpt-image-2.6-flare' ]) {
+      assert.deepEqual(
+        models[model].aspects,
+        [ '1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16' ]
+      );
+    }
   });
 
   describe('request translation', function() {
@@ -985,7 +986,7 @@ describe('AI adapter: openai-compatible', function() {
           prompt: 'a watercolor fox',
           count: 1,
           aspect: '2:3',
-          model: 'gpt-image-1'
+          model: 'gpt-image-2.6-sunburst'
         }
       );
       const [ call ] = httpCalls;
@@ -996,7 +997,7 @@ describe('AI adapter: openai-compatible', function() {
           type: 'png',
           data: 'aW1n'
         } ],
-        model: 'gpt-image-1',
+        model: 'gpt-image-2.6-sunburst',
         usage: {
           inputTokens: 3,
           outputTokens: 8
