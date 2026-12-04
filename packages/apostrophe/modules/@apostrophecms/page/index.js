@@ -676,6 +676,13 @@ module.exports = {
       // You may pass `_targetId` and `_position` to move the page within the
       // tree. `_position` may be `before`, `after` or `inside`. To move a page
       // into or out of the archive, set `archived` to `true` or `false`.
+      //
+      // A patch with `_lossless: true` is refused as `invalid` if conversion
+      // would drop or ignore anything the patch itself supplies: a pushed
+      // widget the area doesn't allow, a relationship entry that doesn't
+      // resolve, items past an array's `limit`, a write to a read only field
+      // or to a relationship this user can't view. Stale content it touches
+      // is healed as usual, see `checkLosslessPatch`.
       async patch(req, _id) {
         _id = self.inferIdLocaleAndMode(req, _id);
         await self.publicApiCheckAsync(req);
@@ -1353,23 +1360,34 @@ database.`);
         }, parentPage);
         // Shortcut for a patch that replaces just one widget, which spares us
         // converting the rest of the document
+        const lossless = self.apos.launder.boolean(input._lossless);
+        const drops = lossless ? [] : undefined;
+        const patchPaths = lossless ? [] : undefined;
         const patched = await self.apos.schema.patchWidgetIfSuitable(
           req,
           allowedSchema,
           input,
           page,
-          { fetchRelationships }
+          {
+            fetchRelationships,
+            drops,
+            patchPaths
+          }
         );
         let changed;
         if (patched) {
           changed = [ patched ];
         } else {
-          self.apos.schema.implementPatchOperators(input, page);
+          self.apos.schema.implementPatchOperators(input, page, { patchPaths });
           const schema = self.apos.schema.subsetSchemaForPatch(allowedSchema, input);
           await self.apos.schema.convert(req, schema, input, page, {
-            fetchRelationships
+            fetchRelationships,
+            drops
           });
           changed = schema.map(field => field.name);
+        }
+        if (lossless) {
+          self.apos.schema.checkLosslessPatch(req, page, drops, patchPaths);
         }
         await manager.emit('afterConvert', req, input, page);
         return changed;

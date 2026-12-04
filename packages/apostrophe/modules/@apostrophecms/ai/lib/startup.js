@@ -4,7 +4,8 @@
 
 const startCase = require('lodash/startCase');
 const {
-  NAMED_ASPECTS, QUALITIES, TOOL_KINDS, ENTRY_KEYS, RESERVED_SETTING_NAMES
+  NAMED_ASPECTS, QUALITIES, TOOL_KINDS, ENTRY_KEYS, RESERVED_SETTING_NAMES,
+  ADAPTER_DESCRIBES
 } = require('./constants');
 const {
   isObject, parseAspect, oneOf, startupFail: fail
@@ -18,7 +19,8 @@ module.exports = (self) => {
     // the effort routing table. An entry's key prefers the environment:
     // the variable named by its envKey (the entry's own over the
     // adapter's default) overrides the configured apiKey, which may also
-    // be a function, resolved per request.
+    // be a function, resolved per request. An aliased entry of a dialect
+    // adapter gets none of the adapter's models, effort rows or envKey.
     async activateProviders() {
       const {
         providers = {}, effort = {}, image
@@ -35,8 +37,17 @@ module.exports = (self) => {
         if (typeof adapter.validate !== 'function') {
           fail(`adapter "${adapterName}" does not implement validate()`);
         }
+        const describes = adapter.describes || 'service';
+        if (!ADAPTER_DESCRIBES.includes(describes)) {
+          fail(`adapter "${adapterName}" "describes" must be one of: ${ADAPTER_DESCRIBES.join(', ')}`);
+        }
         const aliased = adapterName !== name;
-        const envKey = entry.envKey || adapter.envKey;
+        // An aliased entry of a dialect is another service: it takes the
+        // dialect alone, and its models and key are its own
+        const ownService = aliased && (describes === 'dialect');
+        const envKey = ownService
+          ? entry.envKey
+          : entry.envKey || adapter.envKey;
         const envApiKey = envKey && process.env[envKey];
         const settings = self.resolveSettings(name, adapter, entry);
         const instance = {
@@ -57,13 +68,13 @@ module.exports = (self) => {
             ...adapter.capabilities,
             ...entry.capabilities
           },
-          models: self.mergeModels(adapter.models, entry.models),
+          models: self.mergeModels(ownService ? {} : adapter.models, entry.models),
           // The settings that change a request's price, copied onto
           // every usage record of this provider
           usageSettings: Object.fromEntries(Object.entries(settings)
             .filter(([ key ]) => adapter.settings[key].usage)),
-          // An aliased entry describes a different service than the
-          // adapter's native one, so the native effort rows do not apply
+          // The adapter's effort rows are the defaults of its native
+          // entry: an aliased entry routes by its own rows alone
           effort: aliased
             ? { ...entry.effort }
             : {
@@ -174,6 +185,9 @@ module.exports = (self) => {
     // regardless of registration order. The registry is frozen
     // afterwards.
     activateTools() {
+      for (const name of self.removedTools) {
+        delete self.tools[name];
+      }
       for (const [ name, tool ] of Object.entries(self.tools)) {
         self.tools[name] = activate(tool, `tool "${name}"`);
       }
@@ -203,12 +217,15 @@ module.exports = (self) => {
           tool.tags.some(tag => typeof tag !== 'string' || !tag))) {
           fail(`${name}: "tags" must be an array of tag strings`);
         }
-        if (!isObject(tool.input) || tool.input.type !== 'object') {
+        const input = typeof tool.input === 'function'
+          ? tool.input()
+          : tool.input;
+        if (!isObject(input) || input.type !== 'object') {
           fail(`${name}: "input" must be a JSON Schema with an object root`);
         }
         let validateArgs;
         try {
-          validateArgs = self.ajvArgs.compile(tool.input);
+          validateArgs = self.ajvArgs.compile(input);
         } catch (e) {
           fail(`${name}: "input" is not a valid JSON Schema: ${e.message}`);
         }
@@ -231,12 +248,16 @@ module.exports = (self) => {
           (!Number.isInteger(tool.maxResultChars) || tool.maxResultChars < 1)) {
           fail(`${name}: "maxResultChars" must be a positive integer`);
         }
+        if (tool.summary !== undefined && typeof tool.summary !== 'function') {
+          fail(`${name}: "summary" must be a function`);
+        }
         return {
           name: tool.name,
           label: tool.label || startCase(tool.name),
+          ...(tool.summary && { summary: tool.summary }),
           description: tool.description,
           tags: tool.tags || [],
-          input: tool.input,
+          input,
           validateArgs,
           schema: tool.schema,
           validateResult,
@@ -328,6 +349,7 @@ module.exports = (self) => {
           fail(`"${name}.model" must be a string`);
         }
         checkString(row.reasoning, `${name}.reasoning`);
+        checkString(row.description, `${name}.description`);
       };
 
       const {

@@ -10,10 +10,10 @@ describe('AI adapter: openai-compatible', function() {
   let savedLiveKey;
 
   before(async function() {
-    // A real key in the environment would override the fixture keys
-    // below (envKey); keep the suite hermetic and restore at the end
+    // OpenAI's key belongs to the openai adapter: no entry here sends
+    // it. Restored at the end
     savedLiveKey = process.env.APOS_OPENAI_KEY;
-    delete process.env.APOS_OPENAI_KEY;
+    process.env.APOS_OPENAI_KEY = 'sk-openai-env';
     apos = await t.create({
       root: module,
       modules: {
@@ -37,10 +37,14 @@ describe('AI adapter: openai-compatible', function() {
             provider: 'openai-compatible',
             providers: {
               'openai-compatible': { apiKey: 'sk-test' },
+              // Another service speaking the dialect
               gateway: {
                 adapter: 'openai-compatible',
                 apiKey: 'sk-gw',
-                baseUrl: 'https://llm-gateway.example.com/openai/v1'
+                baseUrl: 'https://llm-gateway.example.com/openai/v1',
+                models: {
+                  'llama-3.3-70b': { maxOutputTokens: 32768 }
+                }
               }
             },
             // Keep retried tests fast; the delay engine has its own suite
@@ -53,7 +57,9 @@ describe('AI adapter: openai-compatible', function() {
   });
 
   after(async function() {
-    if (savedLiveKey !== undefined) {
+    if (savedLiveKey === undefined) {
+      delete process.env.APOS_OPENAI_KEY;
+    } else {
       process.env.APOS_OPENAI_KEY = savedLiveKey;
     }
     if (apos) {
@@ -116,7 +122,8 @@ describe('AI adapter: openai-compatible', function() {
 
   it('registers the adapter and activates the provider', function() {
     assert(apos.ai.getAdapter('openai-compatible'));
-    assert.equal(apos.ai.getAdapter('openai-compatible').envKey, 'APOS_OPENAI_KEY');
+    assert.equal(apos.ai.getAdapter('openai-compatible').describes, 'dialect');
+    assert.equal(apos.ai.getAdapter('openai-compatible').envKey, undefined);
     assert.equal(apos.ai.active, true);
     const info = apos.ai.modelInfo();
     assert.equal(info.provider, 'openai-compatible');
@@ -214,6 +221,55 @@ describe('AI adapter: openai-compatible', function() {
           image_url: { url: 'data:image/png;base64,aGk=' }
         }
       ]);
+    });
+
+    it('translates a document part to a file part, with a filename either way', function() {
+      const body = adapter.buildBody(request({
+        messages: [ {
+          role: 'user',
+          content: [
+            text('summarize these'),
+            {
+              type: 'document',
+              document: {
+                data: 'JVBERi0=',
+                mediaType: 'application/pdf',
+                name: 'brief.pdf'
+              }
+            },
+            {
+              type: 'document',
+              document: {
+                data: 'JVBERi0=',
+                mediaType: 'application/pdf'
+              }
+            }
+          ]
+        } ]
+      }));
+      assert.deepEqual(body.messages[0].content.slice(1), [
+        {
+          type: 'file',
+          file: {
+            filename: 'brief.pdf',
+            file_data: 'data:application/pdf;base64,JVBERi0='
+          }
+        },
+        {
+          type: 'file',
+          file: {
+            filename: 'document.pdf',
+            file_data: 'data:application/pdf;base64,JVBERi0='
+          }
+        }
+      ]);
+    });
+
+    it('declares no document input; an entry opts in', function() {
+      assert.equal(
+        apos.ai.getAdapter('openai-compatible').capabilities.documentInput,
+        false
+      );
     });
 
     it('passes reasoning through as reasoning_effort', function() {
@@ -548,6 +604,59 @@ describe('AI adapter: openai-compatible', function() {
       assert.equal(error.data.requestId, 'req_9');
     });
 
+    it('recognizes a request too long for the model, as each host words it', function() {
+      for (const body of [
+        // OpenAI proper and hosts that copy its code
+        {
+          error: {
+            message: 'Please reduce the length of the messages or completion.',
+            type: 'invalid_request_error',
+            code: 'context_length_exceeded'
+          }
+        },
+        // OpenAI's older wording, kept by vLLM, OpenRouter and DeepSeek
+        {
+          error: {
+            message: 'This model\'s maximum context length is 32768 tokens. However, you requested 40000 tokens (36000 in the messages, 4000 in the completion). Please reduce the length of the messages or completion.',
+            type: 'invalid_request_error'
+          }
+        },
+        // Mistral
+        {
+          error: {
+            message: 'Prompt contains 40000 tokens and 0 draft tokens, too large for model with 32768 maximum context length',
+            type: 'invalid_request_error'
+          }
+        },
+        // A server that puts the error at the top level of the body
+        {
+          object: 'error',
+          message: 'This model\'s maximum context length is 4096 tokens. However, you requested 5000 tokens.',
+          type: 'BadRequestError',
+          code: 400
+        },
+        // Anthropic's OpenAI-compatible endpoint
+        {
+          error: {
+            message: 'prompt is too long: 215000 tokens > 200000 maximum',
+            type: 'invalid_request_error'
+          }
+        }
+      ]) {
+        const error = adapter.normalizeError(httpError(400, {}, body));
+        assert.equal(error.name, 'aiContextOverflow');
+        assert.equal(error.message, body.error?.message ?? body.message);
+      }
+      assert.equal(adapter.normalizeError(httpError(413)).name, 'aiContextOverflow');
+      const other = adapter.normalizeError(httpError(400, {}, {
+        error: {
+          message: '\'messages\' must contain at least one message',
+          type: 'invalid_request_error'
+        }
+      }));
+      assert.equal(other.name, 'invalid');
+    });
+
     it('parses Retry-After as seconds and as an HTTP date', function() {
       const seconds = adapter.normalizeError(httpError(429, { 'retry-after': '7' }));
       assert.equal(seconds.data.retryAfter, 7);
@@ -657,16 +766,18 @@ describe('AI adapter: openai-compatible', function() {
       });
     });
 
-    it('honors an aliased entry: its baseUrl, key and merged model metadata', async function() {
+    it('honors an aliased entry: its baseUrl, key and own models alone', async function() {
+      const { models } = apos.ai.modelCatalog().providers.gateway;
+      assert.deepEqual(Object.keys(models), [ 'llama-3.3-70b' ]);
       httpScript = [ () => fixture() ];
       await apos.ai.generate(apos.task.getReq(), 'p', {
         provider: 'gateway',
-        model: 'gpt-6.1-sol'
+        model: 'llama-3.3-70b'
       });
       const [ call ] = httpCalls;
       assert.equal(call.url, 'https://llm-gateway.example.com/openai/v1/chat/completions');
       assert.equal(call.options.headers.authorization, 'Bearer sk-gw');
-      assert.equal(call.options.body.max_completion_tokens, 128000);
+      assert.equal(call.options.body.max_completion_tokens, 32768);
     });
 
     it('drops reasoning from a native tools request, keeping it everywhere else', async function() {
@@ -699,7 +810,7 @@ describe('AI adapter: openai-compatible', function() {
       httpScript = [ () => fixture() ];
       await apos.ai.generate(apos.task.getReq(), 'p', {
         provider: 'gateway',
-        model: 'gpt-6.1-sol',
+        model: 'llama-3.3-70b',
         tools: [ 'echo' ],
         reasoning: 'high'
       });

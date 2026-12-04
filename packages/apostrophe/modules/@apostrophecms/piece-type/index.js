@@ -1032,6 +1032,13 @@ module.exports = {
       // `if`, `requiredIf` or dynamic choices read a field the patches
       // changed, so that the piece is saved only if a save of the whole piece
       // would accept those fields. See `convertPatchDependents`.
+      //
+      // A patch with `_lossless: true` is refused as `invalid` if conversion
+      // would drop or ignore anything the patch itself supplies: a pushed
+      // widget the area doesn't allow, a relationship entry that doesn't
+      // resolve, items past an array's `limit`, a write to a read only field
+      // or to a relationship this user can't view. Stale content it touches
+      // is healed as usual, see `checkLosslessPatch`.
 
       async convertPatchAndRefresh(req, input, _id, { fetchRelationships = true } = {}) {
         const keys = Object.keys(input);
@@ -1132,26 +1139,37 @@ module.exports = {
         const allowedSchema = self.allowedSchema(req);
         // Shortcut for a patch that replaces just one widget, which spares us
         // converting the rest of the document
+        const lossless = self.apos.launder.boolean(input._lossless);
+        const drops = lossless ? [] : undefined;
+        const patchPaths = lossless ? [] : undefined;
         const patched = await self.apos.schema.patchWidgetIfSuitable(
           req,
           allowedSchema,
           input,
           piece,
-          { fetchRelationships }
+          {
+            fetchRelationships,
+            drops,
+            patchPaths
+          }
         );
         let changed;
         if (patched) {
           changed = [ patched ];
         } else {
-          self.apos.schema.implementPatchOperators(input, piece);
+          self.apos.schema.implementPatchOperators(input, piece, { patchPaths });
           const schema = self.apos.schema.subsetSchemaForPatch(
             allowedSchema,
             input
           );
           await self.apos.schema.convert(req, schema, input, piece, {
-            fetchRelationships
+            fetchRelationships,
+            drops
           });
           changed = schema.map(field => field.name);
+        }
+        if (lossless) {
+          self.apos.schema.checkLosslessPatch(req, piece, drops, patchPaths);
         }
         await self.emit('afterConvert', req, input, piece);
         return changed;
