@@ -22,6 +22,9 @@ const newInstance = require('./lib/newInstance.js');
 const { finalize, consultProbe } = require('./lib/extract.js');
 const { dropPathOf, relationshipIds } = require('./lib/drops.js');
 
+// Cache for `getFieldReads`, by field definition
+const fieldReadsCache = new WeakMap();
+
 // Properties of a patch that are acted upon by the PATCH routes themselves
 // and never reach `convert`. See `patchWidgetIfSuitable`.
 const patchControlProperties = new Set([
@@ -766,10 +769,31 @@ module.exports = {
         }
       },
 
-      async isFieldRequired(req, field, destination) {
-        return field.requiredIf
-          ? await self.evaluateCondition(req, field, field.requiredIf, destination)
-          : field.required;
+      // `ancestors` are the objects containing `destination`, outermost
+      // first, as `convert` receives them. `requiredIf` reads their fields
+      // with `<` paths, one `<` per level
+
+      async isFieldRequired(req, field, destination, ancestors = []) {
+        if (!field.requiredIf) {
+          return field.required;
+        }
+        const followingValues = {};
+        forEachConditionKey(field.requiredIf, key => {
+          const climb = key.match(/^<*/)[0].length;
+          const ancestor = climb && ancestors[ancestors.length - climb];
+          if (ancestor) {
+            const name = key.substring(climb).split('.')[0];
+            followingValues[`${'<'.repeat(climb)}${name}`] = ancestor[name];
+          }
+        });
+        return self.evaluateCondition(
+          req,
+          field,
+          field.requiredIf,
+          destination,
+          null,
+          followingValues
+        );
       },
 
       // Convert submitted `data` object according to `schema`, sanitizing it
@@ -820,6 +844,7 @@ module.exports = {
           fetchRelationships = true,
           ancestors = [],
           rootConvert = true,
+          conditionSchema = schema,
           drops,
           dropPath = ''
         } = {}
@@ -858,7 +883,12 @@ module.exports = {
           }
 
           try {
-            const isRequired = await self.isFieldRequired(req, field, destination);
+            const isRequired = await self.isFieldRequired(
+              req,
+              field,
+              destination,
+              ancestors
+            );
             await convert(
               req,
               {
@@ -894,6 +924,7 @@ module.exports = {
         const nonVisibleFields = await self.getNonVisibleFields({
           req,
           schema,
+          conditionSchema,
           destination
         });
 
@@ -921,8 +952,10 @@ module.exports = {
         }
       },
 
+      // `conditionSchema` is the schema whose `if` conditions decide what is
+      // visible, when `schema` is only a subset of it. It defaults to `schema`
       async getNonVisibleFields({
-        req, schema, destination,
+        req, schema, conditionSchema = schema, destination,
         nonVisibleFields = new Set(), fieldPath = '',
         parentFollowingValues = {}
       }) {
@@ -930,7 +963,7 @@ module.exports = {
           const curPath = fieldPath ? `${fieldPath}.${field.name}` : field.name;
           const isVisible = await self.isVisible(
             req,
-            schema,
+            conditionSchema,
             destination,
             field.name,
             parentFollowingValues
@@ -946,7 +979,7 @@ module.exports = {
           // Get following values for the current parent before
           // going deeper into the schema.
           parentFollowingValues = self.getNextFollowingValues(
-            schema,
+            conditionSchema,
             destination,
             parentFollowingValues
           );
@@ -2155,9 +2188,9 @@ still output the value of this field with a regular template expression.`);
       // and pages just before `implementPatchOperators`. If `patch` does
       // nothing more than replace one widget in its entirety, via the `@_id`
       // syntax, then sanitize just that widget, store it in place in
-      // `destination` and return `true`. The caller must then skip both
-      // `implementPatchOperators` and the `convert` call that normally
-      // follows it.
+      // `destination` and return the name of the top level field containing
+      // it. The caller must then skip both `implementPatchOperators` and the
+      // `convert` call that normally follows it.
       //
       // The general code path has to copy every top level property touched by
       // the patch out of the document and re-convert all of it, so that
@@ -2284,7 +2317,7 @@ still output the value of this field with a regular template expression.`);
         area.items[index] = widget;
         drops?.push(...widgetDrops);
         patchPaths?.push(found.dotPath);
-        return true;
+        return topLevelName;
         function ownerSchemaOf(owner) {
           const manager = self.apos.util.getManagerOf(owner, { log: false });
           if (!manager) {
@@ -2531,14 +2564,126 @@ still output the value of this field with a regular template expression.`);
         }
       },
 
-      // Throws the errors a save of the whole `doc` by `schema` would, every
-      // condition read from the document as it is, where a patch converts
-      // only the fields it names. `doc` is left as it is
-      async validateDocument(req, schema, doc) {
-        const copy = _.cloneDeep(doc);
-        await self.convert(req, schema, copy, { ...copy }, {
-          fetchRelationships: false
+      // A patch converts only the top level fields it names. Call this once
+      // the patches to `doc` are all applied, with the names of the top level
+      // fields they changed, to convert again every field of `schema` whose
+      // `if`, `requiredIf` or dynamic choices read one of them, however
+      // indirectly, now that its conditions may come out differently. It
+      // throws the errors a save of the whole document by `schema` would
+      // throw for those fields, and leaves `doc` as such a save would.
+      // Fields that depend on nothing that changed are left alone.
+      //
+      // Pass `all: true` to convert every field of `schema` not in `changed`,
+      // as when the patches changed the document's type.
+
+      async convertPatchDependents(
+        req,
+        schema,
+        doc,
+        changed,
+        {
+          fetchRelationships = true,
+          all = false
+        } = {}
+      ) {
+        changed = new Set(changed);
+        const names = all
+          ? new Set(schema.map(field => field.name).filter(name => !changed.has(name)))
+          : self.getPatchDependents(schema, changed);
+        if (!names.size) {
+          return;
+        }
+        const dependents = schema.filter(field => names.has(field.name));
+        const input = {};
+        for (const field of dependents) {
+          input[field.name] = klona(doc[field.name]);
+        }
+        await self.convert(req, dependents, input, doc, {
+          fetchRelationships,
+          conditionSchema: schema
         });
+      },
+
+      // Returns the set of names of the fields of `schema` that read, through
+      // their `if`, `requiredIf` or dynamic choices, any field named in the
+      // set `changed`, directly or through other fields that do. A field in
+      // `changed` is included when it reads another field in `changed`.
+
+      getPatchDependents(schema, changed) {
+        const readers = new Map();
+        for (const field of schema) {
+          for (const name of self.getFieldReads(field)) {
+            if (name === field.name) {
+              continue;
+            }
+            if (!readers.has(name)) {
+              readers.set(name, []);
+            }
+            readers.get(name).push(field.name);
+          }
+        }
+        const dependents = new Set();
+        const pending = [ ...changed ];
+        while (pending.length) {
+          for (const reader of readers.get(pending.pop()) || []) {
+            if (!dependents.has(reader)) {
+              dependents.add(reader);
+              pending.push(reader);
+            }
+          }
+        }
+        return dependents;
+      },
+
+      // Returns the set of names of the sibling fields that the top level
+      // `field` reads to decide whether it is visible, whether it is required
+      // or which choices it offers. That includes those its array and object
+      // subfields reach with `<` paths. A widget's fields cannot read beyond
+      // the widget, and conditions that call a method (`method()`) are
+      // evaluated against the stored document, so neither contributes.
+      // Cached per field definition
+
+      getFieldReads(field) {
+        let reads = fieldReadsCache.get(field);
+        if (reads) {
+          return reads;
+        }
+        reads = new Set();
+        addFieldReads(field, 0);
+        fieldReadsCache.set(field, reads);
+        return reads;
+
+        // `depth` is the number of `<` that climb from `field` to the top level
+        function addFieldReads(field, depth) {
+          for (const conditions of [ field.if, field.requiredIf ]) {
+            forEachConditionKey(conditions, key => {
+              if (!self.isExternalCondition(key)) {
+                addPath(key, depth);
+              }
+            });
+          }
+          if ((typeof field.choices) === 'string') {
+            const following = (typeof field.following === 'string')
+              ? [ field.following ]
+              : (field.following || []);
+            for (const path of following) {
+              addPath(path, depth);
+            }
+          }
+          if ([ 'array', 'object' ].includes(field.type)) {
+            for (const subfield of field.schema || []) {
+              addFieldReads(subfield, depth + 1);
+            }
+          }
+        }
+        function addPath(path, depth) {
+          const climb = path.match(/^<*/)[0].length;
+          // Fewer reach a field within the same top level field, which
+          // changes only along with it. More would climb above the document
+          if (climb === depth) {
+            reads.add(path.substring(climb).split('.')[0]);
+          }
+        }
       },
 
       // Given a `patch` containing mongo-style patch operators like `$push`,
@@ -3082,6 +3227,20 @@ still output the value of this field with a regular template expression.`);
     };
   }
 };
+
+// Calls `fn` with each field path an `if` or `requiredIf` condition object
+// tests, including those nested in `$or` and `$and`
+function forEachConditionKey(conditions, fn) {
+  for (const [ key, value ] of Object.entries(conditions || {})) {
+    if ((key === '$or') || (key === '$and')) {
+      for (const clause of value || []) {
+        forEachConditionKey(clause, fn);
+      }
+    } else {
+      fn(key);
+    }
+  }
+}
 
 function getFieldExternalConditionKeys(field) {
   const conditionTypes = [ 'if', 'requiredIf' ];

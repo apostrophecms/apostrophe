@@ -427,11 +427,8 @@ module.exports = (self) => {
           _lossless: true,
           ...patch
         });
-        if (isPage(manager)) {
-          await self.apos.page.applyPatch(draftReq, doc, input);
-        } else {
-          await manager.applyPatch(draftReq, doc, input);
-        }
+        await (isPage(manager) ? self.apos.page : manager)
+          .applyPatches(draftReq, doc, [ input ]);
         self.apos.schema.prepareForStorage(draftReq, doc);
       }
 

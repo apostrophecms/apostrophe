@@ -44,6 +44,20 @@ describe('Harness: revert', function () {
             };
           }
         },
+        // A note required while the flag is on
+        'revert-conditional': {
+          extend: '@apostrophecms/piece-type',
+          fields: {
+            add: {
+              body: { type: 'string' },
+              flag: { type: 'boolean' },
+              note: {
+                type: 'string',
+                requiredIf: { flag: true }
+              }
+            }
+          }
+        },
         'revert-notice': {
           extend: '@apostrophecms/piece-type',
           options: {
@@ -324,6 +338,31 @@ describe('Harness: revert', function () {
     const stored = await find(article._id);
     assert.equal(stored.body, 'One two three');
     assert.equal(stored.words, 3);
+  });
+
+  it('should refuse only the row a save would refuse for a field it depends on, putting back the rest', async function () {
+    const article = await apos.modules['revert-conditional'].insert(userReq(), {
+      title: 'Conditional',
+      body: 'Original',
+      flag: true,
+      note: 'Noted'
+    });
+    const req = door();
+    await write(req, article._id, {
+      body: 'AI body',
+      flag: false
+    });
+    // Allowed while the flag is off, and not the request's change
+    await write(userReq(), article._id, { note: '' });
+
+    const [ result ] = await revert([ req ]);
+
+    assert.equal(result.outcome, 'unrestorable');
+    assert.equal(result.reason, 'invalid');
+    assert.deepEqual(result.rows.map(row => row.outcome).sort(), [ 'putBack', 'unrestorable' ]);
+    const stored = await find(article._id);
+    assert.equal(stored.body, 'Original');
+    assert.equal(stored.flag, false);
   });
 
   it('should count a change already taken back as reverted, not as a conflict', async function () {

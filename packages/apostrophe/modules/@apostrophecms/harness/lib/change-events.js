@@ -22,7 +22,7 @@ const STARTING = 'content-change-starting';
 const SETTLED = 'content-change-settled';
 
 // Keys of a patch that say how to save it, not what to set
-const META = new Set([ '_lossless', '_strict', '_advisoryLock', '_publish', '_patches' ]);
+const META = new Set([ '_lossless', '_advisoryLock', '_publish', '_patches' ]);
 
 module.exports = (self) => {
   // What each save marker's saves left, by document `_id`, until the write
