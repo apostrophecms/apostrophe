@@ -48,25 +48,10 @@
                 v-show="!disabled"
                 class="apos-share-draft__url-block"
               >
-                <input
-                  v-model="shareUrl"
-                  type="text"
-                  disabled
-                  tabindex="-1"
-                  class="apos-share-draft__url"
-                >
-                <a
-                  href=""
-                  class="apos-share-draft__link-copy"
-                  @click.prevent="copy"
-                >
-                  <LinkVariant
-                    class="apos-share-draft__link-icon"
-                    :title="$t('apostrophe:shareDraftCopyLink')"
-                    :size="16"
-                  />
-                  &nbsp;{{ $t('apostrophe:shareDraftCopyLink') }}
-                </a>
+                <AposCopyUrl
+                  :url="shareUrl"
+                  label="apostrophe:shareDraftCopyLink"
+                />
               </div>
             </transition>
           </div>
@@ -78,12 +63,10 @@
 
 <script>
 import Close from '@apostrophecms/vue-material-design-icons/Close.vue';
-import LinkVariant from '@apostrophecms/vue-material-design-icons/LinkVariant.vue';
 
 export default {
   components: {
-    Close,
-    LinkVariant
+    Close
   },
   props: {
     doc: {
@@ -109,9 +92,6 @@ export default {
     await this.getAposShareKey();
   },
   methods: {
-    async copy() {
-      await navigator.clipboard.writeText(this.shareUrl);
-    },
     async toggle() {
       this.disabled = !this.disabled;
 
@@ -305,37 +285,6 @@ export default {
   &.collapse-enter,
   &.collapse-leave-to {
     height: 0;
-  }
-}
-
-.apos-share-draft__url {
-  @include type-base;
-
-  & {
-    box-sizing: border-box;
-    width: 100%;
-    padding: 5px;
-    border: 1px solid var(--a-base-8);
-    border-radius: 5px;
-    background-color: var(--a-base-9);
-  }
-}
-
-.apos-share-draft__link-icon {
-  height: 16px;
-}
-
-.apos-share-draft__link-copy {
-  @include type-base;
-
-  & {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    margin-top: $spacing-double;
-    color: var(--a-primary);
-    text-decoration: none;
-    font-weight: var(--a-weight-bold);
   }
 }
 </style>
