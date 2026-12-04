@@ -170,9 +170,11 @@ function getPosition() {
     overflow: hidden;
   }
 
-  // A grid item: a step's code never widens the window
+  // A grid item: a step's code never widens the window. The size its
+  // content measures against (`cqh`), the generated image's height
   .apos-assistant__body {
     display: flex;
+    container-type: size;
     flex-direction: column;
     min-width: 0;
     min-height: 0;

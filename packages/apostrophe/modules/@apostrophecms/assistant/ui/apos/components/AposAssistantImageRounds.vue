@@ -51,11 +51,7 @@
         />
       </button>
       <figcaption class="apos-assistant-image-rounds__caption">
-        {{ $t((getOutcome(ask.outcome) === 'kept')
-          ? 'aposAssistant:assistantPickedOption'
-          : 'aposAssistant:assistantUsedOption', {
-          number: ask.outcome.option
-        }) }}
+        {{ $t('aposAssistant:assistantAccepted') }}
       </figcaption>
     </figure>
     <AposAssistantActivity
