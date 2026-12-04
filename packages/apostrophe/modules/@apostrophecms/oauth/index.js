@@ -41,13 +41,7 @@ module.exports = {
     // In seconds. How long a connection lasts from the moment the user
     // approves it, however often the tool is used. After that the user must
     // approve again. This is the refresh token's lifetime
-    connectionLifetime: 30 * 24 * 60 * 60,
-    // The private-use URL schemes a tool may be sent back to after the
-    // user decides, besides https and http on this computer, which are
-    // always allowed. Desktop apps that are not CLI tools use one:
-    // `redirectSchemes: [ 'cursor' ]` lets Cursor connect. None by
-    // default: allow only the schemes of tools your users have
-    redirectSchemes: []
+    connectionLifetime: 30 * 24 * 60 * 60
   },
   init(self) {
     self.validateOptions();
@@ -269,7 +263,6 @@ module.exports = {
         if (typeof clientMetadataDocuments !== 'boolean') {
           throw new Error('The "@apostrophecms/oauth" module\'s clientMetadataDocuments option must be a boolean.');
         }
-        self.validateRedirectSchemes();
         for (const name of [ 'accessTokenLifetime', 'connectionLifetime' ]) {
           const value = self.options[name];
           if (!Number.isInteger(value) || (value <= 0)) {
