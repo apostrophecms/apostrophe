@@ -42,7 +42,12 @@ describe('Db', function() {
           '@apostrophecms/db': {
             options: {
               client: apos.dbClient,
-              uri: bogusUri
+              uri: bogusUri,
+              // multipostgres database names must start with the
+              // real database name and a hyphen
+              ...(t.testDbProtocol === 'multipostgres' && {
+                name: 'apos_test-db_reuse'
+              })
             }
           }
         }
