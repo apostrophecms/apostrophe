@@ -39,17 +39,21 @@ describe('Assistant: module and options', function () {
     });
   });
 
-  it('adds nothing when enabled with no active AI engine', async function () {
+  it('adds nothing when enabled with no active AI engine, and warns the developer', async function () {
+    const warnings = [];
     await withApos({ enabled: true }, async (apos) => {
       assert.equal(apos.ai.active, false);
       assert.equal(apos.aposAssistant.active, false);
       await assertAbsent(apos);
-    });
+    }, { modules: warnSpyModule(warnings) });
+    assert.deepEqual(warnings, [ 'assistant-ai-inactive' ]);
   });
 
   it('is active when enabled with an active AI engine', async function () {
     process.env.APOS_AI_MOCK = '1';
+    const warnings = [];
     await withApos({ enabled: true }, async (apos) => {
+      assert.deepEqual(warnings, []);
       assert.equal(apos.aposAssistant.active, true);
       const jar = await login(apos);
       const { chats } = await apos.http.get('/api/v1/@apostrophecms/assistant/chat', { jar });
@@ -58,7 +62,7 @@ describe('Assistant: module and options', function () {
       for (const name of COLLECTIONS) {
         assert(names.includes(name), name);
       }
-    });
+    }, { modules: warnSpyModule(warnings) });
   });
 
   it('shows the halo and sends its browser data to editors only once active', async function () {
@@ -541,6 +545,24 @@ function browserToolModule(screenEffect, extra = {}) {
 
 // A startup failure throws instead of exiting. The instance is captured for
 // cleanup by the AI engine's init, which runs before the assistant's
+// Records the assistant's developer warnings, passing the rest on
+function warnSpyModule(warnings) {
+  return {
+    'warn-spy': {
+      init(self) {
+        const warnDevOnce = self.apos.util.warnDevOnce;
+        self.apos.util.warnDevOnce = (name, ...args) => {
+          if (name.startsWith('assistant-')) {
+            warnings.push(name);
+            return;
+          }
+          return warnDevOnce(name, ...args);
+        };
+      }
+    }
+  };
+}
+
 async function withApos(options, fn, { provider = false, modules = {} } = {}) {
   let apos;
   try {

@@ -132,6 +132,18 @@
       v-if="request.imageAsks?.length"
       :request="request"
     />
+    <AposAssistantImageAsk
+      v-if="imageAsk"
+      :key="imageAsk.callId"
+      :chat-id="request.chatId"
+      :ask="imageAsk"
+    />
+    <AposAssistantAsk
+      v-if="questionAsk"
+      :key="questionAsk.callId"
+      :chat-id="request.chatId"
+      :ask="questionAsk"
+    />
     <!-- Below what the editor answered an image round with -->
     <p
       v-if="running"
@@ -333,6 +345,8 @@ import AposAssistantFiles from './AposAssistantFiles.vue';
 import AposAssistantChip from './AposAssistantChip.vue';
 import AposAssistantNotices from './AposAssistantNotices.vue';
 import AposAssistantImageRounds from './AposAssistantImageRounds.vue';
+import AposAssistantImageAsk from './AposAssistantImageAsk.vue';
+import AposAssistantAsk from './AposAssistantAsk.vue';
 import AposAssistantQuestions from './AposAssistantQuestions.vue';
 import { getFileUrl, isPicture } from '../lib/attachments.js';
 import {
@@ -424,6 +438,11 @@ const footerOpen = ref(false);
 const footerId = `apos-assistant-usage-${createId()}`;
 
 const chat = computed(() => store.getChat(props.request.chatId));
+// The generated image or the questions the request waits on, when this
+// browser tab answers them: at the end of the thread, in its one scroll,
+// the request being the latest
+const imageAsk = computed(() => getOpenAsk('images'));
+const questionAsk = computed(() => getOpenAsk('question'));
 // An action of the editor's on its way
 const retrying = computed(() => [ 'retry', 'send', 'retryRevert' ]
   .some(kind => store.isPending(props.request.chatId, kind)));
@@ -943,6 +962,15 @@ function onChipClick(event) {
       _id: chip.dataset.id
     });
   }
+}
+
+function getOpenAsk(kind) {
+  const open = chat.value?.openRequest;
+  if ((props.request.status !== 'waiting') || (open?._id !== props.request._id) ||
+    (store.getOwner(chat.value) !== 'here')) {
+    return null;
+  }
+  return props.request.asks?.find(ask => ask.kind === kind) || null;
 }
 </script>
 

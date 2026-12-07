@@ -1,22 +1,23 @@
-// `generate_image`: images generated, or edited from a source, and shown to
-// the editor as one ask over rounds. Each round's candidates are chat files
-// of the call (`kind: 'candidate'`, its `callId`), held until the ask
-// resolves: Use saves the picked one through the one save into Media, Try
-// again and Refine generate the next round, Cancel ends it, and every
-// candidate not kept is removed. Nothing reaches Media before Use.
+// `generate_image`: an image generated, or edited from a source, and shown
+// to the editor as one ask over rounds. Each round's image is a chat file of
+// the call (`kind: 'candidate'`, its `callId`), held until the ask resolves:
+// Accept (`use`) saves it through the one save into Media, Refine edits it
+// with the editor's notes into the next round, Cancel ends the ask, and
+// every image not kept is removed. Nothing reaches Media before Accept.
 //
 // Sources and targets never mix: a source is always a chat file (an
-// attachment, a Media image copied into the chat as the ask starts, or a
-// candidate picked on Refine), and `replaces` is always a Media image,
-// held for the whole ask. The round's state rides the ask.
+// attachment, a Media image copied into the chat as the ask starts, or the
+// image refined), and `replaces` is always a Media image, held for the
+// whole ask. The round's state rides the ask, the notes of every Refine so
+// far with it, which Accept's result gives the model.
 //
 // The request keeps what the thread shows of each ask in `imageAsks`:
 // `{ callId, title, replaces, rounds, outcome }`, each answered round
-// `{ action, notes, kept }` (`kept`, the candidate picked on Refine, which
+// `{ action: 'refine', notes, kept }` (`kept`, the image refined, which
 // stays with the chat), and `outcome` `{ action, option, candidate,
 // imageId, attachmentId }` once it resolves: `imageId`, the Media image the
-// picked one became, or `attachmentId`, a picked image Media didn't take,
-// which its notice's Retry saves again (see notices.js). Rounds and the
+// accepted one became, or `attachmentId`, an accepted image Media didn't
+// take, which its notice's Retry saves again (see notices.js). Rounds and the
 // outcome are noted as the answer is stored, so the thread shows them while
 // the tool works; the tool adds only what its work produced.
 
@@ -47,16 +48,14 @@ module.exports = (self) => {
         answered(req, request, ask, {
           action, candidate = null, notes = null
         }) {
-          if ((action === 'again') || (action === 'refine')) {
+          if (action === 'refine') {
             return self.changeImageAsk(req, request._id, ask.callId, each => ({
               ...each,
-              rounds: [ ...each.rounds, (action === 'again')
-                ? { action }
-                : {
-                  action,
-                  notes,
-                  kept: candidate
-                } ]
+              rounds: [ ...each.rounds, {
+                action,
+                notes,
+                kept: candidate
+              } ]
             }));
           }
           const option = ask.payload.candidates
@@ -80,9 +79,9 @@ module.exports = (self) => {
       self.apos.ai.addTool({
         name: 'generate_image',
         label: 'aposAssistant:aiToolGenerateImage',
-        description: 'Generate images and show them to the user, who picks one and uses ' +
-          'it, asks for new ones, refines them with notes, or cancels. Only the image ' +
-          'they use is saved to Media. To edit an image, name it as the source: ' +
+        description: 'Generate an image and show it to the user, who accepts it, asks ' +
+          'for changes to it, or declines it. Only an image they accept is saved to ' +
+          'Media. To edit an image, name it as the source: ' +
           '"fromImage" for a Media image, "fromAttachment" for an image attached to this ' +
           'chat; the prompt then describes the change. Set "replaces" to a Media image ' +
           'when the user asks to edit or fix that image itself: the image used becomes ' +
@@ -179,31 +178,22 @@ module.exports = (self) => {
           if (action === 'use') {
             return await use(state, candidate, option);
           }
-          const rest = state.candidates
+          // Refine: the image refined stays with the chat, as the thread
+          // shows it, and is the next round's source
+          await removeCandidates(state.candidates
             .map(each => each._id)
-            .filter(_id => _id !== candidate);
-          await removeCandidates(rest);
-          if (action === 'again') {
-            return await nextRound(state);
-          }
-          // Refine: from the picked image, or from the original with every
-          // note so far
-          if (candidate) {
-            await self.attachments.updateOne({ _id: candidate }, {
-              $set: {
-                kept: true,
-                updatedAt: new Date()
-              }
-            });
-          }
-          const allNotes = [ ...state.notes, notes ];
+            .filter(_id => _id !== candidate));
+          await self.attachments.updateOne({ _id: candidate }, {
+            $set: {
+              kept: true,
+              updatedAt: new Date()
+            }
+          });
           return await nextRound({
             ...state,
-            notes: allNotes,
-            source: candidate || state.original,
-            prompt: candidate
-              ? `Change this image as follows, keeping everything else as it is: ${notes}`
-              : `${args.prompt}\n\nChanges the user asked for: ${allNotes.join(' ')}`
+            notes: [ ...state.notes, notes ],
+            source: candidate,
+            prompt: `Change this image as follows, keeping everything else as it is: ${notes}`
           });
         } catch (e) {
           if (e.name !== 'aiInput') {
@@ -221,14 +211,14 @@ module.exports = (self) => {
           }
           const target = args.replaces && await self.findMediaImage(req, args.replaces);
           self.checkMediaSave(req, target, 'no image was generated');
-          let original = null;
+          let source = null;
           if (args.fromAttachment) {
             const record = await self.findChatAttachment(req, args.fromAttachment);
             if (!SOURCE_TYPES[record.extension]) {
               throw self.apos.error('aiToolError', `"${record.name}" can't be edited: only ` +
                 'JPEG, PNG, GIF and WebP images can.');
             }
-            original = record._id;
+            source = record._id;
           }
           await self.noteImageAsk(req, {
             callId,
@@ -244,13 +234,12 @@ module.exports = (self) => {
           });
           try {
             if (args.fromImage) {
-              original = (await copyMediaImage(args.fromImage))._id;
+              source = (await copyMediaImage(args.fromImage))._id;
             }
             return await nextRound({
               round: 0,
               prompt: args.prompt,
-              source: original,
-              original,
+              source,
               notes: [],
               replaces: target
                 ? {
@@ -281,7 +270,7 @@ module.exports = (self) => {
           let generated;
           try {
             generated = await self.apos.ai.generateImage(req, state.prompt, {
-              count: self.options.genImageCount,
+              count: 1,
               ...(args.aspect && { aspect: args.aspect }),
               ...(source && {
                 images: [ {
@@ -356,11 +345,15 @@ module.exports = (self) => {
               callId
             }
           });
+          // The changes the editor asked for on the way, which the image
+          // shows beyond the call's own prompt
+          const refinements = state.notes;
           if (!failure) {
             return {
               answered: true,
               used: true,
               option,
+              refinements,
               ...result
             };
           }
@@ -368,6 +361,7 @@ module.exports = (self) => {
             answered: true,
             used: true,
             option,
+            refinements,
             saved: false,
             error: failure.message,
             attachment: record._id,
@@ -587,10 +581,9 @@ module.exports = (self) => {
 
     /**
      * Turns the editor's answer to an `images` ask into the tool's input:
-     * `{ action: 'use', candidate }`, `{ action: 'again' }`, `{ action:
-     * 'refine', notes, candidate? }` or `{ action: 'cancel' }`, a candidate
-     * being one of the round's. Anything else is `invalid`, and the ask
-     * keeps waiting.
+     * `{ action: 'use', candidate }`, `{ action: 'refine', notes, candidate }`
+     * or `{ action: 'cancel' }`, a candidate being one of the round's.
+     * Anything else is `invalid`, and the ask keeps waiting.
      *
      * @param {object} req
      * @param {object} ask The stored ask.
@@ -604,35 +597,35 @@ module.exports = (self) => {
       if (candidate !== null && !state.candidates.some(each => each._id === candidate)) {
         throw self.apos.error('invalid', 'no such image in this round');
       }
+      if (action === 'cancel') {
+        return {
+          action,
+          state
+        };
+      }
+      if (![ 'use', 'refine' ].includes(action)) {
+        throw self.apos.error('invalid', 'answer with use, refine or cancel');
+      }
+      if (!candidate) {
+        throw self.apos.error('invalid', `${action} names the image`);
+      }
       if (action === 'use') {
-        if (!candidate) {
-          throw self.apos.error('invalid', 'pick an image to use');
-        }
         return {
           action,
           candidate,
           state
         };
       }
-      if ((action === 'again') || (action === 'cancel')) {
-        return {
-          action,
-          state
-        };
+      const notes = self.apos.launder.string(answer.notes).trim().slice(0, NOTES_MAX);
+      if (!notes) {
+        throw self.apos.error('invalid', 'refining needs notes');
       }
-      if (action === 'refine') {
-        const notes = self.apos.launder.string(answer.notes).trim().slice(0, NOTES_MAX);
-        if (!notes) {
-          throw self.apos.error('invalid', 'refining needs notes');
-        }
-        return {
-          action,
-          notes,
-          ...(candidate && { candidate }),
-          state
-        };
-      }
-      throw self.apos.error('invalid', 'answer with use, again, refine or cancel');
+      return {
+        action,
+        notes,
+        candidate,
+        state
+      };
     },
 
     /**

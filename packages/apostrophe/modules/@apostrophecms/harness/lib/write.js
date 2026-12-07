@@ -516,6 +516,7 @@ module.exports = (self) => {
         } else {
           await manager.insert(saveReq, doc);
         }
+        await self.publishChangeCreated(draftReq, doc);
         // Read back for the URL the type's own query adds
         const saved = await manager.find(draftReq, { _id: doc._id })
           .relationships(false)

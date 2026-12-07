@@ -27,8 +27,7 @@ module.exports = (self) => {
         screenWait,
         attachmentMaxBytes: self.options.attachmentMaxBytes,
         attachmentMaxTextBytes: self.options.attachmentMaxTextBytes,
-        attachmentMaxCount: self.options.attachmentMaxCount,
-        genImageCount: self.options.genImageCount
+        attachmentMaxCount: self.options.attachmentMaxCount
       })) {
         if (!Number.isInteger(value) || (value < 1)) {
           fail(name, 'must be a positive integer');

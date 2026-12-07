@@ -575,5 +575,29 @@ describe('Harness: the change log', function () {
       assert.equal(entries[0].head, undefined);
       await apos.aposHarness.endRequest(req);
     });
+
+    it('should say a create settled with no parts, so managers listing its type show it', async function () {
+      const req = door();
+
+      const { written } = await apos.aposHarness.createPiece(req, {
+        type: 'log-article',
+        title: 'Created',
+        values: {}
+      });
+
+      assert.equal(written.length, 1);
+      assert.deepEqual((await eventsOf(req)).map(event => event.event), [ {
+        name: 'content-change-settled',
+        data: {
+          docId: written[0]._id,
+          type: 'log-article',
+          written: true,
+          created: true,
+          parts: [],
+          requestId: apos.aposHarness.getDoor(req).requestId
+        }
+      } ]);
+      await apos.aposHarness.endRequest(req);
+    });
   });
 });

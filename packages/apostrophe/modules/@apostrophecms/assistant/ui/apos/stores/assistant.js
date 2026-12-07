@@ -1,5 +1,7 @@
 import { defineStore } from 'pinia';
-import { ref, watch } from 'vue';
+import {
+  nextTick, ref, watch
+} from 'vue';
 import { getTabId } from 'Modules/@apostrophecms/ui/utils';
 import { createId } from 'apostrophe/lib/beneath.js';
 import { getFirstTitle } from 'Modules/@apostrophecms/assistant/universal/message.js';
@@ -82,6 +84,13 @@ export const useAssistantStore = defineStore('assistant', () => {
   const activeId = ref(NEW_CHAT);
   // What the composer holds, by chat tab
   const drafts = ref({});
+  // The asks holding a chat tab's composer while they show, by chat id:
+  // `{ callId, label, placeholder, sendLabel, submit }`
+  const takeovers = ref({});
+  // What the editor types into a composer an ask holds, by the ask's call
+  // id: `{ chatId, text }`, apart from the chat tab's draft, which comes
+  // back once the ask gives the composer back
+  const askDrafts = ref({});
   // A prompt asked for from outside the panel, for the composer of the chat
   // tab it names to translate and put in: `{ chatId, key, count }`
   const askedPrompt = ref(null);
@@ -388,9 +397,8 @@ export const useAssistantStore = defineStore('assistant', () => {
     };
   }
 
-  // An image round answered: Refine's notes beside the image kept for
-  // them, Try again's round, or the outcome, the picked image shown as used
-  // until Media has it
+  // An image round answered: Refine's notes beside the image they change,
+  // or the outcome, the accepted image shown as used until Media has it
   function foldImageAnswer(imageAsks, ask, value) {
     const option = ask.payload.candidates
       .findIndex(candidate => candidate._id === value?.candidate) + 1;
@@ -398,13 +406,13 @@ export const useAssistantStore = defineStore('assistant', () => {
       if (each.callId !== ask.callId) {
         return each;
       }
-      if ([ 'refine', 'again' ].includes(value?.action)) {
+      if (value?.action === 'refine') {
         return {
           ...each,
           rounds: [ ...each.rounds, {
             action: value.action,
-            notes: value.notes || null,
-            kept: (value.action === 'refine') ? (value.candidate || null) : null
+            notes: value.notes,
+            kept: value.candidate
           } ]
         };
       }
@@ -1046,6 +1054,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     }
     reverts.value[id] = merge('revert', reverts.value[id], result.reverts, tick);
     returnMessages(id);
+    returnAskDrafts(id);
     serveAsks(id);
   }
 
@@ -1115,6 +1124,26 @@ export const useAssistantStore = defineStore('assistant', () => {
         requests.value[id]?.find(request => request._id === first)?.message;
       if (message) {
         prependDraft(id, message);
+      }
+    }
+  }
+
+  // What was typed for an ask that is gone, answered or ended elsewhere,
+  // returns to the composer, in front of any draft. An ask only out of
+  // view, its chat tab inactive or the panel closed, keeps it
+  function returnAskDrafts(id) {
+    const list = requests.value[id];
+    if (!list) {
+      return;
+    }
+    for (const [ callId, { chatId, text } ] of Object.entries(askDrafts.value)) {
+      if ((chatId !== id) ||
+        list.some(request => request.asks?.some(ask => ask.callId === callId))) {
+        continue;
+      }
+      delete askDrafts.value[callId];
+      if (text.trim()) {
+        prependDraft(id, text);
       }
     }
   }
@@ -1457,6 +1486,11 @@ export const useAssistantStore = defineStore('assistant', () => {
   function forget(id) {
     chats.value = chats.value.filter(chat => chat._id !== id);
     delete requests.value[id];
+    for (const [ callId, { chatId } ] of Object.entries(askDrafts.value)) {
+      if (chatId === id) {
+        delete askDrafts.value[callId];
+      }
+    }
     delete reverts.value[id];
     delete confirmations.value[id];
     delete refusals.value[id];
@@ -1478,7 +1512,8 @@ export const useAssistantStore = defineStore('assistant', () => {
   function canAttach(id) {
     const chat = getChat(id);
     return attachments.canUpload() && (getOwner(chat) === 'none') && !chat?.openRevert &&
-      !chat?.carry && !confirmations.value[id] && !attachments.isFull(id);
+      !chat?.carry && !confirmations.value[id] && !takeovers.value[id] &&
+      !attachments.isFull(id);
   }
 
   function getUploadChatId(id, { create = true } = {}) {
@@ -1714,6 +1749,7 @@ export const useAssistantStore = defineStore('assistant', () => {
     if (![ 'running', 'waiting', 'stopping' ].includes(request.status)) {
       releaseAhead(request._id);
     }
+    returnAskDrafts(request.chatId);
   }
 
   function setRevert(revert) {
@@ -2421,6 +2457,75 @@ export const useAssistantStore = defineStore('assistant', () => {
     delete refusals.value[id];
   }
 
+  /**
+   * An ask takes a chat tab's composer while it shows: the composer shows
+   * its `label`, `placeholder` and `sendLabel` (i18n keys), holds plain
+   * text kept under its `callId`, and Send calls `submit(text)`, which
+   * resolves with whether the server took it. Given back with
+   * `releaseComposer`.
+   *
+   * @param {string} id The chat id.
+   * @param {object} takeover
+   */
+  function takeComposer(id, takeover) {
+    takeovers.value[id] = { ...takeover };
+  }
+
+  function releaseComposer(id, callId) {
+    if (takeovers.value[id]?.callId === callId) {
+      delete takeovers.value[id];
+    }
+  }
+
+  function getTakeover(id) {
+    return takeovers.value[id] || null;
+  }
+
+  function getAskDraft(callId) {
+    return askDrafts.value[callId]?.text || '';
+  }
+
+  function setAskDraft(id, callId, text) {
+    askDrafts.value[callId] = {
+      chatId: id,
+      text
+    };
+  }
+
+  // The ask was answered otherwise: what was typed for it goes with it
+  function dropAskDraft(callId) {
+    delete askDrafts.value[callId];
+  }
+
+  /**
+   * Sends what the composer an ask holds says, through the ask's own
+   * `submit`. Refused, the text comes back where the editor sees it: in
+   * the ask's composer if the ask shows here again, else in the chat tab's
+   * draft.
+   *
+   * @param {string} id The chat id.
+   */
+  async function submitAsk(id) {
+    const takeover = takeovers.value[id];
+    const text = getAskDraft(takeover?.callId).trim();
+    if (!text) {
+      return;
+    }
+    const { callId } = takeover;
+    delete askDrafts.value[callId];
+    if (await takeover.submit(text)) {
+      return;
+    }
+    // The ask, refused, shows again once the view is drawn
+    await nextTick();
+    if (takeovers.value[id]?.callId === callId) {
+      const typed = getAskDraft(callId);
+      setAskDraft(id, callId, typed.trim() ? `${text}\n\n${typed}` : text);
+    } else {
+      prependDraft(id, text);
+    }
+  }
+
   // A message back in the composer, in front of anything typed since
   function prependDraft(id, message) {
     const draft = drafts.value[id] || '';
@@ -2585,6 +2690,13 @@ export const useAssistantStore = defineStore('assistant', () => {
     dismissSuggestion,
     findMentions,
     setDraft,
+    getAskDraft,
+    takeComposer,
+    releaseComposer,
+    getTakeover,
+    setAskDraft,
+    dropAskDraft,
+    submitAsk,
     askPrompt,
     askedPrompt,
     composerFocus,

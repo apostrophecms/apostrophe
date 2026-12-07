@@ -28,18 +28,6 @@
       v-bind="dock"
       @action="onDockAction"
     />
-    <AposAssistantAsk
-      v-else-if="question"
-      :key="question.callId"
-      :chat-id="chatId"
-      :ask="question"
-    />
-    <AposAssistantImageAsk
-      v-else-if="images"
-      :key="images.callId"
-      :chat-id="chatId"
-      :ask="images"
-    />
     <AposAssistantPlan
       v-else-if="plan"
       :request="plan.request"
@@ -50,7 +38,7 @@
     />
     <div
       class="apos-assistant-composer__shell"
-      :class="{ 'apos-assistant-composer__shell--drop': dropping }"
+      :class="{ 'apos-assistant-composer__shell--drop': dropping && !takeover }"
     >
       <div
         v-if="listOpen"
@@ -106,13 +94,17 @@
         removable
         @remove="removeFile"
       />
-      <AposAssistantSelection @empty="input.focus()" />
+      <AposAssistantSelection
+        v-if="!takeover"
+        @empty="input.focus()"
+      />
       <AposAssistantInput
         ref="input"
         :model-value="draft"
         :chat-id="chatId"
-        :placeholder="$t(dropping ? 'aposAssistant:assistantDropToAttach' : 'aposAssistant:assistantPlaceholder')"
-        :label="$t('aposAssistant:assistantMessage')"
+        :placeholder="$t(placeholder)"
+        :label="$t(takeover?.label || 'aposAssistant:assistantMessage')"
+        :plain="Boolean(takeover)"
         :aria="aria"
         @update:model-value="onInput"
         @send="send"
@@ -123,7 +115,7 @@
       <div class="apos-assistant-composer__actions">
         <div class="apos-assistant-composer__tools">
           <button
-            v-if="canUpload"
+            v-if="canUpload && !takeover"
             type="button"
             class="apos-assistant-composer__tool"
             :aria-label="attachTitle"
@@ -141,7 +133,7 @@
             </svg>
           </button>
           <input
-            v-if="canUpload"
+            v-if="canUpload && !takeover"
             ref="picker"
             class="apos-assistant-composer__picker"
             type="file"
@@ -153,7 +145,7 @@
             @change="onPicked"
           >
           <button
-            v-if="canSelect"
+            v-if="canSelect && !takeover"
             type="button"
             class="apos-assistant-composer__tool"
             :aria-label="$t('aposAssistant:assistantSelectOnPage')"
@@ -180,7 +172,7 @@
           class="apos-assistant-composer__send"
           :disabled="!stopShown && (!canSend || uploading)"
           :aria-disabled="(stopShown && stopping) ? 'true' : null"
-          :aria-label="$t(stopShown ? 'aposAssistant:assistantStop' : 'aposAssistant:assistantSend')"
+          :aria-label="$t(stopShown ? 'aposAssistant:assistantStop' : (takeover?.sendLabel || 'aposAssistant:assistantSend'))"
           :title="sendTitle"
           :data-apos-test="stopShown ? 'assistant-stop' : 'assistant-send'"
           @click="stopShown && stop()"
@@ -255,18 +247,27 @@ const editMode = ref(Boolean(window.apos.adminBar?.editMode));
 const canSelect = computed(() => !editMode.value &&
   Boolean(window.apos.adminBar?.contextId && window.apos.adminBar.setEditMode));
 
-const draft = computed(() => store.drafts[props.chatId] || '');
+// An ask holding the composer (`takeComposer` in the store): its own plain
+// text and Send, the chat tab's draft kept until it gives the composer back
+const takeover = computed(() => store.getTakeover(props.chatId));
+const draft = computed(() => (takeover.value
+  ? store.getAskDraft(takeover.value.callId)
+  : store.drafts[props.chatId]) || '');
 const chat = computed(() => store.getChat(props.chatId));
 const owner = computed(() => store.getOwner(chat.value));
 // A revert running or waiting on its confirmation is about to rewind the
 // thread, and a continued chat waits for what it carries over: the composer
 // takes a draft, Send waits
 const carrying = computed(() => Boolean(chat.value?.carry));
-const canSend = computed(() => !!draft.value.trim() &&
-  (owner.value === 'none') &&
+const canSend = computed(() => !!draft.value.trim() && (takeover.value
+  ? !answering.value
+  : (owner.value === 'none') &&
   !chat.value?.openRevert &&
   !carrying.value &&
-  !store.confirmations[props.chatId]);
+  !store.confirmations[props.chatId]));
+// An answer to the chat's ask, or a stop, on its way
+const answering = computed(() => store.isPending(props.chatId, 'answer') ||
+  store.isPending(props.chatId, 'stop'));
 // While the chat runs, an empty composer stops it, in any browser tab, and
 // so it does while a browser step works on this browser tab's screen
 const running = computed(() => [ 'running', 'stopping' ].includes(chat.value?.openRequest?.status) ||
@@ -349,8 +350,12 @@ const latest = computed(() => store.getRequests(props.chatId).at(-1) || null);
 // The questions the chat's request waits on, when this browser tab answers
 // them
 const question = computed(() => getDockAsk('question'));
-// The round of images it waits on, likewise
-const images = computed(() => getDockAsk('images'));
+const placeholder = computed(() => {
+  if (takeover.value) {
+    return takeover.value.placeholder;
+  }
+  return props.dropping ? 'aposAssistant:assistantDropToAttach' : 'aposAssistant:assistantPlaceholder';
+});
 // The plan of the chat's latest request while it is open, folded once it
 // failed. Cancel reverts what it did, so not once a cancel is under way,
 // which the plan reads as cancelling until the revert takes over
@@ -423,9 +428,10 @@ watch(() => store.composerFocus, async () => {
   flush: 'post'
 });
 
-// Answered, skipped or cancelled, a dock leaves with the button that had
-// focus: focus comes back to the composer rather than to the page
-watch(() => Boolean(question.value || images.value), async (shown, was) => {
+// Answered, skipped or cancelled, a dock or an ask holding the composer
+// leaves with the button that had focus: focus comes back to the composer
+// rather than to the page
+watch(() => Boolean(question.value || takeover.value), async (shown, was) => {
   if (!was || shown) {
     return;
   }
@@ -434,6 +440,13 @@ watch(() => Boolean(question.value || images.value), async (shown, was) => {
     input.value?.focus('end');
   }
 }, { flush: 'post' });
+
+// A search open as an ask takes the composer closes: its text is plain
+watch(takeover, (held) => {
+  if (held) {
+    onQuery(null);
+  }
+});
 
 onBeforeUnmount(() => {
   apos.bus.$off('refreshed', readEditMode);
@@ -451,7 +464,11 @@ async function selectOnPage() {
 }
 
 function onInput(value) {
-  store.setDraft(props.chatId, value);
+  if (takeover.value) {
+    store.setAskDraft(props.chatId, takeover.value.callId, value);
+  } else {
+    store.setDraft(props.chatId, value);
+  }
 }
 
 // A space after a search that found nothing ends it
@@ -535,11 +552,17 @@ function pick(item) {
   });
 }
 
-// Pressed while files upload, the send goes once they are stored
+// Pressed while files upload, the send goes once they are stored. An ask
+// holding the composer takes what it says instead
 function send() {
-  if (canSend.value) {
-    store.send(props.chatId);
+  if (!canSend.value) {
+    return;
   }
+  if (takeover.value) {
+    store.submitAsk(props.chatId);
+    return;
+  }
+  store.send(props.chatId);
 }
 
 function pickFiles() {
