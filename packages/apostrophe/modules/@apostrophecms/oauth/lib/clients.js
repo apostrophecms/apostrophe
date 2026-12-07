@@ -114,7 +114,13 @@ module.exports = (self) => {
       for (const uri of redirectUris) {
         self.validateRedirectUri(uri);
       }
-      if (authMethod !== 'none') {
+      // A client may prefer another method but also list `none` among the
+      // ones it supports (ChatGPT prefers private_key_jwt). This server
+      // advertises only `none`, so such a client authenticates as public
+      const supportedMethods = input.token_endpoint_auth_methods_supported;
+      const canBePublic = (authMethod === 'none') ||
+        (Array.isArray(supportedMethods) && supportedMethods.includes('none'));
+      if (!canBePublic) {
         throw self.oauthError('invalid_client_metadata', 'Only public clients are supported: token_endpoint_auth_method must be "none".');
       }
       if (input.client_secret != null) {
