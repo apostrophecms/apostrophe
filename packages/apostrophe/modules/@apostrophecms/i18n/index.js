@@ -797,6 +797,17 @@ module.exports = {
           ? req.locale
           : req.user?.adminLocale || self.defaultAdminLocale || req.locale;
       },
+      // The direction of the admin UI. Only an admin UI language that was
+      // offered (`adminLocales` or `defaultAdminLocale`) can make the admin UI
+      // right-to-left, using the `direction` of that locale. Otherwise the
+      // admin UI stays left-to-right, as it always has.
+      getAdminDirection(adminLocale) {
+        const offered = self.adminLocales.length > 0 || !!self.defaultAdminLocale;
+        if (!offered) {
+          return 'ltr';
+        }
+        return self.locales[adminLocale]?.direction || 'ltr';
+      },
       getBrowserData(req) {
         const adminLocale = self.getAdminLocale(req);
         const i18n = {
@@ -821,7 +832,8 @@ module.exports = {
           action: self.action,
           crossDomainClipboard: req.session && req.session.aposCrossDomainClipboard,
           stripUrlAccents: self.options.stripUrlAccents,
-          slugDirection: self.options.slugDirection
+          slugDirection: self.options.slugDirection,
+          adminDirection: self.getAdminDirection(adminLocale)
         };
         if (req.session && req.session.aposCrossDomainClipboard) {
           req.session.aposCrossDomainClipboard = null;

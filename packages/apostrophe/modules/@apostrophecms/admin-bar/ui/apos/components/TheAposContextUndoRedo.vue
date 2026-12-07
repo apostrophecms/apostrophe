@@ -89,10 +89,15 @@ export default {
 </script>
 <style lang="scss" scoped>
   .apos-admin-bar__control-set--context-controls {
-    border-right: 1px solid var(--a-base-9);
+    border-inline-end: 1px solid var(--a-base-9);
   }
 
   :deep(.apos-admin-bar__context-button.apos-button__wrapper) {
     display: flex;
   }
+
+// Undo and redo arrows point the other way in an RTL admin UI
+:global(.apos-rtl .apos-admin-bar__context-button .apos-button__icon) {
+  transform: scaleX(-1);
+}
 </style>

@@ -64,12 +64,12 @@ export default {
   }
 
   :deep(.apos-context-menu__popup) {
-    right: 0;
+    inset-inline-end: 0;
     transform: translateX(10px);
   }
 }
 
 .apos-admin-user__avatar {
-  margin-right: 8px;
+  margin-inline-end: 8px;
 }
 </style>
