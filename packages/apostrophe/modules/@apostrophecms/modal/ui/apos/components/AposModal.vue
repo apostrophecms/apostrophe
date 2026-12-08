@@ -421,7 +421,7 @@ function hasSlot(slotName) {
 }
 
 const classes = computed(() => {
-  const directionClass = store.getAdminDirectionClass();
+  const directionClass = store.getAdminChromeDirectionClass();
   const classes = [ 'apos-modal' ];
   classes.push(`apos-modal--${props.modal.type}`);
   if (props.modal.type === 'slide') {
@@ -737,13 +737,11 @@ defineExpose({
     }
 
     .apos-modal--origin-right & {
-      right: 0;
-      left: auto;
+      inset-inline: auto 0;
     }
 
     .apos-modal--origin-left & {
-      right: auto;
-      left: 0;
+      inset-inline: 0 auto;
     }
 
     &.apos-modal__inner--two-thirds {
@@ -786,6 +784,18 @@ defineExpose({
     }
   }
 
+  // A slide modal comes from its own side, so in an RTL admin UI, where the
+  // side of the `right` origin is the start side, it mirrors
+  :global(.apos-rtl .apos-modal__inner.slide-left-enter-from),
+  :global(.apos-rtl .apos-modal__inner.slide-left-leave-to) {
+    transform: translateX(-100%);
+  }
+
+  :global(.apos-rtl .apos-modal__inner.slide-right-enter-from),
+  :global(.apos-rtl .apos-modal__inner.slide-right-leave-to) {
+    transform: translateX(100%);
+  }
+
   .apos-modal--stacking-top .apos-modal__inner,
   .apos-modal--stacking-top .apos-modal__overlay {
     z-index: $z-index-window-top;
@@ -817,7 +827,7 @@ defineExpose({
     }
 
     .apos-modal__controls--secondary {
-      margin-right: 10px;
+      margin-inline-end: 10px;
     }
 
     :deep(.apos-modal__body) {
@@ -875,7 +885,7 @@ defineExpose({
       z-index: $z-index-base;
       position: absolute;
       top: 0;
-      left: 0;
+      inset-inline-start: 0;
       display: block;
       width: 100%;
       height: 0;
@@ -918,13 +928,12 @@ defineExpose({
   :deep(.apos-modal__controls--primary) {
     & > .apos-button__wrapper,
     & > .apos-context-menu {
-      margin-right: 7.5px;
-      margin-left: 7.5px;
+      margin-inline: 7.5px;
     }
   }
 
   .apos-modal__locale {
-    margin-right: $spacing-double;
+    margin-inline-end: $spacing-double;
   }
 
   .apos-modal__heading {
@@ -936,7 +945,7 @@ defineExpose({
   }
 
   .apos-modal__controls--secondary {
-    margin-right: 20px;
+    margin-inline-end: 20px;
   }
 
   .apos-modal__main--with-rails {

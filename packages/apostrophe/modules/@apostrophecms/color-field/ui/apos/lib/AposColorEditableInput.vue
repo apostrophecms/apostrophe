@@ -5,6 +5,7 @@
       v-model="val"
       :aria-labelledby="labelId"
       class="apos-color__input"
+      dir="ltr"
       @keydown="handleKeyDown"
       @input="update"
     >

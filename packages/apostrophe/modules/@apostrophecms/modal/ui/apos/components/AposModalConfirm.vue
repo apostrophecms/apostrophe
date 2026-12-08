@@ -269,14 +269,14 @@ export default {
 
 .apos-confirm__btn {
   & + & {
-    margin-left: $spacing-double;
+    margin-inline-start: $spacing-double;
   }
 }
 
 .apos-confirm__close-btn {
   position: absolute;
   top: 15px;
-  right: 15px;
+  inset-inline-end: 15px;
   cursor: pointer;
 }
 </style>

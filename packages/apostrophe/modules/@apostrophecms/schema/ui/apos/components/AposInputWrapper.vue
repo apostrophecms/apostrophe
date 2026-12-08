@@ -173,7 +173,7 @@ export default {
 
   > .apos-field__label {
     grid-row: 1;
-    padding-left: 20px;
+    padding-inline-start: 20px;
   }
 
   // The label's gap below it is in the cell too
@@ -189,7 +189,7 @@ export default {
 .apos-field__ai-mark {
   position: absolute;
   top: 1px;
-  left: 0;
+  inset-inline-start: 0;
 }
 
 .apos-field__ai-mark-enter-active,
@@ -289,7 +289,7 @@ export default {
 .apos-field__changed {
   position: relative;
   top: -2px;
-  margin-left: $spacing-half;
+  margin-inline-start: $spacing-half;
 }
 
 .apos-field__error {
@@ -306,7 +306,7 @@ export default {
 }
 
 .apos-field__tag {
-  margin-left: 5px;
+  margin-inline-start: 5px;
 }
 
 .apos-field__help-tooltip {
@@ -322,7 +322,7 @@ export default {
   .apos-field__info {
     --apos-field-label-gap: 0;
 
-    margin-right: 30px;
+    margin-inline-end: 30px;
   }
 
   .apos-field__info {
