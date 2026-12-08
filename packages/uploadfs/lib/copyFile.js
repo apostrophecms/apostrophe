@@ -22,7 +22,8 @@ const copy = module.exports = function(path1, path2, options, callback) {
   const sout = fs.createWriteStream(path2);
 
   sin.on('error', function(e) {
-    if (failed) {
+    // Once retrying, the retry reports the outcome
+    if (failed || retryingWithMkdirp) {
       return;
     }
     failed = true;
@@ -55,6 +56,8 @@ const copy = module.exports = function(path1, path2, options, callback) {
 
     if ((e.code === 'ENOENT') && ((!options.afterMkdirp) || (options.afterMkdirp <= 100))) {
       retryingWithMkdirp = true;
+      // The retry opens its own source stream
+      sin.destroy();
       return mkdirp(path.dirname(path2), function (e) {
         if (e) {
           if (failed) {
@@ -91,9 +94,14 @@ const copy = module.exports = function(path1, path2, options, callback) {
   sin.pipe(sout);
 
   function errorCleanup() {
-    // This will fail if we weren't able to write to
-    // path2 in the first place; don't get excited
-    fs.unlink(path2, function(e) { });
+    sin.destroy();
+    sout.destroy();
+    // Remove the partial copy once the stream has let go of it. This
+    // will fail if we weren't able to write to path2 in the first place;
+    // don't get excited
+    sout.once('close', function() {
+      fs.unlink(path2, function(e) { });
+    });
   }
 };
 
