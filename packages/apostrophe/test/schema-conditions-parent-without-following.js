@@ -399,3 +399,60 @@ describe('Schema - widget conditions do not read the containing document', funct
     assert.equal(inside.if.caption, true);
   });
 });
+
+describe('Schema - followingIgnore is deprecated', function() {
+
+  let apos;
+
+  this.timeout(t.timeout);
+
+  after(function() {
+    return t.destroy(apos);
+  });
+
+  before(async function() {
+    apos = await t.create({
+      root: module
+    });
+  });
+
+  function warningsFor(schema) {
+    const warnings = [];
+    const warnDev = apos.util.warnDev;
+    apos.util.warnDev = (...args) => warnings.push(args.join(' '));
+    try {
+      apos.schema.validate(schema, {
+        type: 'test',
+        subtype: `followingIgnore-${Math.random()}`
+      });
+    } finally {
+      apos.util.warnDev = warnDev;
+    }
+    return warnings;
+  }
+
+  it('warns when a field sets followingIgnore', function() {
+    const warnings = warningsFor([
+      {
+        name: 'summary',
+        type: 'string',
+        following: [ 'title', 'featured' ],
+        followingIgnore: [ 'featured' ]
+      }
+    ]);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /followingIgnore/);
+    assert.match(warnings[0], /deprecated/);
+  });
+
+  it('does not warn about following alone', function() {
+    const warnings = warningsFor([
+      {
+        name: 'summary',
+        type: 'string',
+        following: [ 'title' ]
+      }
+    ]);
+    assert.deepEqual(warnings, []);
+  });
+});

@@ -2040,6 +2040,14 @@ still output the value of this field with a regular template expression.`);
         ) {
           fail(`$or conditional must be an array of conditions. Current $or configuration: ${JSON.stringify(field.requiredIf.$or)}`);
         }
+        if (field.followingIgnore != null) {
+          self.apos.util.warnDev(format(stripIndents`
+            followingIgnore is deprecated and unnecessary. Conditions never need
+            "following": "if" and "requiredIf" read sibling fields directly and
+            parent fields with "<" paths. Remove followingIgnore, and remove the
+            "following" entries you only listed for conditions.
+          `));
+        }
         if (!field.editPermission && field.permission) {
           field.editPermission = field.permission;
         }
