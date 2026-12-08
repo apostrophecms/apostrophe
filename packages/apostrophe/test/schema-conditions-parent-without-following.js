@@ -456,3 +456,108 @@ describe('Schema - followingIgnore is deprecated', function() {
     assert.deepEqual(warnings, []);
   });
 });
+
+describe('Schema - the deprecated following + followingIgnore pattern still works', function() {
+
+  let apos;
+
+  this.timeout(t.timeout);
+
+  after(function() {
+    return t.destroy(apos);
+  });
+
+  before(async function() {
+    apos = await t.create({
+      root: module,
+      modules: {
+        'legacy-project': {
+          extend: '@apostrophecms/piece-type',
+          options: {
+            alias: 'legacyProject'
+          },
+          fields: {
+            add: {
+              projectType: {
+                type: 'string'
+              },
+              details: {
+                type: 'object',
+                fields: {
+                  add: {
+                    clientName: {
+                      type: 'string',
+                      required: true,
+                      following: [ '<projectType' ],
+                      followingIgnore: true,
+                      if: {
+                        '<projectType': 'client'
+                      }
+                    },
+                    billingCode: {
+                      type: 'string',
+                      following: [ '<projectType', '<title' ],
+                      followingIgnore: [ '<projectType' ],
+                      requiredIf: {
+                        '<projectType': 'client'
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    });
+  });
+
+  async function convert(projectType, details) {
+    const destination = apos.legacyProject.newInstance();
+    await apos.schema.convert(apos.task.getReq(), apos.legacyProject.schema, {
+      title: 'Project',
+      projectType,
+      details
+    }, destination);
+    return destination;
+  }
+
+  it('enforces the conditions', async function() {
+    await assert.rejects(
+      convert('client', {
+        clientName: '',
+        billingCode: ''
+      }),
+      errors => {
+        const [ error ] = errors;
+        assert.equal(error.path, 'details');
+        assert.deepEqual(
+          error.data.errors.map(({ path, name }) => `${path}:${name}`).sort(),
+          [ 'billingCode:required', 'clientName:required' ]
+        );
+        return true;
+      }
+    );
+  });
+
+  it('accepts the document when the conditions are not met or the fields are filled in', async function() {
+    await convert('internal', {
+      clientName: '',
+      billingCode: ''
+    });
+    await convert('client', {
+      clientName: 'Acme',
+      billingCode: 'acme'
+    });
+  });
+
+  it('keeps following and followingIgnore as written', function() {
+    const details = apos.legacyProject.schema.find(({ name }) => name === 'details');
+    const [ clientName, billingCode ] = details.schema;
+    assert.deepEqual(clientName.following, [ '<projectType' ]);
+    assert.equal(clientName.followingIgnore, true);
+    assert.deepEqual(billingCode.following, [ '<projectType', '<title' ]);
+    assert.deepEqual(billingCode.followingIgnore, [ '<projectType' ]);
+    assert.deepEqual(details.following, [ 'projectType', 'title' ]);
+  });
+});
