@@ -40,6 +40,9 @@ describe('Schema - if and requiredIf with < paths, without following', function(
                   }
                 ]
               },
+              billable: {
+                type: 'boolean'
+              },
               tasks: {
                 type: 'array',
                 fields: {
@@ -59,26 +62,15 @@ describe('Schema - if and requiredIf with < paths, without following', function(
                         ]
                       }
                     },
-                    // Follows on purpose, to copy the value, and also
-                    // reads it in a condition
-                    memo: {
+                    invoiceRef: {
                       type: 'string',
-                      following: [ '<projectType' ],
+                      required: true,
                       if: {
-                        '<projectType': 'client'
+                        $and: [
+                          { '<projectType': 'client' },
+                          { '<billable': true }
+                        ]
                       }
-                    }
-                  }
-                }
-              },
-              notes: {
-                type: 'array',
-                fields: {
-                  add: {
-                    // Follows on purpose, with no condition
-                    note: {
-                      type: 'string',
-                      following: '<projectType'
                     }
                   }
                 }
@@ -92,6 +84,13 @@ describe('Schema - if and requiredIf with < paths, without following', function(
                       required: true,
                       if: {
                         '<projectType': 'client'
+                      }
+                    },
+                    summary: {
+                      type: 'string',
+                      required: true,
+                      if: {
+                        '<tasks.length': { $gt: 1 }
                       }
                     },
                     contacts: {
@@ -113,6 +112,51 @@ describe('Schema - if and requiredIf with < paths, without following', function(
                           }
                         }
                       }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        // Fields that follow on purpose live in their own piece type: on the
+        // server, the `following` of every field at a level reaches every
+        // subschema of that level, so here they would pass `<projectType`
+        // to the conditions of `project` and hide a regression
+        'followed-project': {
+          extend: '@apostrophecms/piece-type',
+          options: {
+            alias: 'followedProject'
+          },
+          fields: {
+            add: {
+              projectType: {
+                type: 'string'
+              },
+              tasks: {
+                type: 'array',
+                fields: {
+                  add: {
+                    // Follows on purpose, to copy the value, and also
+                    // reads it in a condition
+                    memo: {
+                      type: 'string',
+                      following: [ '<projectType' ],
+                      if: {
+                        '<projectType': 'client'
+                      }
+                    }
+                  }
+                }
+              },
+              notes: {
+                type: 'array',
+                fields: {
+                  add: {
+                    // Follows on purpose, with no condition
+                    note: {
+                      type: 'string',
+                      following: '<projectType'
                     }
                   }
                 }
@@ -156,18 +200,22 @@ describe('Schema - if and requiredIf with < paths, without following', function(
     });
   }
 
-  function input(projectType, values = {}) {
+  function input(projectType, values = {}, {
+    billable = false,
+    taskCount = 1
+  } = {}) {
     return {
       title: 'Project',
       projectType,
-      tasks: [
-        {
-          hours: values.hours ?? null,
-          billingCode: values.billingCode || ''
-        }
-      ],
+      billable,
+      tasks: Array.from({ length: taskCount }, () => ({
+        hours: values.hours ?? null,
+        billingCode: values.billingCode || '',
+        invoiceRef: values.invoiceRef || ''
+      })),
       details: {
         clientName: values.clientName || '',
+        summary: values.summary || '',
         contacts: [
           {
             email: values.email || '',
@@ -207,21 +255,42 @@ describe('Schema - if and requiredIf with < paths, without following', function(
     }));
   });
 
+  it('reads a dotted path such as <tasks.length', async function() {
+    const errors = await refusal(input('internal', {}, { taskCount: 2 }));
+    assert.deepEqual(leafPaths(errors), [ 'details.summary:required' ]);
+    await convert(input('internal', { summary: 'Two tasks' }, { taskCount: 2 }));
+  });
+
+  it('reads < paths inside $and', async function() {
+    const errors = await refusal(input('client', {
+      hours: 5,
+      billingCode: 'B1',
+      clientName: 'Acme',
+      email: 'a@example.com',
+      phone: '555'
+    }, { billable: true }));
+    assert.deepEqual(leafPaths(errors), [ 'tasks.invoiceRef:required' ]);
+    // Only one of the two $and clauses holds
+    await convert(input('internal', {}, { billable: true }));
+  });
+
   it('passes the parent values to the containing field for the editor, not to the subfield', function() {
     const schema = apos.project.schema;
     const tasks = field(schema, 'tasks');
     const details = field(schema, 'details');
     const contacts = field(details.schema, 'contacts');
     // The containing fields receive the values the conditions read, once
-    assert.deepEqual(tasks.following, [ 'projectType' ]);
-    assert.deepEqual(details.following, [ 'projectType' ]);
+    assert.deepEqual(tasks.following, [ 'projectType', 'billable' ]);
+    assert.deepEqual(details.following, [ 'projectType', 'tasks' ]);
     assert.deepEqual(contacts.following, [ '<projectType' ]);
     // The subfields that only have conditions follow nothing, so they copy
     // nothing
     for (const subfield of [
       field(tasks.schema, 'hours'),
       field(tasks.schema, 'billingCode'),
+      field(tasks.schema, 'invoiceRef'),
       field(details.schema, 'clientName'),
+      field(details.schema, 'summary'),
       ...contacts.schema
     ]) {
       assert.equal(subfield.following, undefined, subfield.name);
@@ -229,11 +298,12 @@ describe('Schema - if and requiredIf with < paths, without following', function(
   });
 
   it('leaves the following of a subfield that follows on purpose as written', function() {
-    const schema = apos.project.schema;
+    const schema = apos.followedProject.schema;
     const tasks = field(schema, 'tasks');
     const notes = field(schema, 'notes');
     assert.deepEqual(field(tasks.schema, 'memo').following, [ '<projectType' ]);
     assert.equal(field(notes.schema, 'note').following, '<projectType');
+    assert.deepEqual(tasks.following, [ 'projectType' ]);
     assert.deepEqual(notes.following, [ 'projectType' ]);
   });
 });
