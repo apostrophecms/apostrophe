@@ -4,103 +4,92 @@
     data-apos-test="assistant-request"
     :data-apos-status="request.status"
   >
-    <!-- Where the message sits when not pinned: the thread reads it to
-      tell a pinned message apart -->
     <div
-      class="apos-assistant-request__sentinel"
-      aria-hidden="true"
-    />
-    <div
-      class="apos-assistant-request__pin"
-      data-apos-test="assistant-request-pin"
+      class="apos-assistant-request__message"
+      :class="{ 'apos-assistant-request__message--finished': finished }"
+      data-apos-test="assistant-request-message"
     >
-      <div
-        class="apos-assistant-request__message"
-        :class="{ 'apos-assistant-request__message--finished': finished }"
-        data-apos-test="assistant-request-message"
+      <AposAssistantFiles
+        v-if="sentFiles.length"
+        class="apos-assistant-request__files"
+        :files="sentFiles"
+      />
+      <ul
+        v-if="request.chips?.length"
+        class="apos-assistant-request__chips"
+        :aria-label="$t('aposAssistant:assistantSentAbout')"
+        data-apos-test="assistant-request-chips"
       >
-        <AposAssistantFiles
-          v-if="sentFiles.length"
-          class="apos-assistant-request__files"
-          :files="sentFiles"
-        />
-        <ul
-          v-if="request.chips?.length"
-          class="apos-assistant-request__chips"
-          :aria-label="$t('aposAssistant:assistantSentAbout')"
-          data-apos-test="assistant-request-chips"
+        <li
+          v-for="(chip, index) in request.chips"
+          :key="index"
         >
-          <li
-            v-for="(chip, index) in request.chips"
-            :key="index"
-          >
-            <AposAssistantChip
-              :title="$t(chip.label)"
-              :kind="chip.kind"
-            />
-          </li>
-        </ul>
-        <AposAssistantMessage
-          class="apos-assistant-request__text"
-          :text="request.message"
-          :mentions="request.pending ? null : (request.mentions || [])"
-        />
-        <button
-          v-if="running"
-          type="button"
-          class="apos-assistant-request__stop"
-          :aria-label="$t('aposAssistant:assistantStop')"
-          :title="$t('aposAssistant:assistantStop')"
-          :aria-disabled="stopping ? 'true' : null"
-          data-apos-test="assistant-request-stop"
-          @click="stop"
-        >
-          <AposIndicator
-            icon="stop-icon"
-            :icon-size="12"
+          <AposAssistantChip
+            :title="$t(chip.label)"
+            :kind="chip.kind"
           />
-        </button>
-        <button
-          v-if="finished"
-          type="button"
-          class="apos-assistant-request__continue"
-          :aria-label="continueLabel"
-          :title="continueLabel"
-          :aria-disabled="revertBlocked ? 'true' : null"
-          data-apos-test="assistant-request-continue"
-          @click="continueInNewChat"
+        </li>
+      </ul>
+      <AposAssistantMessage
+        class="apos-assistant-request__text"
+        :text="request.message"
+        :mentions="request.pending ? null : (request.mentions || [])"
+      />
+      <button
+        v-if="running"
+        type="button"
+        class="apos-assistant-request__stop"
+        :aria-label="$t('aposAssistant:assistantStop')"
+        :title="$t('aposAssistant:assistantStop')"
+        :aria-disabled="stopping ? 'true' : null"
+        data-apos-test="assistant-request-stop"
+        @click="stop"
+      >
+        <AposIndicator
+          icon="stop-icon"
+          :icon-size="12"
+        />
+      </button>
+      <button
+        v-if="finished"
+        type="button"
+        class="apos-assistant-request__continue"
+        :aria-label="continueLabel"
+        :title="continueLabel"
+        :aria-disabled="revertBlocked ? 'true' : null"
+        data-apos-test="assistant-request-continue"
+        @click="continueInNewChat"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="currentColor"
+          aria-hidden="true"
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="currentColor"
-            aria-hidden="true"
-          >
-            <path d="M20 2H4C2.9 2 2 2.9 2 4V22L6 18H20C21.1 18 22 17.1 22 16V4C22 2.9 21.1 2 20 2M20 16H5.2L4 17.2V4H20V16M8 9V11H12.5L10.7 12.8L12 14L16 10L12 6L10.8 7.2L12.5 9H8Z" />
-          </svg>
-        </button>
-        <button
-          v-if="finished"
-          ref="revertButton"
-          type="button"
-          class="apos-assistant-request__revert"
-          :aria-label="revertLabel"
-          :title="revertLabel"
-          :aria-disabled="revertBlocked ? 'true' : null"
-          :aria-busy="checking ? 'true' : null"
-          data-apos-test="assistant-request-revert"
-          @click="startRevert"
+          <path d="M20 2H4C2.9 2 2 2.9 2 4V22L6 18H20C21.1 18 22 17.1 22 16V4C22 2.9 21.1 2 20 2M20 16H5.2L4 17.2V4H20V16M8 9V11H12.5L10.7 12.8L12 14L16 10L12 6L10.8 7.2L12.5 9H8Z" />
+        </svg>
+      </button>
+      <button
+        v-if="finished"
+        ref="revertButton"
+        type="button"
+        class="apos-assistant-request__revert"
+        :aria-label="revertLabel"
+        :title="revertLabel"
+        :aria-disabled="revertBlocked ? 'true' : null"
+        :aria-busy="checking ? 'true' : null"
+        data-apos-test="assistant-request-revert"
+        @click="startRevert"
+      >
+        <AposAssistantThinking v-if="checking" />
+        <svg
+          v-else
+          viewBox="0 0 24 24"
+          fill="currentColor"
+          aria-hidden="true"
         >
-          <AposAssistantThinking v-if="checking" />
-          <svg
-            v-else
-            viewBox="0 0 24 24"
-            fill="currentColor"
-            aria-hidden="true"
-          >
-            <path d="M20 13.5C20 17.09 17.09 20 13.5 20H6V18H13.5C16 18 18 16 18 13.5S16 9 13.5 9H7.83L10.91 12.09L9.5 13.5L4 8L9.5 2.5L10.92 3.91L7.83 7H13.5C17.09 7 20 9.91 20 13.5Z" />
-          </svg>
-        </button>
-      </div>
+          <path d="M20 13.5C20 17.09 17.09 20 13.5 20H6V18H13.5C16 18 18 16 18 13.5S16 9 13.5 9H7.83L10.91 12.09L9.5 13.5L4 8L9.5 2.5L10.92 3.91L7.83 7H13.5C17.09 7 20 9.91 20 13.5Z" />
+        </svg>
+      </button>
     </div>
     <p
       v-if="retried"
@@ -354,8 +343,7 @@ import {
 } from '../lib/revert.js';
 
 // One message and what came of it: the request that runs it, or the
-// latest retry when it failed before. The message stays pinned at the top
-// of the thread until the next one takes its place
+// latest retry when it failed before
 const props = defineProps({
   // The request shown: the latest of the message's retries
   request: {
@@ -980,51 +968,6 @@ function getOpenAsk(kind) {
     flex-direction: column;
     gap: 10px;
     min-width: 0;
-  }
-
-  .apos-assistant-request__sentinel {
-    visibility: hidden;
-    flex: 0 0 auto;
-    height: 1px;
-    margin-bottom: -10px;
-    pointer-events: none;
-  }
-
-  // Pinned to the top of the thread until the next message's pin pushes
-  // it out. Once pinned it masks the thread's padding above it and a few
-  // pixels below, so the text scrolling under it never shows around it
-  .apos-assistant-request__pin {
-    z-index: $z-index-default;
-    position: sticky;
-    top: 0;
-    margin-inline: -20px;
-    padding: 8px 20px 0;
-    background-color: var(--a-background-primary);
-    isolation: isolate;
-
-    &[data-stuck='true'] {
-      box-shadow: 0 -56px 0 0 var(--a-background-primary);
-    }
-
-    &[data-stuck='true']::before,
-    &[data-stuck='true']::after {
-      content: '';
-      position: absolute;
-      right: 0;
-      left: 0;
-      background-color: var(--a-background-primary);
-      pointer-events: none;
-    }
-
-    &[data-stuck='true']::before {
-      bottom: 100%;
-      height: 56px;
-    }
-
-    &[data-stuck='true']::after {
-      top: 100%;
-      height: 4px;
-    }
   }
 
   .apos-assistant-request__message {
