@@ -307,3 +307,95 @@ describe('Schema - if and requiredIf with < paths, without following', function(
     assert.deepEqual(notes.following, [ 'projectType' ]);
   });
 });
+
+describe('Schema - widget conditions do not read the containing document', function() {
+
+  let apos;
+  let getConditionalFields;
+
+  this.timeout(t.timeout);
+
+  after(function() {
+    return t.destroy(apos);
+  });
+
+  before(async function() {
+    ({ getConditionalFields } = await import('../modules/@apostrophecms/schema/ui/apos/lib/conditionalFields.js'));
+    apos = await t.create({
+      root: module,
+      modules: {
+        'outside-condition-widget': {
+          extend: '@apostrophecms/widget-type',
+          fields: {
+            add: {
+              kind: {
+                type: 'string'
+              },
+              teaser: {
+                type: 'string',
+                if: {
+                  '<title': 'Project'
+                }
+              },
+              rows: {
+                type: 'array',
+                fields: {
+                  add: {
+                    // Reads the widget's own field
+                    label: {
+                      type: 'string',
+                      requiredIf: {
+                        '<kind': 'list'
+                      }
+                    },
+                    // Climbs out of the widget
+                    caption: {
+                      type: 'string',
+                      if: {
+                        $or: [
+                          { '<<deepArr.obj.objField': 'widget' },
+                          { '<kind': 'gallery' }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    });
+  });
+
+  function field(schema, name) {
+    return schema.find(field => field.name === name);
+  }
+
+  it('marks the condition keys that climb out of the widget', function() {
+    const schema = apos.modules['outside-condition-widget'].schema;
+    const rows = field(schema, 'rows');
+    assert.deepEqual(field(schema, 'teaser').conditionKeysOutsideWidget, [ '<title' ]);
+    assert.equal(field(rows.schema, 'label').conditionKeysOutsideWidget, undefined);
+    assert.deepEqual(
+      field(rows.schema, 'caption').conditionKeysOutsideWidget,
+      [ '<<deepArr' ]
+    );
+  });
+
+  it('evaluates those keys in the editor as having no value, as the server does', function() {
+    const schema = apos.modules['outside-condition-widget'].schema;
+    const rows = field(schema, 'rows');
+    // Values the editor would have received from the area's `following`
+    const top = getConditionalFields(schema, { '<title': 'Project' }, {});
+    assert.equal(top.if.teaser, false);
+    const outside = getConditionalFields(rows.schema, {
+      '<kind': 'list',
+      '<<deepArr': { obj: { objField: 'widget' } }
+    }, {});
+    assert.equal(outside.requiredIf.label, true);
+    assert.equal(outside.if.caption, false);
+    const inside = getConditionalFields(rows.schema, { '<kind': 'gallery' }, {});
+    assert.equal(inside.if.caption, true);
+  });
+});

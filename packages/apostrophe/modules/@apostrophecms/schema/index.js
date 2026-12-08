@@ -2856,7 +2856,44 @@ still output the value of this field with a regular template expression.`);
             type: 'widget type shadow fields',
             subtype: type
           });
+          self.markConditionKeysOutsideWidget(manager.schema, type);
         });
+      },
+
+      // Widgets are independent of the document that contains them, so that
+      // they can be copied and pasted into any document that allows their
+      // type. The server never gives their conditions a value from outside
+      // the widget. Record the `<` condition keys that climb out of the
+      // widget as `conditionKeysOutsideWidget`, so that the editor leaves
+      // them without a value too.
+      markConditionKeysOutsideWidget(schema, type, depth = 0) {
+        for (const field of schema) {
+          const outside = new Set();
+          for (const conditions of [ field.if, field.requiredIf ]) {
+            forEachConditionKey(conditions, key => {
+              if (self.isExternalCondition(key)) {
+                return;
+              }
+              const climb = key.match(/^<*/)[0].length;
+              if (climb > depth) {
+                outside.add(key.split('.')[0]);
+              }
+            });
+          }
+          if (outside.size) {
+            field.conditionKeysOutsideWidget = [ ...outside ];
+            self.apos.util.warnDev(stripIndents`
+              widget type ${type}, field "${field.name}":
+
+              Conditions in a widget can't read fields outside the widget,
+              so these are treated as having no value:
+              ${field.conditionKeysOutsideWidget.join(', ')}
+            `);
+          }
+          if ([ 'array', 'object' ].includes(field.type)) {
+            self.markConditionKeysOutsideWidget(field.schema || [], type, depth + 1);
+          }
+        }
       },
 
       // A relationship field such as `_author` gets slug query builders
