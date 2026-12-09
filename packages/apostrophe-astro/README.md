@@ -142,12 +142,13 @@ information from ApostropheCMS without your permission.
 
 ### Cross-site form submissions
 
-Astro refuses cross-site form submissions to on-demand routes (`security.checkOrigin`). That check would also refuse the
-requests AI tools such as ChatGPT and Cursor send when they connect to Apostrophe's MCP server: OAuth requires their
-token requests to be form posts, and they come from another origin, or from a server with none. Astro can't leave out
-a single route, so in SSR mode this integration turns Astro's check off and runs the same check itself, first, for
-every on-demand route, Astro Actions included, except Apostrophe's OAuth `token`, `revoke` and `register` endpoints.
-Those endpoints take no identity from a session or a cookie, so a cross-site request has nothing to borrow.
+Astro refuses cross-site form submissions to on-demand routes (`security.checkOrigin`); Astro 5 and 6 also refuse ones
+with no `Origin`. That check would also refuse the requests AI tools such as ChatGPT and Cursor send when they connect
+to Apostrophe's MCP server: OAuth requires their token requests to be form posts, and they come from another origin, or
+from a server with none. Astro can't leave out a single route, so in SSR mode this integration turns Astro's check off
+and runs the same check itself, first, for every on-demand route, Astro Actions included, except Apostrophe's OAuth
+`token`, `revoke` and `register` endpoints. Those endpoints take no identity from a session or a cookie, so a
+cross-site request has nothing to borrow.
 
 The check follows Astro 7's rules on every Astro version: `Sec-Fetch-Site` decides when the browser sends it, then
 `Origin` must be the site's own, and a request with neither header passes, since no browser sent it.
