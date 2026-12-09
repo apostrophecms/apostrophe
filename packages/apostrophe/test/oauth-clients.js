@@ -11,7 +11,8 @@ const {
 
 const REGISTER = `${ACTION}/register`;
 const DOCUMENT_URL = 'https://client.example.com/oauth/client.json';
-const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 
 function register(apos, body, headers = {}) {
   return fetch(getUrl(apos, REGISTER), {
@@ -413,10 +414,23 @@ describe('OAuth: clients', function () {
       })).json();
     }
 
-    it('keeps a client nobody approves for a day', async function () {
+    it('keeps a client nobody approves for an hour', async function () {
       const client = await registerTool();
       const record = await getRecord(client.client_id);
-      assert.equal(record.expiresAt - record.createdAt, DAY);
+      assert.equal(record.expiresAt - record.createdAt, HOUR);
+    });
+
+    it('keeps a client nobody approves for unapprovedClientLifetime', async function () {
+      const oauth = apos.modules['@apostrophecms/oauth'];
+      const { unapprovedClientLifetime } = oauth.options;
+      try {
+        oauth.options.unapprovedClientLifetime = 15 * 60;
+        const client = await registerTool();
+        const record = await getRecord(client.client_id);
+        assert.equal(record.expiresAt - record.createdAt, 15 * 60 * 1000);
+      } finally {
+        oauth.options.unapprovedClientLifetime = unapprovedClientLifetime;
+      }
     });
 
     it('keeps an approved client as long as its connection', async function () {

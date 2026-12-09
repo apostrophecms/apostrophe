@@ -46,8 +46,9 @@ module.exports = {
     // Anyone may register, so this keeps a script from filling the clients
     // collection. The address is `req.ip`, an IPv6 one counted by its /64:
     // behind a proxy, set the express module's `trustProxy` option, or
-    // every client shares the proxy's address and its allowance. `false`
-    // turns the limit off
+    // every client shares the proxy's address and its allowance. Raise it
+    // for a site whose many users share one address, such as a large office
+    // behind one router. `false` turns the limit off
     registrationThrottle: {
       allowedRegistrations: 20,
       perMinutes: 60
@@ -62,10 +63,15 @@ module.exports = {
       allowedFetches: 20,
       perMinutes: 60
     },
+    // In seconds. How long a registered client (DCR) is kept while no user
+    // has approved it. A tool registers just before it sends the user to
+    // log in and approve, so this only needs to cover logging in
+    unapprovedClientLifetime: 60 * 60,
     // How many registered clients (DCR) may wait for a user's approval at
-    // once. Past it, registering is refused until some expire, a day after
-    // registering. Far above normal use: it only stops registrations from
-    // many addresses filling the clients collection. `false` turns it off
+    // once. Past it, registering is refused until some expire,
+    // `unapprovedClientLifetime` after registering. Far above normal use: it
+    // only stops registrations from many addresses filling the clients
+    // collection. `false` turns it off
     maxUnapprovedClients: 10000
   },
   init(self) {
@@ -305,7 +311,7 @@ module.exports = {
         if (typeof clientMetadataDocuments !== 'boolean') {
           throw new Error('The "@apostrophecms/oauth" module\'s clientMetadataDocuments option must be a boolean.');
         }
-        for (const name of [ 'accessTokenLifetime', 'connectionLifetime' ]) {
+        for (const name of [ 'accessTokenLifetime', 'connectionLifetime', 'unapprovedClientLifetime' ]) {
           const value = self.options[name];
           if (!Number.isInteger(value) || (value <= 0)) {
             throw new Error(`The "@apostrophecms/oauth" module's ${name} option must be a whole number of seconds, greater than 0.`);

@@ -17,10 +17,11 @@
 // `expiresAt`, and the TTL index removes it then:
 //
 // - A CIMD document when its cache expires.
-// - A DCR client a day after it registers, unless a user approves it. Anyone
-//   may register, so a client nobody approves mustn't stay. Each approval
-//   moves its `expiresAt` to the end of the connection it starts, never
-//   earlier, so the client lasts as long as its longest connection.
+// - A DCR client `unapprovedClientLifetime` (an hour by default) after it
+//   registers, unless a user approves it. Anyone may register, so a client
+//   nobody approves mustn't stay. Each approval moves its `expiresAt` to
+//   the end of the connection it starts, never earlier, so the client lasts
+//   as long as its longest connection.
 //
 // The register endpoint is also limited per address (see
 // `checkRegistrationRate`), and refuses new clients while too many wait for
@@ -33,8 +34,6 @@ const ipaddr = require('ipaddr.js');
 const MAX_REDIRECT_URIS = 10;
 const MAX_URL_LENGTH = 2000;
 const MAX_TEXT_LENGTH = 200;
-// How long a DCR client nobody has approved is kept
-const UNAPPROVED_LIFETIME_MS = 24 * 60 * 60 * 1000;
 // How often each process logs that the cap on unapproved clients was
 // reached, while it stays reached
 const CAP_WARNING_INTERVAL_MS = 60 * 1000;
@@ -96,7 +95,8 @@ module.exports = (self) => {
     // there so that registering from many addresses, past
     // `checkRegistrationRate`, still can't fill the clients collection.
     // While it's reached, tools already approved keep working; only new
-    // registrations wait, at most a day, for unapproved clients to expire.
+    // registrations wait, at most `unapprovedClientLifetime`, for unapproved
+    // clients to expire.
     // Requests registering at the same moment may each pass the check, so
     // the cap can be passed by a few
     async checkUnapprovedClients(req) {
@@ -202,12 +202,13 @@ module.exports = (self) => {
       const metadata = self.validateClientMetadata(input);
       const clientId = crypto.randomBytes(24).toString('base64url');
       const createdAt = new Date();
+      const lifetimeMs = self.options.unapprovedClientLifetime * 1000;
       await self.clients.insertOne({
         _id: clientId,
         source: 'dcr',
         metadata,
         createdAt,
-        expiresAt: new Date(createdAt.getTime() + UNAPPROVED_LIFETIME_MS)
+        expiresAt: new Date(createdAt.getTime() + lifetimeMs)
       });
       return {
         client_id: clientId,
