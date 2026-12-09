@@ -592,6 +592,11 @@ export default {
         }
         window.sessionStorage.setItem('aposStateChange', Date.now());
         window.sessionStorage.setItem('aposStateChangeSeen', '{}');
+        // Published mode ends edit mode, and another locale is another
+        // document, which edit mode locks below
+        if ((mode === 'published') || (locale !== apos.i18n.locale)) {
+          await this.unlock();
+        }
         if (mode === 'published') {
           this.editMode = false;
         }
@@ -1010,6 +1015,10 @@ export default {
           this.lockNotAvailable();
           return;
         }
+      } else {
+        // Preview frees the page for other tabs, users and AI tools at once,
+        // not when the lock expires
+        await this.unlock();
       }
       if (this.draftMode !== 'draft') {
         // Entering edit mode implies entering draft mode and
