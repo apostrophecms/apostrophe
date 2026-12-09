@@ -2405,12 +2405,32 @@ components:
           example: fr
         contextDocId:
           type: string
-          description: Optional document ID for the path
+          description: |
+            Optional. ID of the document to find in the target locale.
+            Without it, or if the document has no URL there, the response
+            points to the target locale's home page.
           example: cloydg3ka0005qcls5vmg8sb9
         clipboard:
           type: string
-          description: Optional clipboard content for cross-domain situations
-          example: exampleClipboardContent
+          description: |
+            Optional. The serialized widget clipboard, carried to the target
+            locale when it is on a different hostname, so copied widgets can
+            be pasted there. The admin bar sends the browser's stored widget
+            clipboard unchanged.
+
+            It is a JSON string `{ id, widget, widgets }`:
+
+            - `widgets`: an array of one or more copied widgets
+            - `widget`: the first entry of `widgets`, kept for older readers
+            - `id`: identifies this copy
+
+            Clipboards saved by releases before multiple widget selection
+            have no `widgets` property and are still accepted.
+
+            The server only checks that the value is a string. Widgets are
+            validated when they are pasted. Ignored when the target locale
+            is on the same hostname.
+          example: '{"id":"cm3x8k2pq0001qcls7h4n2b6d","widget":{"_id":"cm3x8j9ab0002qcls3f5k1m8z","metaType":"widget","type":"@apostrophecms/rich-text","content":"<p>Welcome to our new site.</p>"},"widgets":[{"_id":"cm3x8j9ab0002qcls3f5k1m8z","metaType":"widget","type":"@apostrophecms/rich-text","content":"<p>Welcome to our new site.</p>"},{"_id":"cm3x8j9ab0003qcls9d2w4r7t","metaType":"widget","type":"@apostrophecms/rich-text","content":"<p>Read the latest news below.</p>"}]}'
       title: LocaleRequest
     PageLocaleResult:
       type: object
@@ -11427,28 +11447,6 @@ paths:
       description: |
         Returns the path to a locale home-page or optional document and makes the clipboard 
         available in the given locale. Used for cross-locale navigation.
-      parameters:
-        - name: contextDocId
-          in: query
-          description: Optional document ID for the path, defaults to locale home-page
-          required: false
-          schema:
-            type: string
-            example: "cloydg3ka0005qcls5vmg8sb9"
-        - name: locale
-          in: query
-          description: Required. The locale for the desired path
-          required: true
-          schema:
-            type: string
-            example: "fr"
-        - name: clipboard
-          in: query
-          description: Optional clipboard content for cross-domain situations
-          required: false
-          schema:
-            type: string
-            example: "exampleClipboardContent"
       requestBody:
         required: true
         content:
@@ -11466,11 +11464,11 @@ paths:
                   locale: "fr"
                   contextDocId: "cloydg3ka0005qcls5vmg8sb9"
               with_clipboard:
-                summary: Cross-domain switch with clipboard
+                summary: Cross-domain switch carrying two copied widgets
                 value:
                   locale: "fr"
                   contextDocId: "cloydg3ka0005qcls5vmg8sb9"
-                  clipboard: "exampleClipboardContent"
+                  clipboard: '{"id":"cm3x8k2pq0001qcls7h4n2b6d","widget":{"_id":"cm3x8j9ab0002qcls3f5k1m8z","metaType":"widget","type":"@apostrophecms/rich-text","content":"<p>Welcome to our new site.</p>"},"widgets":[{"_id":"cm3x8j9ab0002qcls3f5k1m8z","metaType":"widget","type":"@apostrophecms/rich-text","content":"<p>Welcome to our new site.</p>"},{"_id":"cm3x8j9ab0003qcls9d2w4r7t","metaType":"widget","type":"@apostrophecms/rich-text","content":"<p>Read the latest news below.</p>"}]}'
       operationId: I18nLocalePost
       responses:
         '200':
