@@ -39,10 +39,13 @@ const UNAPPROVED_LIFETIME_MS = 24 * 60 * 60 * 1000;
 // reached, while it stays reached
 const CAP_WARNING_INTERVAL_MS = 60 * 1000;
 const GRANT_TYPES = [ 'authorization_code', 'refresh_token' ];
-// Never valid as a redirect: they run or show content instead of reaching
-// the client
+// Never valid as a redirect: a URL of these runs or shows content, or
+// starts a call or a message, instead of reaching the client. What a browser
+// does with them is fixed, so they can be listed; any other scheme is a
+// desktop app's own
 const REFUSED_SCHEMES = [
-  'javascript:', 'data:', 'vbscript:', 'file:', 'blob:', 'about:', 'ws:', 'wss:', 'ftp:'
+  'javascript:', 'data:', 'vbscript:', 'file:', 'blob:', 'about:', 'ws:', 'wss:', 'ftp:',
+  'mailto:', 'tel:', 'sms:', 'intent:', 'view-source:'
 ];
 // RFC 8252 section 7.3. `localhost` isn't recommended there, but CLI
 // clients use it
@@ -291,7 +294,13 @@ module.exports = (self) => {
       for (const uri of redirectUris) {
         self.validateRedirectUri(uri);
       }
-      if (authMethod !== 'none') {
+      // A client may prefer another method but also list `none` among the
+      // ones it supports (ChatGPT prefers private_key_jwt). This server
+      // advertises only `none`, so such a client authenticates as public
+      const supportedMethods = input.token_endpoint_auth_methods_supported;
+      const canBePublic = (authMethod === 'none') ||
+        (Array.isArray(supportedMethods) && supportedMethods.includes('none'));
+      if (!canBePublic) {
         throw self.oauthError('invalid_client_metadata', 'Only public clients are supported: token_endpoint_auth_method must be "none".');
       }
       if (input.client_secret != null) {
@@ -352,7 +361,9 @@ module.exports = (self) => {
     // - https
     // - http on a loopback host, for CLI clients (RFC 8252 section 7.3)
     // - a private-use scheme, for desktop apps (`cursor://...`, RFC 8252
-    //   section 7.1), except schemes that run or show content
+    //   section 7.1), except schemes that run or show content. Another app
+    //   on the user's computer may claim a scheme, but the code it would
+    //   get is useless without the client's PKCE verifier
     //
     // and never has a fragment or credentials (RFC 6749 section 3.1.2)
     validateRedirectUri(uri) {

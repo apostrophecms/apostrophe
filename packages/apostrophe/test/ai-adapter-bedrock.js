@@ -498,7 +498,7 @@ describe('AI adapter: bedrock', function() {
         image: false
       });
       // The image models are in the vendor catalog, but not served
-      assert(vendor.models['gpt-image-2']);
+      assert(vendor.models['gpt-image-2.6-sunburst']);
       assert.deepEqual(Object.keys(definition.models), [
         'gpt-6-luna', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-5.6-terra'
       ]);

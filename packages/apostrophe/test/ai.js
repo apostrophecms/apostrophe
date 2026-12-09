@@ -584,6 +584,75 @@ describe('AI engine', function() {
       );
     });
 
+    it('gives an aliased entry of a dialect adapter only the dialect', async function() {
+      process.env.APOS_FAKE_KEY = 'env-key';
+      let dialectApos;
+      try {
+        dialectApos = await t.create({
+          root: module,
+          modules: {
+            'fake-adapters': {
+              init(self) {
+                self.apos.ai.addAdapter(fakeAdapter('fake', {
+                  envKey: 'APOS_FAKE_KEY'
+                }));
+                self.apos.ai.addAdapter(fakeAdapter('lingo', {
+                  envKey: 'APOS_FAKE_KEY',
+                  describes: 'dialect'
+                }));
+              }
+            },
+            '@apostrophecms/ai': {
+              options: {
+                provider: 'lingo',
+                providers: {
+                  lingo: {},
+                  // Another service speaking the dialect
+                  spoken: {
+                    adapter: 'lingo',
+                    apiKey: 'k-spoken',
+                    models: {
+                      'spoken-small': { maxOutputTokens: 4000 }
+                    },
+                    effort: {
+                      medium: { model: 'spoken-small' }
+                    }
+                  },
+                  // The same service under another name
+                  region: {
+                    adapter: 'fake'
+                  }
+                }
+              }
+            }
+          }
+        });
+        const {
+          lingo, spoken, region
+        } = dialectApos.ai.providers;
+        assert.equal(lingo.adapter.apiKey, 'env-key');
+        assert.deepEqual(Object.keys(lingo.models), [
+          'lingo-small', 'lingo-medium', 'lingo-large'
+        ]);
+        assert.equal(lingo.effort.medium.model, 'lingo-medium');
+
+        assert.equal(spoken.adapter.apiKey, 'k-spoken');
+        assert.deepEqual(Object.keys(spoken.models), [ 'spoken-small' ]);
+        assert.deepEqual(spoken.effort, {
+          medium: { model: 'spoken-small' }
+        });
+        assert.equal(spoken.capabilities.tools, true);
+
+        assert.equal(region.adapter.apiKey, 'env-key');
+        assert.deepEqual(Object.keys(region.models), [
+          'fake-small', 'fake-medium', 'fake-large'
+        ]);
+      } finally {
+        delete process.env.APOS_FAKE_KEY;
+        await t.destroy(dialectApos);
+      }
+    });
+
     it('skips adapter validate() under APOS_AI_MOCK', async function() {
       process.env.APOS_AI_MOCK = '1';
       let mockApos;
@@ -695,6 +764,15 @@ describe('AI engine', function() {
           providers: { noval: { apiKey: 'k' } }
         }, /@apostrophecms\/ai: adapter "noval" does not implement validate\(\)/,
         (apos) => apos.ai.addAdapter({ name: 'noval' }));
+      });
+
+      it('fails on an unknown "describes" value', async function() {
+        await failsToActivate({
+          providers: { fake: { apiKey: 'k' } }
+        }, /@apostrophecms\/ai: adapter "fake" "describes" must be one of: service, dialect/,
+        (apos) => apos.ai.addAdapter(fakeAdapter('fake', {
+          describes: 'dialet'
+        })));
       });
 
       it('fails on an entry key the adapter does not declare', async function() {

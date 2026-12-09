@@ -129,10 +129,42 @@ describe('MCP: module and transport', function () {
       assert.equal(response.status, 405);
     });
 
-    it('refuses a browser Origin it does not allow', async function () {
-      const response = await post(apos, { origin: 'https://evil.example' });
-      assert.equal(response.status, 403);
+    it('refuses a browser Origin it does not allow, and logs why', async function () {
+      const warnings = await captureWarnings(async () => {
+        const response = await post(apos, { origin: 'https://evil.example' });
+        assert.equal(response.status, 403);
+      });
+      assert.equal(warnings.length, 1);
+      assert.equal(warnings[0].type, 'mcp-origin-refused');
+      assert.equal(warnings[0].data.origin, 'https://evil.example');
     });
+
+    it('logs a refused token, but not a request with none', async function () {
+      const warnings = await captureWarnings(async () => {
+        assert.equal((await post(apos, { authorization: 'Bearer not-a-real-token' })).status, 401);
+        assert.equal((await post(apos, { authorization: null })).status, 401);
+      });
+      assert.equal(warnings.length, 1);
+      assert.equal(warnings[0].type, 'mcp-token-refused');
+    });
+
+    // The MCP module's warnings while `fn` runs
+    async function captureWarnings(fn) {
+      const mcp = apos.modules['@apostrophecms/mcp'];
+      const logWarn = mcp.logWarn;
+      const warnings = [];
+      mcp.logWarn = (req, type, message, data) => warnings.push({
+        type,
+        message,
+        data
+      });
+      try {
+        await fn();
+      } finally {
+        mcp.logWarn = logWarn;
+      }
+      return warnings;
+    }
 
     it('accepts an allowed browser Origin', async function () {
       const response = await post(apos, { origin: 'http://localhost:3000' });
@@ -143,23 +175,26 @@ describe('MCP: module and transport', function () {
   describe('options', function () {
     it('refuses options of the wrong shape at startup', async function () {
       const cases = [
-        [ { publish: 'yes' }, /publish option must be a boolean/ ],
-        [ { allowedOrigins: 'example.com' }, /allowedOrigins option must be an array/ ],
-        [ { allowedOrigins: [ '' ] }, /allowedOrigins option must be an array/ ]
+        [ {}, { publishMcp: 'yes' }, /harness" module's publishMcp option must be a boolean/ ],
+        [ { allowedOrigins: 'example.com' }, {}, /allowedOrigins option must be an array/ ],
+        [ { allowedOrigins: [ '' ] }, {}, /allowedOrigins option must be an array/ ]
       ];
-      for (const [ options, pattern ] of cases) {
-        // Captured by a module that inits before this one, which throws
-        // in its own init
+      for (const [ options, harnessOptions, pattern ] of cases) {
+        // Captured by a module that inits before the harness and this one,
+        // either of which throws in its own init
         let apos;
         await assert.rejects(async () => {
           apos = await t.create({
             root: module,
             exit: 'throw',
             modules: {
-              '@apostrophecms/harness': {
+              '@apostrophecms/i18n': {
                 init(self) {
                   apos = self.apos;
                 }
+              },
+              '@apostrophecms/harness': {
+                options: harnessOptions
               },
               '@apostrophecms/mcp': {
                 enabled: true,

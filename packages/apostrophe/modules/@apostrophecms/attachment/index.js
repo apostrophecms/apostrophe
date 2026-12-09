@@ -3,7 +3,6 @@ const path = require('path');
 const fs = require('fs');
 const Promise = require('bluebird');
 const createDOMPurify = require('dompurify');
-const { JSDOM } = require('jsdom');
 
 module.exports = {
   options: {
@@ -588,6 +587,10 @@ module.exports = {
       async sanitizeSvg(path) {
         const readFile = require('util').promisify(fs.readFile);
         const writeFile = require('util').promisify(fs.writeFile);
+        // Required on first use: jsdom costs ~16MB of heap to load, which
+        // processes that never sanitize an SVG, like the asset build, should
+        // not pay
+        const { JSDOM } = require('jsdom');
         const window = new JSDOM('').window;
         const DOMPurify = createDOMPurify(window);
         DOMPurify.addHook('afterSanitizeAttributes', node => {

@@ -17,11 +17,13 @@ export const DISC_RADIUS = 21;
 
 // How far the trigger sits from its corner: partly below the edge when at
 // rest, eased up when the pointer comes near, fully in view without a fine
-// pointer. Positive values move away from the screen's center
+// pointer. Positive values move away from the screen's center. Eased up, it
+// still covers where it showed at rest: the pointer aiming there must not
+// miss it
 export const OFFSETS = Object.freeze({
   open: [ -20, -20 ],
   tucked: [ 14, 26 ],
-  near: [ -8, -8 ]
+  near: [ 2, 2 ]
 });
 
 // The reach of "near" from the corner

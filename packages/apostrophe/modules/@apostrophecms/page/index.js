@@ -677,10 +677,6 @@ module.exports = {
       // tree. `_position` may be `before`, `after` or `inside`. To move a page
       // into or out of the archive, set `archived` to `true` or `false`.
       //
-      // A patch with `_strict: true` saves only if the whole page is then
-      // valid, as a save from its editor must be, and is refused as `invalid`
-      // otherwise.
-      //
       // A patch with `_lossless: true` is refused as `invalid` if conversion
       // would drop or ignore anything the patch itself supplies: a pushed
       // widget the area doesn't allow, a relationship entry that doesn't
@@ -1267,50 +1263,34 @@ database.`);
             throw self.apos.error('forbidden');
           }
           const patches = Array.isArray(input._patches) ? input._patches : [ input ];
-          // Conventional for loop so we can handle the last one specially
-          for (let i = 0; (i < patches.length); i++) {
-            const input = patches[i];
-            let tabId = null;
-            let lock = false;
-            let force;
-            if (input._advisoryLock && ((typeof input._advisoryLock) === 'object')) {
-              tabId = self.apos.launder.string(input._advisoryLock.tabId);
-              lock = self.apos.launder.boolean(input._advisoryLock.lock);
-              force = self.apos.launder.boolean(input._advisoryLock.force);
-            }
+          const locks = patches.map(patch => self.apos.doc.getPatchLock(patch));
+          for (const {
+            tabId, lock, force
+          } of locks) {
             if (tabId && lock) {
               await self.apos.doc.lock(req, page, tabId, {
                 force
               });
             }
-            self.enforceParkedProperties(req, page, input, { onlyIfPresent: true });
-            if (possiblePatchedFields) {
-              await self.applyPatch(req, page, input, { fetchRelationships });
+          }
+          if (patches.length && possiblePatchedFields) {
+            await self.applyPatches(req, page, patches, { fetchRelationships });
+            await self.update(req, page);
+            // Only the last such values given in the patches are applied
+            const last = patches.at(-1);
+            let modified;
+            if (last._targetId) {
+              const targetId = self.apos.launder.string(last._targetId);
+              const position = self.apos.launder.string(last._position);
+              modified = await self.move(req, page._id, targetId, position);
             }
-            if (i === (patches.length - 1)) {
-              if (possiblePatchedFields) {
-                if (patches.some(patch => self.apos.launder.boolean(patch._strict))) {
-                  await self.apos.schema.validateDocument(
-                    req,
-                    self.apos.doc.getManager(page.type)
-                      .allowedSchema(req, page, page._ancestors.at(-1)),
-                    page
-                  );
-                }
-                await self.update(req, page);
-                let modified;
-                if (input._targetId) {
-                  const targetId = self.apos.launder.string(input._targetId);
-                  const position = self.apos.launder.string(input._position);
-                  modified = await self.move(req, page._id, targetId, position);
-                }
-                result = await self
-                  .findOneForEditing(req, { _id }, { attachments: true });
-                if (modified) {
-                  result.__changed = modified.changed;
-                }
-              }
+            result = await self
+              .findOneForEditing(req, { _id }, { attachments: true });
+            if (modified) {
+              result.__changed = modified.changed;
             }
+          }
+          for (const { tabId, lock } of locks) {
             if (tabId && !lock) {
               await self.apos.doc.unlock(req, page, tabId);
             }
@@ -1323,10 +1303,48 @@ database.`);
           return result;
         });
       },
+      // Apply `patches` to the given page in order, as the PATCH route takes
+      // them (one patch, or each of `_patches`), without saving. Afterwards
+      // fields the patches do not name are converted again if they depend
+      // on a field the patches changed, or all of them if the page changed
+      // type (see `apos.schema.convertPatchDependents`), so this throws
+      // exactly what the PATCH route would and leaves `page` as it would
+      // save it. Use this rather than `applyPatch` to simulate or check a
+      // patch. Does not handle `_targetId`, that is implemented in the patch
+      // method.
+      //
+      // fetchRelationships can be set to false when utilizing this code
+      // as part of trusted logic that will address missing documents in
+      // relationships later.
+      async applyPatches(req, page, patches, { fetchRelationships = true } = {}) {
+        const originalType = page.type;
+        const changed = new Set();
+        for (const input of patches) {
+          self.enforceParkedProperties(req, page, input, { onlyIfPresent: true });
+          const names = await self.applyPatch(req, page, input, {
+            fetchRelationships
+          });
+          for (const name of names || []) {
+            changed.add(name);
+          }
+        }
+        await self.apos.schema.convertPatchDependents(
+          req,
+          self.apos.doc.getManager(page.type)
+            .allowedSchema(req, page, page._ancestors.at(-1)),
+          page,
+          changed,
+          {
+            fetchRelationships,
+            all: page.type !== originalType
+          }
+        );
+      },
       // Apply a single patch to the given page without saving. An
-      // implementation detail of the patch method, also used by the undo
-      // mechanism to simulate patches. Does not handle _targetId, that is
-      // implemented in the patch method.
+      // implementation detail of `applyPatches`. Returns the names of the top
+      // level fields the patch changed. Other fields that depend on them are
+      // not converted again here, so on its own this can accept a patch the
+      // PATCH route would refuse: call `applyPatches` instead.
       //
       // fetchRelationships can be set to false when utilizing this code
       // as part of trusted logic that will address missing documents in
@@ -1360,18 +1378,26 @@ database.`);
             patchPaths
           }
         );
-        if (!patched) {
+        let changed;
+        if (patched) {
+          changed = [ patched ];
+        } else {
           self.apos.schema.implementPatchOperators(input, page, { patchPaths });
           const schema = self.apos.schema.subsetSchemaForPatch(allowedSchema, input);
           await self.apos.schema.convert(req, schema, input, page, {
             fetchRelationships,
-            drops
+            drops,
+            // Whether a patched field is visible depends on fields the patch
+            // may not name
+            conditionSchema: allowedSchema
           });
+          changed = schema.map(field => field.name);
         }
         if (lossless) {
           self.apos.schema.checkLosslessPatch(req, page, drops, patchPaths);
         }
         await manager.emit('afterConvert', req, input, page);
+        return changed;
       },
       // Called before `page` is converted to the page type of `manager` for
       // `req`. If that changes its type, removes the fields its current type

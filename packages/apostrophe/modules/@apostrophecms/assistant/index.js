@@ -69,8 +69,6 @@ module.exports = {
     attachmentMaxTextBytes: 2 * 1024 * 1024,
     // The files a request may carry
     attachmentMaxCount: 4,
-    // The images each round of generate_image offers to pick from
-    genImageCount: 4,
     // Seconds after a chat's last request until it is deleted; 0 keeps
     // chats until their owner deletes them
     chatExpireAfter: 0
@@ -130,6 +128,10 @@ module.exports = {
   handlers(self) {
     return {
       '@apostrophecms/ai:beforeToolCall': {
+        // First: every other check, and the call, is made as the user is now
+        async refreshRunUser(req) {
+          await self.refreshRunUser(req);
+        },
         // A document open in an editor is written through that editor; a
         // refused call never asks for approval
         async checkHeldDocuments(req, payload) {
@@ -202,6 +204,11 @@ module.exports = {
         // module order
         async activate() {
           if (!self.apos.ai.active) {
+            // Enabled but invisible otherwise: say why
+            self.apos.util.warnDevOnce(
+              'assistant-ai-inactive',
+              '@apostrophecms/assistant is enabled, but the AI engine is not active: configure a provider in the "providers" option of @apostrophecms/ai. Until then the assistant adds nothing to the admin UI.'
+            );
             return;
           }
           self.validateEffortOptions();

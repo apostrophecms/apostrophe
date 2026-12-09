@@ -4,7 +4,9 @@
 // (`adapter: 'openai-compatible'`) pointing `baseUrl` at any compatible
 // vendor or local runtime (Groq, Mistral, OpenRouter, Ollama, vLLM, …)
 // is a custom provider with zero adapter code — the entry's own
-// `models`, `effort` and `capabilities` describe the actual service.
+// `models`, `effort`, `capabilities` and key describe the actual service.
+// Every entry names its own key, `apiKey` or `envKey`: the adapter reads
+// no environment variable of its own.
 //
 // For OpenAI proper, prefer the `openai` adapter, which speaks OpenAI's
 // first-class Responses API; this dialect still works against
@@ -57,8 +59,10 @@ module.exports = {
         return {
           name: 'openai-compatible',
           label: 'OpenAI Completions',
+          // The tables below are OpenAI's; no envKey, so one service's
+          // key never reaches another
+          describes: 'dialect',
           baseUrl: NATIVE_BASE_URL,
-          envKey: 'APOS_OPENAI_KEY',
           capabilities: {
             text: true,
             tools: true,

@@ -38,10 +38,10 @@
 </template>
 
 <script setup>
-// What the composer waits on, tucked above it: a question, the plan, why
+// What the composer waits on, tucked above it: the plan, why
 // this browser tab can't act here, or why a send was refused
 defineProps({
-  // `default`: the assistant's own (a question, the plan); `general`: this
+  // `default`: the assistant's own (the plan); `general`: this
   // browser tab can only follow; `warning`: the editor needs to act;
   // `error`: something was refused
   tone: {

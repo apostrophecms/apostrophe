@@ -28,10 +28,6 @@ module.exports = {
     // guard: the most recently read or written. A write to a document it no
     // longer remembers isn't checked (see lib/seen.js)
     seenLimit: 100,
-    // Whether an outside AI tool may publish, as far as the connected user
-    // may. `false` keeps the publishing tools off this server alone: the
-    // assistant keeps them
-    publish: true,
     // Seconds an MCP write's change log entries are kept; 0 keeps them for
     // good. 60 days by default (see lib/retention.js)
     changeLogExpireAfter: 60 * 24 * 60 * 60
@@ -53,10 +49,14 @@ module.exports = {
     // Turns the OAuth server on
     self.getOauth().addResource(self.action, {
       name: 'Apostrophe MCP server',
+      // Beside the URL the user pastes into Claude, ChatGPT and the like
+      label: 'apostrophe:mcpConnectUrl',
       // What the approval page promises the user who sees it
       description: req => req.t(self.canPublish(req)
         ? 'apostrophe:mcpOauthDescriptionPublish'
-        : 'apostrophe:mcpOauthDescription')
+        : 'apostrophe:mcpOauthDescription'),
+      // Who may approve a tool: the users the route serves (see lib/auth.js)
+      canConnect: req => self.canConnect(req)
     });
     await self.ensureSeenCollection();
     self.maxImageSize = self.getMaxImageSize();
@@ -150,15 +150,16 @@ module.exports = {
       },
 
       // Whether a tool connected as `req.user` could publish anything: the
-      // `publish` option is on, and the user may publish at least one type
-      // that keeps drafts. Types that are live on save don't count, since
-      // their writes publish whatever the tool does. The same checks
-      // publish_document makes, so the approval page can't promise more
+      // harness's `publishMcp` option is on, and the user may publish at
+      // least one type that keeps drafts. Types that are live on save don't
+      // count, since their writes publish whatever the tool does. The same
+      // checks publish_document makes, so the approval page can't promise
+      // more
       canPublish(req) {
-        if (!self.options.publish) {
+        const harness = self.apos.aposHarness;
+        if (!harness.canDoorPublish('mcp')) {
           return false;
         }
-        const harness = self.apos.aposHarness;
         return Object.keys(self.apos.doc.managers).some(type =>
           (harness.getPublishing(type) === 'drafts') &&
           self.apos.ai.can(req, 'publish', type)
@@ -170,13 +171,9 @@ module.exports = {
           allowedOrigins,
           title,
           seenLimit,
-          publish,
           maxImageSize,
           changeLogExpireAfter
         } = self.options;
-        if (typeof publish !== 'boolean') {
-          throw new Error('The "@apostrophecms/mcp" module\'s publish option must be a boolean.');
-        }
         if (!(Number.isSafeInteger(seenLimit) && (seenLimit > 0))) {
           throw new Error('The "@apostrophecms/mcp" module\'s seenLimit option must be a positive whole number.');
         }

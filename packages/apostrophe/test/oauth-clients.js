@@ -144,6 +144,10 @@ describe('OAuth: clients', function () {
         'javascript:alert(1)',
         'data:text/html,hi',
         'file:///etc/passwd',
+        'mailto:someone@example.com',
+        'tel:+15555550100',
+        'intent://tool.example.com/#Intent;end',
+        'view-source:https://tool.example.com/',
         '/relative/callback',
         'not a url'
       ]) {
@@ -706,6 +710,33 @@ describe('OAuth: clients', function () {
       assert.deepEqual(client.metadata.grant_types, [ 'authorization_code', 'refresh_token' ]);
     });
 
+    it('takes the document ChatGPT publishes', async function () {
+      // As fetched from https://chatgpt.com/oauth/client.json, with its own
+      // URL as client_id. It prefers private_key_jwt but also supports
+      // `none`, the only method this server advertises
+      answer = () => ({
+        document: document({
+          client_uri: 'https://chatgpt.com/',
+          redirect_uris: [ 'https://chatgpt.com/connector_platform_oauth_redirect' ],
+          token_endpoint_auth_method: 'private_key_jwt',
+          token_endpoint_auth_methods_supported: [ 'none', 'private_key_jwt' ],
+          grant_types: [
+            'authorization_code',
+            'refresh_token',
+            'urn:ietf:params:oauth:grant-type:jwt-bearer'
+          ],
+          response_types: [ 'code' ],
+          client_name: 'ChatGPT',
+          logo_uri: 'https://persistent.oaistatic.com/sonic/misc/openai-logo.png',
+          token_endpoint_auth_signing_alg: 'RS256',
+          jwks_uri: 'https://chatgpt.com/oauth/jwks.json'
+        })
+      });
+      const client = await apos.modules['@apostrophecms/oauth'].getClient(DOCUMENT_URL);
+      assert.equal(client.metadata.client_name, 'ChatGPT');
+      assert.equal(client.metadata.token_endpoint_auth_method, 'none');
+    });
+
     it('fetches the document again once the cache expires', async function () {
       answer = () => ({ document: document() });
       await apos.modules['@apostrophecms/oauth'].getClient(DOCUMENT_URL);
@@ -730,6 +761,10 @@ describe('OAuth: clients', function () {
     it('refuses a document with a secret or a bad redirect URI', async function () {
       for (const extra of [
         { token_endpoint_auth_method: 'client_secret_post' },
+        {
+          token_endpoint_auth_method: 'private_key_jwt',
+          token_endpoint_auth_methods_supported: [ 'private_key_jwt' ]
+        },
         { client_secret: 'secret' },
         { redirect_uris: [ 'http://client.example.com/callback' ] }
       ]) {

@@ -157,6 +157,14 @@ describe('OAuth: metadata and the challenge', function () {
       );
     });
 
+    // So that an external front end (Astro) passes the metadata through to
+    // Apostrophe instead of rendering a page there
+    it('declares its metadata as literal content routes', async function () {
+      const patterns = await apos.url.getLiteralContentRoutes(apos.task.getReq());
+      assert(patterns.includes('/.well-known/oauth-authorization-server'));
+      assert(patterns.includes('/.well-known/oauth-protected-resource/**'));
+    });
+
     it('refuses a resource path that does not start with / or ends with /', function () {
       for (const path of [ 'api/v1/x', '/api/v1/x/', '', null ]) {
         assert.throws(() => apos.modules['@apostrophecms/oauth'].addResource(path), /must start with \//);
@@ -180,6 +188,9 @@ describe('OAuth: metadata and the challenge', function () {
       assert.equal(apos.modules['@apostrophecms/oauth'].isEnabled(), false);
       const response = await get(apos, '/.well-known/oauth-authorization-server');
       assert.equal(response.status, 404);
+      // A front end's own pages at those paths are left alone
+      const patterns = await apos.url.getLiteralContentRoutes(apos.task.getReq());
+      assert(!patterns.some(pattern => pattern.startsWith('/.well-known/oauth')));
       // Its middleware stays out of the way: no CSRF exemption, so a
       // cookie-less POST meets Apostrophe's own check
       const register = await get(apos, `${ACTION}/register`, {
@@ -217,6 +228,8 @@ describe('OAuth: metadata and the challenge', function () {
     it('requires baseUrl while on', function () {
       withOption(apos, 'baseUrl', undefined, () => {
         assert.throws(() => apos.modules['@apostrophecms/oauth'].validateBaseUrl(), /OAuth is on because these routes accept its tokens: \/api\/v1\/oauth-test-resource. It needs the site's baseUrl/);
+        // Says what to do in local development too
+        assert.throws(() => apos.modules['@apostrophecms/oauth'].validateBaseUrl(), /For local development, set APOS_BASE_URL=http:\/\/localhost:3000, or your Astro front end's address/);
       });
     });
 

@@ -384,6 +384,19 @@ function clamp(value, max) {
     pointer-events: none;
   }
 
+  // Eased up, the button also takes the pointer on its half toward the
+  // edge, where the disc showed at rest and into the corner
+  .apos-window-trigger__button::after {
+    content: '';
+    position: absolute;
+    inset: 50% 0 0;
+  }
+
+  .apos-window-trigger--top-left .apos-window-trigger__button::after,
+  .apos-window-trigger--top-right .apos-window-trigger__button::after {
+    inset: 0 0 50%;
+  }
+
   .apos-window-trigger__disc {
     position: absolute;
     width: 42px;

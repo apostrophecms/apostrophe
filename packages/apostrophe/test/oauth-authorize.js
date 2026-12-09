@@ -379,7 +379,10 @@ describe('OAuth: authorize', function () {
         assert.equal(response.headers.get('x-frame-options'), 'DENY');
         assert.equal(response.headers.get('content-security-policy'), PAGE_POLICY);
         assert.equal(response.headers.get('cache-control'), 'no-store');
-        assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+        // Not no-referrer: then the browser sends `Origin: null` with the
+        // form's own POST, which a front end that checks the origin (Astro's
+        // checkOrigin) refuses as cross-site
+        assert.equal(response.headers.get('referrer-policy'), 'same-origin');
       }
     });
 
@@ -394,7 +397,7 @@ describe('OAuth: authorize', function () {
       const html = await (await authorize()).text();
       assert.match(html, /<button type="submit" form="oauth-decision" name="decision" value="switch"[^>]*>Not you\?<\/button>/);
       assert.match(html, /<form [^>]*id="oauth-decision"/);
-      assert.match(html, /data-oauth-disconnect>You can disconnect it at any time from Connected tools/);
+      assert.match(html, /data-oauth-disconnect>You can disconnect it at any time from Connected Tools/);
     });
 
     it('offers no "Not you?" without a login page to send the user to', async function () {
@@ -780,6 +783,11 @@ describe('Login: return to', function () {
       'https://evil.example.com/',
       '//evil.example.com/',
       '/\\evil.example.com/',
+      // Dot segments the parser removes, leaving "//evil.example.com"
+      '/.//evil.example.com/',
+      '/..//evil.example.com/',
+      '/%2e//evil.example.com/',
+      '/a/..//evil.example.com/',
       '\\\\evil.example.com/',
       '/\t/evil.example.com/',
       '/\n/evil.example.com',

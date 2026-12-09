@@ -24,9 +24,10 @@ const assert = require('assert/strict');
 // cent each.
 //
 // Model pins, so a bump is a conscious edit here rather than drift: the
-// openai row pins gpt-image-2, the google row gemini-3.1-flash-image,
-// the bedrock-openai row the served models no effort level routes, the
-// bedrock-openai-compatible row its Bedrock model id.
+// openai row pins gpt-image-2.6-sunburst, the google row
+// gemini-nano-banana-2.1, the bedrock-openai row the served models no
+// effort level routes, the bedrock-openai-compatible row its Bedrock
+// model id.
 //
 // The bedrock rows reach Amazon Bedrock's runtime endpoint in
 // APOS_BEDROCK_REGION (default us-east-1), through the cross-region
@@ -53,7 +54,7 @@ const PROVIDERS = [
   {
     name: 'openai',
     envKey: 'APOS_OPENAI_KEY',
-    imageModel: 'gpt-image-2',
+    imageModel: 'gpt-image-2.6-sunburst',
     maxTokens: 2000,
     cacheShares: {
       cold: 'cacheWriteTokens',
@@ -64,7 +65,7 @@ const PROVIDERS = [
   {
     name: 'google',
     envKey: 'APOS_GEMINI_KEY',
-    imageModel: 'gemini-3.1-flash-image',
+    imageModel: 'gemini-nano-banana-2.1',
     maxTokens: 2000,
     // No write report; the implicit cache is best effort, from a
     // 4,096-token prefix on the Flash models

@@ -56,7 +56,19 @@ describe('Harness: read tools and the schema read', function () {
                 type: 'richText',
                 options: { toolbar: [ 'italic' ] }
               },
-              credit: { type: 'richText' }
+              credit: {
+                type: 'richText',
+                options: {
+                  toolbar: [ 'styles' ],
+                  styles: [
+                    {
+                      tag: 'p',
+                      class: 'small',
+                      label: 'apostrophe:richTextParagraph'
+                    }
+                  ]
+                }
+              }
             }
           }
         },
@@ -118,6 +130,11 @@ describe('Harness: read tools and the schema read', function () {
                           tag: 'p',
                           class: 'lead',
                           label: 'Lead'
+                        },
+                        {
+                          tag: 'p',
+                          class: 'lead wide',
+                          label: 'Wide lead'
                         }
                       ]
                     }
@@ -273,6 +290,24 @@ describe('Harness: read tools and the schema read', function () {
         },
         'read-page': {
           extend: '@apostrophecms/page-type'
+        },
+        'read-landing': {
+          extend: '@apostrophecms/piece-type',
+          fields: {
+            add: {
+              main: {
+                type: 'area',
+                // The image is not accepted, so a new landing never gets one
+                def: [ 'read-hero', '@apostrophecms/image', '@apostrophecms/rich-text' ],
+                options: {
+                  widgets: {
+                    'read-hero': {},
+                    '@apostrophecms/rich-text': {}
+                  }
+                }
+              }
+            }
+          }
         }
       }
     });
@@ -986,14 +1021,31 @@ describe('Harness: read tools and the schema read', function () {
         'width: style width, %, range 0–100, step 10, default 100'
       ]);
       assert.equal(schema.includes('The heading label'), false);
-      // Each set of markup a save keeps, listed once
-      assert(legend.includes('\nmarkup A: br, p, b, strong, a, p.lead'));
+      // Each set of markup a save keeps, listed once, a style's label after
+      // its class, and a style of several classes on its own entry
+      assert(legend.includes(
+        '\nmarkup A: br, p, b, strong, a, p.lead "Lead", p.wide, p.lead.wide "Wide lead"\n'
+      ));
       assert.match(legend, /\nmarkup B: br, p, [^\n]+$/);
       for (const entry of [ 'style:', 'area:', 'html:', 'relationship →', 'box:', 'range:' ]) {
         assert(legend.includes(`\n${entry}`), entry);
       }
       assert.equal(legend.includes('\ncolor:'), false);
       assert.equal(legend.includes('\ndate'), false);
+    });
+
+    it('should name the widgets an area starts with in a new item', async function () {
+      const { schema, legend } = await run('get_schema', { types: [ 'read-landing' ] });
+
+      assert(schema.split('\n').includes(
+        'main: area [read-hero, @apostrophecms/rich-text html A], ' +
+          'default [read-hero, @apostrophecms/rich-text]'
+      ));
+      assert.deepEqual(
+        apos.modules['read-landing'].newInstance().main.items.map(widget => widget.type),
+        [ 'read-hero', '@apostrophecms/rich-text' ]
+      );
+      assert(legend.includes('"default [ ]" the widgets a new item starts with'));
     });
 
     it('should give the value shapes of date and time fields', async function () {
@@ -1060,7 +1112,7 @@ describe('Harness: read tools and the schema read', function () {
       assert.equal(lines.filter(line => line === 'text: html A').length, 2);
       assert(lines.includes('credit: html B'));
       assert(legend.includes('\nmarkup A: br, p, i, em'));
-      assert.match(legend, /\nmarkup B: br, p, /);
+      assert.match(legend, /\nmarkup B: br, p, [^\n]*p\.small "Paragraph \(P\)"/);
       assert.equal(legend.includes('markup C'), false);
     });
 
@@ -1069,8 +1121,11 @@ describe('Harness: read tools and the schema read', function () {
       req.user.adminLocale = 'fr';
 
       const { schema } = await run('get_schema', { types: [ 'read-article' ] }, req);
+      const { legend } = await run('get_schema', { types: [ 'read-quote' ] }, req);
 
       assert(schema.includes('help "Choisissez si ce contenu est public ou privé"'));
+      // A style's label too
+      assert(legend.includes('p.small "Paragraphe (P)"'));
     });
   });
 

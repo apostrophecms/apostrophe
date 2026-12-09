@@ -77,6 +77,12 @@ describe('Patch drops', function() {
                 type: 'string',
                 required: true
               },
+              blurb: {
+                type: 'richText',
+                options: {
+                  toolbar: [ 'bold' ]
+                }
+              },
               main: {
                 type: 'area',
                 options: {
@@ -344,6 +350,19 @@ describe('Patch drops', function() {
 
   describe('without a flag, beyond conversion drops', function() {
 
+    it('strips rich text markup the widget does not keep and reports success', async function() {
+      const first = richText('first');
+      const _id = await insertProduct([ first ]);
+      await patchProduct(_id, {
+        [`@${first._id}`]: {
+          ...first,
+          content: '<p onclick="go()">first</p>'
+        }
+      });
+      const product = await getProduct(_id);
+      assert.equal(product.main.items[0].content, '<p>first</p>');
+    });
+
     it('ignores a write to a read only field and reports success', async function() {
       const _id = await insertProduct(undefined, { code: 'A' });
       await patchProduct(_id, { code: 'B' });
@@ -517,7 +536,8 @@ describe('Patch drops', function() {
           },
           _lossless: true
         }));
-        assert.equal(shortcut, true);
+        // Taken: it names the top level field holding the widget
+        assert.equal(shortcut, 'main');
         assert.equal(e.name, 'invalid');
         assert.deepEqual(
           e.data.drops.map(drop => drop.path),
@@ -602,6 +622,61 @@ describe('Patch drops', function() {
           _id: stale._id
         }
       ]);
+    });
+
+    it('refuses rich text markup the widget does not keep, naming it', async function() {
+      const first = richText('first');
+      const _id = await insertProduct([ first ]);
+      const e = await refusal(patchProduct(_id, {
+        [`@${first._id}`]: {
+          ...first,
+          content: '<p onclick="go()">first</p><p style="color: red">second</p><blink>x</blink>'
+        },
+        _lossless: true
+      }));
+      assert.equal(e.name, 'invalid');
+      assert.deepEqual(e.data.drops, [
+        {
+          path: 'main.items.0.content',
+          reason: 'invalid',
+          message: 'The save removed markup this rich text does not keep: ' +
+            'p "onclick", p style "color", blink.'
+        }
+      ]);
+      const product = await getProduct(_id);
+      assert.equal(product.main.items[0].content, '<p>first</p>');
+    });
+
+    it('saves rich text the widget keeps, however it is written', async function() {
+      const first = richText('first');
+      const _id = await insertProduct([ first ]);
+      const req = apos.task.getReq();
+      await patchProduct(_id, {
+        [`@${first._id}`]: {
+          ...first,
+          content: '<p>first&nbsp;<strong>bold</strong><br/>line</p>'
+        },
+        _lossless: true
+      }, req);
+      const product = await getProduct(_id);
+      assert.equal(product.main.items[0].content, '<p>first&nbsp;<strong>bold</strong><br>line</p>');
+      assert.equal(req.aposHealedDrops, undefined);
+    });
+
+    it('refuses rich text field markup the field does not keep', async function() {
+      const _id = await insertProduct();
+      const e = await refusal(patchProduct(_id, {
+        blurb: '<p><b>kept</b> <em>dropped</em></p>',
+        _lossless: true
+      }));
+      assert.equal(e.name, 'invalid');
+      assert.deepEqual(e.data.drops.map(({ path, message }) => ({
+        path,
+        message
+      })), [ {
+        path: 'blurb',
+        message: 'The save removed markup this rich text does not keep: em.'
+      } ]);
     });
 
     it('saves a headline beside an unrelated empty required field', async function() {

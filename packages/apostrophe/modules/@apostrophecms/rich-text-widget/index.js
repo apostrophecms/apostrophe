@@ -483,6 +483,7 @@ module.exports = {
   apiRoutes,
   methods(self) {
     return {
+      ...require('./lib/markupDrops')(self),
       // Return just the rich text of the widget, which may be undefined or
       // null if it has not yet been edited
 
@@ -892,6 +893,24 @@ module.exports = {
         return self.optionsToSanitizeHtml(self.combineOptions(options));
       },
 
+      // The label of each style that adds classes, by its markup as
+      // `getSanitizeHtmlOptions` keeps it: `{ 'p.lead': 'Lead' }`, the
+      // classes of a style with several joined (`p.lead.wide`)
+      getStyleLabels(options = {}) {
+        const combined = self.combineOptions(options);
+        const labels = {};
+        if (!self.combinedItems(combined).includes('styles')) {
+          return labels;
+        }
+        for (const style of combined.styles || []) {
+          const classes = self.getStyleClasses(style);
+          if (style.tag && classes.length && style.label) {
+            labels[[ style.tag, ...classes ].join('.')] = style.label;
+          }
+        }
+        return labels;
+      },
+
       // Returns the `aposDocId`s of all of the permalinks found in the given
       // rich text markup
       getPermalinkIds(content) {
@@ -1210,11 +1229,11 @@ module.exports = {
   },
   extendMethods(self) {
     return {
-      async sanitize(_super, req, input, options) {
+      async sanitize(_super, req, input, options, convertOptions = {}) {
         try {
           const rteOptions = self.combineOptions(options);
 
-          const output = await _super(req, input, rteOptions);
+          const output = await _super(req, input, rteOptions, convertOptions);
           const finalOptions = self.optionsToSanitizeHtml(rteOptions);
 
           if (input.import?.html) {
@@ -1293,6 +1312,15 @@ module.exports = {
           }
 
           output.content = self.sanitizeHtml(input.content, finalOptions);
+          if (convertOptions.drops) {
+            const { dropPath } = convertOptions;
+            self.addMarkupDrop(
+              convertOptions.drops,
+              dropPath ? `${dropPath}.content` : 'content',
+              input.content,
+              output.content
+            );
+          }
 
           output.permalinkIds = self.getPermalinkIds(output.content);
           output.imageIds = self.getImageIds(output.content);

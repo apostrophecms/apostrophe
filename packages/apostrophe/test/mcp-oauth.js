@@ -86,10 +86,51 @@ describe('MCP: OAuth', function () {
         apos.task.getReq(),
         RESOURCE_URL
       );
-      // An admin, with the publish option on by default. Drafts or
+      // An admin, with the harness's publishMcp option on by default. Drafts or
       // publishing, by option and user: see test/mcp-publish.js
       assert.match(description, /find, read, create, edit and publish content/);
       assert.match(description, /users or groups/);
+    });
+
+    it('offers its URL in Connected Tools, to paste into a tool', function () {
+      const modal = apos.modal.modals
+        .find(modal => modal.itemName === '@apostrophecms/oauth:connections');
+      assert.deepEqual(
+        modal.props.resources.find(({ url }) => url === RESOURCE_URL),
+        {
+          label: 'apostrophe:mcpConnectUrl',
+          url: RESOURCE_URL
+        }
+      );
+    });
+
+    it('lets no guest approve a tool, and refuses the token of a user who became one', async function () {
+      await t.createUser(apos, 'guest', { username: 'gail' });
+      const guestCookie = (await t.loginAs(apos, 'gail')).getCookieStringSync(apos.http.getBase());
+      await assert.rejects(
+        connect(apos, {
+          client,
+          cookie: guestCookie,
+          resource: RESOURCE_URL
+        }),
+        /No approval page: 403/
+      );
+      // Approved as an editor, then made a guest
+      await t.createUser(apos, 'editor', { username: 'demoted' });
+      const demotedCookie = (await t.loginAs(apos, 'demoted')).getCookieStringSync(apos.http.getBase());
+      const tokens = await connect(apos, {
+        client,
+        cookie: demotedCookie,
+        resource: RESOURCE_URL
+      });
+      const headers = { authorization: `Bearer ${tokens.access_token}` };
+      assert.equal((await post(apos, headers)).status, 200);
+      const demoted = await apos.user.find(apos.task.getReq(), { username: 'demoted' }).toObject();
+      demoted.role = 'guest';
+      await apos.user.update(apos.task.getReq(), demoted);
+      users = [];
+      assert.equal((await post(apos, headers)).status, 403);
+      assert.deepEqual(users, []);
     });
 
     it('points a request with no token at the route\'s metadata', async function () {

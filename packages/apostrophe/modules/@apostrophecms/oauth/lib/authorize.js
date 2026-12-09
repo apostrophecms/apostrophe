@@ -144,6 +144,21 @@ module.exports = (self) => {
         return res.redirect(`${loginUrl}?returnTo=${encodeURIComponent(req.url)}`);
       }
 
+      // Shown to the user, sent nowhere: the tool did nothing wrong, and
+      // another user of this browser may still connect it
+      if (request.resource && !self.canConnectResource(req, request.resource)) {
+        self.logInfo(req, 'user-may-not-connect', {
+          username: req.user.username,
+          clientId: client.clientId,
+          resource: request.resource
+        });
+        return self.sendErrorPage(req, res, 403, {
+          reason: req.t('apostrophe:oauthMayNotConnect'),
+          advice: 'site',
+          clientName: client.metadata.client_name
+        });
+      }
+
       const approvalId = crypto.randomBytes(32).toString('base64url');
       await self.pendingApprovals.insertOne({
         _id: approvalId,
@@ -224,6 +239,15 @@ module.exports = (self) => {
         return self.redirectToClient(res, request, {
           error: 'access_denied',
           error_description: 'The user declined.'
+        });
+      }
+      // Checked again: the form may have waited while the user's rights
+      // changed
+      if (request.resource && !self.canConnectResource(req, request.resource)) {
+        return self.sendErrorPage(req, res, 403, {
+          reason: req.t('apostrophe:oauthMayNotConnect'),
+          advice: 'site',
+          clientName: request.clientName
         });
       }
       const code = await self.createCode(req.user, request);
@@ -424,7 +448,11 @@ module.exports = (self) => {
 
     // For the approval page and its errors: never framed by another site,
     // so it can't be overlaid to trick a click on Approve, never cached,
-    // and its URL (with the request's state) never sent on as a referrer.
+    // and its URL (with the request's state) never sent to another site as
+    // a referrer. `same-origin`, not `no-referrer`: with that the browser
+    // sends `Origin: null` with the approval form's own POST, and a front
+    // end that checks the origin (Astro's checkOrigin, in front of a
+    // headless site) refuses it as cross-site.
     //
     // The page is self-contained, so its policy allows nothing but its own
     // inline styles. It replaces any site-wide policy (that of
@@ -435,7 +463,7 @@ module.exports = (self) => {
       res.set('X-Frame-Options', 'DENY');
       res.set('Content-Security-Policy', PAGE_POLICY);
       res.set('Cache-Control', 'no-store');
-      res.set('Referrer-Policy', 'no-referrer');
+      res.set('Referrer-Policy', 'same-origin');
     }
   };
 };

@@ -1824,8 +1824,6 @@ components:
         Allows for patching of costom user added fields.
         It blocks the modification of the title, slu, and type fields.
       properties:
-        _strict:
-          $ref: '#/components/schemas/StrictPatchFlag'
         _explicitSave:
           $ref: '#/components/schemas/ExplicitSaveFlag'
         _restoreVersion:
@@ -2407,12 +2405,32 @@ components:
           example: fr
         contextDocId:
           type: string
-          description: Optional document ID for the path
+          description: |
+            Optional. ID of the document to find in the target locale.
+            Without it, or if the document has no URL there, the response
+            points to the target locale's home page.
           example: cloydg3ka0005qcls5vmg8sb9
         clipboard:
           type: string
-          description: Optional clipboard content for cross-domain situations
-          example: exampleClipboardContent
+          description: |
+            Optional. The serialized widget clipboard, carried to the target
+            locale when it is on a different hostname, so copied widgets can
+            be pasted there. The admin bar sends the browser's stored widget
+            clipboard unchanged.
+
+            It is a JSON string `{ id, widget, widgets }`:
+
+            - `widgets`: an array of one or more copied widgets
+            - `widget`: the first entry of `widgets`, kept for older readers
+            - `id`: identifies this copy
+
+            Clipboards saved by releases before multiple widget selection
+            have no `widgets` property and are still accepted.
+
+            The server only checks that the value is a string. Widgets are
+            validated when they are pasted. Ignored when the target locale
+            is on the same hostname.
+          example: '{"id":"cm3x8k2pq0001qcls7h4n2b6d","widget":{"_id":"cm3x8j9ab0002qcls3f5k1m8z","metaType":"widget","type":"@apostrophecms/rich-text","content":"<p>Welcome to our new site.</p>"},"widgets":[{"_id":"cm3x8j9ab0002qcls3f5k1m8z","metaType":"widget","type":"@apostrophecms/rich-text","content":"<p>Welcome to our new site.</p>"},{"_id":"cm3x8j9ab0003qcls9d2w4r7t","metaType":"widget","type":"@apostrophecms/rich-text","content":"<p>Read the latest news below.</p>"}]}'
       title: LocaleRequest
     PageLocaleResult:
       type: object
@@ -2721,8 +2739,6 @@ components:
           - type: integer
             minimum: 0
           description: New position (required if moving page)
-        _strict:
-          $ref: '#/components/schemas/StrictPatchFlag'
         _explicitSave:
           $ref: '#/components/schemas/ExplicitSaveFlag'
         _restoreVersion:
@@ -3283,15 +3299,6 @@ components:
         version. Not stored on the document.
       example: true
       title: AiSaveFlag
-    StrictPatchFlag:
-      type: boolean
-      description: |
-        Saves the patch only if the whole document is then valid, as a save from its editor
-        must be. Without it a patch is validated for the fields it names only. A patch that
-        would leave the document invalid is refused with `400` (`invalid`). Not stored on
-        the document.
-      example: true
-      title: StrictPatchFlag
     DocVersion:
       type: object
       description: |
@@ -3579,8 +3586,7 @@ components:
           type: object
           description: |
             Draft changes only: the PATCH body that puts the published value back, and the one
-            that undoes that. Send it to the document's PATCH endpoint, with `_strict: true`
-            to refuse a result that would leave the document invalid. Absent where a patch
+            that undoes that. Send it to the document's PATCH endpoint. Absent where a patch
             cannot restore the value exactly
           properties:
             patch:
@@ -4617,7 +4623,7 @@ paths:
 
         Can use MongoDB-style operators and dot notation for nested properties. Include `_targetId` and `_position` to move the page within the tree.
 
-        Include `_strict: true` to save only if the whole page is then valid, as the restore patches of `GET /@apostrophecms/document-versions/draft-changes` are sent.
+        Fields the patch does not name are validated too when their `if`, `requiredIf` or dynamic choices depend on a field it changes, so a patch is refused with `400` (`invalid`) wherever a save of the whole page would refuse those fields. If the patch changes the page's type, every field of the new type is validated.
       operationId: PagePatchById
       parameters:
         - $ref: '#/components/parameters/DocumentId'
@@ -4650,11 +4656,6 @@ paths:
                 summary: Update nested content with dot notation
                 value:
                   "description.items.0.content": "<p>Updated content</p>"
-              strict_patch:
-                summary: Patch only if the whole page stays valid
-                value:
-                  title: "About"
-                  _strict: true
       responses:
         '200':
           description: Page updated successfully
@@ -5439,8 +5440,6 @@ paths:
             schema:
               type: object
               properties:
-                _strict:
-                  $ref: '#/components/schemas/StrictPatchFlag'
                 title:
                   type: string
                   description: Display name for the user
@@ -6880,8 +6879,6 @@ paths:
                 - $ref: '#/components/schemas/Styles'
                 - type: object
                   properties:
-                    _strict:
-                      $ref: '#/components/schemas/StrictPatchFlag'
                     _explicitSave:
                       $ref: '#/components/schemas/ExplicitSaveFlag'
                     _restoreVersion:
@@ -7639,8 +7636,6 @@ paths:
             schema:
               type: object
               properties:
-                _strict:
-                  $ref: '#/components/schemas/StrictPatchFlag'
                 _explicitSave:
                   $ref: '#/components/schemas/ExplicitSaveFlag'
                 _restoreVersion:
@@ -8429,8 +8424,6 @@ paths:
             schema:
               type: object
               properties:
-                _strict:
-                  $ref: '#/components/schemas/StrictPatchFlag'
                 _explicitSave:
                   $ref: '#/components/schemas/ExplicitSaveFlag'
                 _restoreVersion:
@@ -9155,8 +9148,6 @@ paths:
             schema:
               type: object
               properties:
-                _strict:
-                  $ref: '#/components/schemas/StrictPatchFlag'
                 _explicitSave:
                   $ref: '#/components/schemas/ExplicitSaveFlag'
                 _restoreVersion:
@@ -9891,8 +9882,6 @@ paths:
             schema:
               type: object
               properties:
-                _strict:
-                  $ref: '#/components/schemas/StrictPatchFlag'
                 _explicitSave:
                   $ref: '#/components/schemas/ExplicitSaveFlag'
                 _restoreVersion:
@@ -11205,7 +11194,7 @@ paths:
         shows. A document never published is compared with a new document of its type.
 
         A row with `restore` carries the PATCH body that puts the published value back.
-        Send it to the document's PATCH endpoint with `_strict: true`.
+        Send it to the document's PATCH endpoint.
 
         Only for types whose drafts record versions: not `autopublish: true`, not
         `localized: false`. Other types, and users who cannot edit the draft, get `404`.
@@ -11458,28 +11447,6 @@ paths:
       description: |
         Returns the path to a locale home-page or optional document and makes the clipboard 
         available in the given locale. Used for cross-locale navigation.
-      parameters:
-        - name: contextDocId
-          in: query
-          description: Optional document ID for the path, defaults to locale home-page
-          required: false
-          schema:
-            type: string
-            example: "cloydg3ka0005qcls5vmg8sb9"
-        - name: locale
-          in: query
-          description: Required. The locale for the desired path
-          required: true
-          schema:
-            type: string
-            example: "fr"
-        - name: clipboard
-          in: query
-          description: Optional clipboard content for cross-domain situations
-          required: false
-          schema:
-            type: string
-            example: "exampleClipboardContent"
       requestBody:
         required: true
         content:
@@ -11497,11 +11464,11 @@ paths:
                   locale: "fr"
                   contextDocId: "cloydg3ka0005qcls5vmg8sb9"
               with_clipboard:
-                summary: Cross-domain switch with clipboard
+                summary: Cross-domain switch carrying two copied widgets
                 value:
                   locale: "fr"
                   contextDocId: "cloydg3ka0005qcls5vmg8sb9"
-                  clipboard: "exampleClipboardContent"
+                  clipboard: '{"id":"cm3x8k2pq0001qcls7h4n2b6d","widget":{"_id":"cm3x8j9ab0002qcls3f5k1m8z","metaType":"widget","type":"@apostrophecms/rich-text","content":"<p>Welcome to our new site.</p>"},"widgets":[{"_id":"cm3x8j9ab0002qcls3f5k1m8z","metaType":"widget","type":"@apostrophecms/rich-text","content":"<p>Welcome to our new site.</p>"},{"_id":"cm3x8j9ab0003qcls9d2w4r7t","metaType":"widget","type":"@apostrophecms/rich-text","content":"<p>Read the latest news below.</p>"}]}'
       operationId: I18nLocalePost
       responses:
         '200':

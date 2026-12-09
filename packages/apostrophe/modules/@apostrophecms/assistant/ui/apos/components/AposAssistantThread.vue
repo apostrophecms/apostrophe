@@ -75,7 +75,6 @@
       />
       <AposAssistantRequest
         v-else-if="item.message"
-        ref="messageItems"
         :request="item.message.request"
         :retried="item.message.retried"
         :latest="item.message.request === requests.at(-1)"
@@ -107,8 +106,7 @@ import {
 import { getTabId } from 'Modules/@apostrophecms/ui/utils';
 import { useAssistantStore } from '../stores/assistant.js';
 
-// One chat's messages, oldest first, each pinned at the top while the
-// editor reads what came of it. The thread follows its end until the
+// One chat's messages, oldest first. The thread follows its end until the
 // editor scrolls up to read, and again once they scroll back down to it;
 // a message of their own always takes them to the end.
 //
@@ -129,10 +127,8 @@ const END_SLACK = 40;
 const store = useAssistantStore();
 const chat = computed(() => store.getChat(props.chatId));
 const root = ref(null);
-const messageItems = ref([]);
 let following = true;
 let lastTop = 0;
-let frame = null;
 let resizing = null;
 const known = new Set();
 
@@ -247,7 +243,6 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  cancelAnimationFrame(frame);
   resizing?.disconnect();
 });
 
@@ -258,8 +253,6 @@ watch(() => [ items.value, store.progress, store.revertProgress ], async () => {
   if (following) {
     await scrollToEnd();
   }
-  await nextTick();
-  markPinned();
 }, { deep: true });
 
 // Whether a request this browser tab sent (a message or a retry) has just
@@ -291,30 +284,12 @@ function onScroll() {
     following = true;
   }
   lastTop = top;
-  cancelAnimationFrame(frame);
-  frame = requestAnimationFrame(markPinned);
 }
 
 async function scrollToEnd() {
   await nextTick();
   if (root.value) {
     root.value.scrollTop = root.value.scrollHeight;
-    markPinned();
-  }
-}
-
-// A message is pinned once the spot it sits in when not pinned has
-// scrolled above the thread's top
-function markPinned() {
-  const el = root.value;
-  if (!el) {
-    return;
-  }
-  const top = el.getBoundingClientRect().top;
-  for (const item of messageItems.value) {
-    const sentinel = item.$el.firstElementChild;
-    const pin = sentinel.nextElementSibling;
-    pin.dataset.stuck = String(sentinel.getBoundingClientRect().top < top + 2);
   }
 }
 </script>

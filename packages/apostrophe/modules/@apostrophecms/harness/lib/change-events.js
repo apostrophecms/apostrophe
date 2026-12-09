@@ -13,7 +13,8 @@
 //     `parts`, what it changed as `[{ key, before, after }]` (see
 //     `getChangeParts` in the versions module). A publish settles alone,
 //     `published: true`, with no entry and no parts: the draft's content is
-//     as it was
+//     as it was. So does a create, `created: true`: there was nothing
+//     before it
 //
 // A door without a browser tab sends nothing. A missed event costs the page
 // its busy marks and the undo step; the save stands either way.
@@ -22,7 +23,7 @@ const STARTING = 'content-change-starting';
 const SETTLED = 'content-change-settled';
 
 // Keys of a patch that say how to save it, not what to set
-const META = new Set([ '_lossless', '_strict', '_advisoryLock', '_publish', '_patches' ]);
+const META = new Set([ '_lossless', '_advisoryLock', '_publish', '_patches' ]);
 
 module.exports = (self) => {
   // What each save marker's saves left, by document `_id`, until the write
@@ -139,6 +140,23 @@ module.exports = (self) => {
         type: draft.type,
         written: true,
         published: true,
+        parts: []
+      });
+    },
+
+    /**
+     * Tells the browser tab of a door's request that `doc` was created, so
+     * managers listing its type show it.
+     *
+     * @param {object} req The create's `req`, with the door context.
+     * @param {object} doc The document created.
+     */
+    async publishChangeCreated(req, doc) {
+      await publish(req, SETTLED, {
+        docId: doc._id,
+        type: doc.type,
+        written: true,
+        created: true,
         parts: []
       });
     },
