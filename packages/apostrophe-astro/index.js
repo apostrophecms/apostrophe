@@ -217,6 +217,24 @@ export default function apostropheIntegration(options) {
             }
           }
         });
+        // Astro's cross-site form check (`security.checkOrigin`) refuses the
+        // form posts outside tools send to Apostrophe's OAuth endpoints (an
+        // AI client connecting to the MCP server), and can't leave out one
+        // route. So it's turned off, and the same check runs as middleware,
+        // first, as Astro's does, leaving out those endpoints only. A site
+        // that turned the check off keeps it off. Static builds proxy
+        // nothing, so they're left alone.
+        if (!isStaticBuild && (config.security?.checkOrigin !== false)) {
+          updateConfig({
+            security: {
+              checkOrigin: false
+            }
+          });
+          addMiddleware({
+            order: 'pre',
+            entrypoint: '@apostrophecms/apostrophe-astro/lib/aposOriginCheckMiddleware.js'
+          });
+        }
         // `Astro.locals.aposFetch`, scoped to the current request. Needed in
         // both modes: prerendered pages get the unscoped `aposFetch`.
         addMiddleware({
