@@ -16,9 +16,9 @@
 //
 // The route is an OAuth protected resource: the user approves the outside
 // tool through `@apostrophecms/oauth`, which the route's registration turns
-// on, and the tool sends that server's access tokens. Scripts and other
-// server-to-server tools may send an API key instead (the `apiKeys` option,
-// see lib/auth.js).
+// on, and the tool sends that server's access tokens. An AI agent that runs
+// on a server with no one to sign in may send an API key instead (the
+// `apiKeys` option, see lib/auth.js).
 //
 // Besides the harness's tools, it has its own for the media library's
 // images (lib/image-tools.js), which only the `mcp` door selects.
@@ -45,11 +45,12 @@ module.exports = {
     // title: the server's display name in MCP clients. Defaults to the
     //   site's `shortName`, which is always the server's `name`.
     // apiKeys: keys a tool may send as `Authorization: Bearer <key>` instead
-    //   of signing in through OAuth, for scripts and other server-to-server
-    //   tools. An object whose properties are the keys, each at least 32
-    //   characters, set to `{ username, role }`. `username` is a name of the
-    //   key's own, for logs, the change log and Document Versions: no user
-    //   by that name is loaded, and none needs to exist. `role` is
+    //   of signing in through OAuth, for AI agents that run on a server with
+    //   no one to sign in. An object whose properties are the keys, each at
+    //   least 32 characters, set to `{ username, role }`. `username` is a
+    //   name of the key's own, for logs, the change log and Document
+    //   Versions: no user by that name is loaded, and none needs to exist.
+    //   `role` is
     //   `admin` (the default), `editor` or `contributor`, and alone decides
     //   what the key may do. Read the keys from `process.env` in the
     //   project's code, rather than committing them, for instance:

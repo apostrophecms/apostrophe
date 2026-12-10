@@ -4,8 +4,8 @@ const {
   PATH, BASE_URL, createMcpApos, post, withClient
 } = require('./utils/mcp.js');
 
-// The `apiKeys` option: keys a script or other server-to-server tool sends
-// instead of an OAuth token. A key loads no user: it acts as a user of its
+// The `apiKeys` option: keys an AI agent running on a server sends instead
+// of an OAuth token. A key loads no user: it acts as a user of its
 // own, with the key's username and role.
 
 const ADMIN_KEY = 'admin-key-'.padEnd(40, 'a');
