@@ -8,7 +8,7 @@
 //
 // A connection is an OAuth connection (`connectionId` from
 // `verifyAccessToken`), which lasts across refreshes until the user approves
-// the tool again, or `dev` for the development token.
+// the tool again, or `api-key:<username>` for a key of the `apiKeys` option.
 //
 // One row per connection and document, not one map per connection: a tool
 // may call several tools at once, and saving a whole map would let one call
