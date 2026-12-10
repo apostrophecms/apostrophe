@@ -16,7 +16,6 @@ of the 3.x version of the MongoDB Node.js driver,
 implemented as a wrapper for the 7.x driver.
 
 It was created for long term support of [ApostropheCMS](https://apostrophecms.com).
-Of course, ApostropheCMS 3.x and 4.x will use the MongoDB 7.x driver directly.
 
 ## Usage
 
