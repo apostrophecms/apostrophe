@@ -19,8 +19,8 @@
   },
   "dependencies": {
     "boring": "workspace:^",
-    "bson": "^6.10.4",
-    "mongodb": "^6.21.0"
+    "bson": "^7.3.2",
+    "mongodb": "^7.8.0"
   },
   "apostropheTestConfig": {
     "mongodbOnly": true
