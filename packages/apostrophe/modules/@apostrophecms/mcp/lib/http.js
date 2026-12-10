@@ -76,12 +76,12 @@ module.exports = (self) => {
       return req.path.replace(/\/$/, '') === self.action;
     },
 
-    // One server per request, as the SDK's handler asks. Named for the site,
-    // so that a client connected to several sites can tell them apart. The
+    // One server per request, as the SDK's handler asks. Named for the site's
+    // host, so that a user, and the AI, can tell several sites apart. The
     // instructions are read through the `mcp` door, so a type's guidance
-    // for MCP alone (`aiHowMcp`) counts, and end with the door's own
-    // section; nothing is written on that request, so one id serves as its
-    // lock and request ids
+    // for MCP alone (`aiHowMcp`) counts, and end with the site's name and
+    // the door's own section; nothing is written on that request, so one id
+    // serves as its lock and request ids
     createServer(req) {
       const id = self.apos.util.generateId();
       const doorReq = self.apos.aposHarness.withDoor(req, {
@@ -90,17 +90,45 @@ module.exports = (self) => {
         requestId: id
       });
       const server = new McpServer({
-        name: self.apos.shortName,
-        title: self.options.title || self.apos.shortName,
+        name: self.getServerName(req),
+        title: self.options.title || self.getServerName(req),
         version
       }, {
-        instructions: self.apos.aposHarness.getInstructions(doorReq, [ BROWSER ]),
+        instructions: self.apos.aposHarness.getInstructions(doorReq, [
+          self.getSiteSection(req),
+          BROWSER
+        ]),
         // The list depends on the user's locale (titles), so no shared
         // caches
         cacheHints: { 'tools/list': { cacheScope: 'private' } }
       });
       self.registerTools(server, req);
       return server;
+    },
+
+    // The site's host: that of `baseUrl`, with its port when that isn't the
+    // default, so that two local sites differ too. With no `baseUrl`, the
+    // host `req` was sent to, if there is a `req`
+    getHost(req) {
+      return self.apos.baseUrl
+        ? new URL(self.apos.baseUrl).host
+        : req?.get('host');
+    },
+
+    // `ApostropheCMS (example.com)`, for the user and the AI to tell several
+    // sites apart
+    getServerName(req) {
+      const host = self.getHost(req);
+      return host ? `ApostropheCMS (${host})` : 'ApostropheCMS';
+    },
+
+    // The section naming the site, for the AI: clients may not show the
+    // server's name to it, and a user connected to several sites names
+    // them by host
+    getSiteSection(req) {
+      const host = self.getHost(req);
+      return host && `These tools work on the ApostropheCMS site at ${host}. When the ` +
+        'user has several ApostropheCMS sites connected, use them only for this one.';
     },
 
     // Hostnames, port-agnostic, as the SDK's origin guard takes them

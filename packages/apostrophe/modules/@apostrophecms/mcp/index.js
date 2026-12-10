@@ -40,15 +40,16 @@ module.exports = {
     // allowedOrigins: the hostnames a browser-sent `Origin` header may name.
     //   Requests with no `Origin` (every non-browser client) always pass.
     //   Defaults to the hostname of `baseUrl`, or localhost when unset.
-    // title: the server's display name in MCP clients. Defaults to the
-    //   site's `shortName`, which is always the server's `name`.
+    // title: the server's display name in MCP clients. Defaults to its
+    //   `name`, which is `ApostropheCMS (<host>)` with the host of
+    //   `baseUrl`, such as `ApostropheCMS (example.com)`.
   },
   async init(self) {
     self.validateOptions();
     self.devToken = self.getDevToken();
     // Turns the OAuth server on
     self.getOauth().addResource(self.action, {
-      name: 'Apostrophe MCP server',
+      name: self.getServerName(),
       // Beside the URL the user pastes into Claude, ChatGPT and the like
       label: 'apostrophe:mcpConnectUrl',
       // What the approval page promises the user who sees it
