@@ -14,6 +14,7 @@ const glob = require('./lib/glob.js');
 const moogRequire = require('./lib/moog-require');
 const importFresh = require('./lib/import-fresh');
 const createLogger = require('./logger');
+const describeThrown = require('./lib/logger/describe-thrown');
 const { pathToFileURL } = require('node:url');
 let defaults = require('./defaults.js');
 
@@ -259,9 +260,9 @@ async function apostrophe(options, telemetry, rootSpan, { logger }) {
       // we are at the point where errors are ignored,
       // if emitter is already registered, all handler errors
       // are already recorded by the event module instrumentation
-      logger.error('before-exit-emit-error', e.message, {
+      logger.error('before-exit-emit-error', {
         module: CORE,
-        stack: e.stack
+        ...describeThrown(e)
       });
     }
 
@@ -279,9 +280,9 @@ async function apostrophe(options, telemetry, rootSpan, { logger }) {
       try {
         await options.beforeExit(code, message);
       } catch (e) {
-        logger.error('before-exit-handler-error', e.message, {
+        logger.error('before-exit-handler-error', {
           module: CORE,
-          stack: e.stack
+          ...describeThrown(e)
         });
       }
     }
@@ -424,10 +425,10 @@ async function apostrophe(options, telemetry, rootSpan, { logger }) {
     return self;
   } catch (e) {
     if (options.exit === false) {
-      logger.error('startup-error', e.message, {
+      logger.error('startup-error', {
         module: CORE,
         outcome: 'continuing',
-        stack: e.stack
+        ...describeThrown(e)
       });
       // returns undefined, for legacy reasons
     } else if (options.exit === 'throw') {
@@ -436,10 +437,10 @@ async function apostrophe(options, telemetry, rootSpan, { logger }) {
       throw e;
     } else {
       // Longstanding default behavior
-      logger.error('startup-error', e.message, {
+      logger.error('startup-error', {
         module: CORE,
         outcome: 'exiting',
-        stack: e.stack
+        ...describeThrown(e)
       });
       await self._exit(1, e);
     }
