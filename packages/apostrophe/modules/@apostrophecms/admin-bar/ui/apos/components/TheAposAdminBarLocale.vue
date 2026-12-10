@@ -138,9 +138,8 @@ export default {
 <style lang="scss" scoped>
 .apos-admin-locales {
   position: relative;
-  margin-right: $spacing-base;
-  padding-right: $spacing-base;
-  padding-left: $spacing-base;
+  margin-inline-end: $spacing-base;
+  padding-inline: $spacing-base;
 
   &::before,
   &::after {
@@ -153,11 +152,11 @@ export default {
   }
 
   &::before {
-    left: 0;
+    inset-inline-start: 0;
   }
 
   &::after {
-    right: 0;
+    inset-inline-end: 0;
   }
 
   &:deep(.apos-button__label) {

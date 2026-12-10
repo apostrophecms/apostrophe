@@ -141,7 +141,7 @@ export default {
     }
 
     &__select-all {
-      margin-left: $spacing-half;
+      margin-inline-start: $spacing-half;
     }
   }
 </style>

@@ -127,8 +127,7 @@ export default {
   }
 
   .apos-array-item__body {
-    margin-right: auto;
-    margin-left: auto;
+    margin-inline: auto;
     padding-top: 20px;
     max-width: 90%;
   }
@@ -153,7 +152,7 @@ export default {
     @include type-help;
 
     span {
-      margin-right: $spacing-base;
+      margin-inline-end: $spacing-base;
     }
   }
 </style>

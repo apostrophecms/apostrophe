@@ -200,7 +200,7 @@ async function switchLocale(locale) {
   @include type-base;
 
   & {
-    margin-right: 0.3rem;
+    margin-inline-end: 0.3rem;
     font-weight: var(--a-weight-bold);
   }
 }

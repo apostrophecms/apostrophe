@@ -85,14 +85,14 @@ export default {
     min-width: 0;
 
     &:first-of-type {
-      border-top-right-radius: 0;
-      border-bottom-right-radius: 0;
+      border-start-end-radius: 0;
+      border-end-end-radius: 0;
     }
 
     &:last-of-type {
-      border-top-left-radius: 0;
-      border-bottom-left-radius: 0;
-      margin-left: -1px;
+      border-start-start-radius: 0;
+      border-end-start-radius: 0;
+      margin-inline-start: -1px;
     }
 
     &:hover,
@@ -144,7 +144,7 @@ export default {
 
   .apos-boolean__icon {
     display: inline-flex;
-    margin-right: $spacing-base;
+    margin-inline-end: $spacing-base;
 
     svg {
       position: relative;

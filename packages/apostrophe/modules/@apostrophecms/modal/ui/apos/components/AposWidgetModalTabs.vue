@@ -378,7 +378,7 @@ export default {
 :deep(.apos-context-menu) {
   position: absolute;
   top: 0;
-  right: 0;
+  inset-inline-end: 0;
 
   svg {
     width: 20px;
@@ -433,7 +433,7 @@ export default {
 }
 
 .apos-modal-tabs__label--error {
-  margin-left: 5px;
+  margin-inline-start: 5px;
   border: 1px solid var(--a-danger);
 }
 
@@ -458,7 +458,7 @@ export default {
       content: '';
       position: absolute;
       bottom: -1px;
-      left: 0;
+      inset-inline-start: 0;
       width: 100%;
       height: 0;
       background-color: var(--a-primary);
@@ -497,7 +497,7 @@ export default {
 }
 
 .apos-modal-tabs__ai-mark {
-  margin-left: 6px;
+  margin-inline-start: 6px;
 }
 
 .apos-modal-tabs__ai-mark-enter-active {
