@@ -4,9 +4,8 @@
 
 const PREVIEW_CHARS = 80;
 // Characters of the page tree's result budget kept for the result's fields
-// other than `pages` (`locale`, `truncated`, `next`, and `incomplete`, which
-// holds up to one id per level of the deepest tree)
-const TREE_HEADROOM = 400;
+// other than `pages` (`locale`, `reducedDepth`, `truncated`, `next`)
+const TREE_HEADROOM = 200;
 
 module.exports = (self) => {
   return {
@@ -466,62 +465,82 @@ module.exports = (self) => {
           : `No home page the user can read in the locale ${readReq.locale}.`);
       }
       const allowed = self.getDocTypeNames();
-      // Pages are added while the result stays within the tool's budget.
-      // Reaching the depth limit is not truncation: a page's "children" count
-      // already says what lies below it
+      // A type AI may not read takes its branch with it
+      if (!allowed.includes(top.type)) {
+        return {
+          locale: readReq.locale,
+          pages: []
+        };
+      }
       const room = self.apos.ai.getTool('get_page_tree').maxResultChars - TREE_HEADROOM;
-      const pages = [];
-      let size = 0;
-      // Pages passed so far in tree order, whether listed or skipped by `offset`
-      let index = 0;
-      // Where the budget ran out: the first page left out and the ids of the
-      // pages above it, whose children are not all listed yet
-      let stop = null;
-      collect(top, null, []);
-      return {
-        locale: readReq.locale,
-        pages,
-        ...(stop && {
-          truncated: true,
-          next: stop.index,
-          incomplete: stop.ancestors
-        })
-      };
-
-      function collect(page, parentId, ancestors) {
-        // A type AI may not read takes its branch with it
-        if (stop || !allowed.includes(page.type)) {
-          return;
-        }
-        const children = page._children || [];
-        if (index >= offset) {
-          const row = {
-            _id: page._id,
-            title: page.title,
-            slug: page.slug,
-            type: page.type,
-            level: page.level,
-            parentId,
-            children: children.length
+      // The requested depth, then one level less at a time, until every child
+      // of the start page fits with its descendants. At depth 1 the children
+      // that fit are listed, and `next` says where to read on
+      for (let tryDepth = depth; tryDepth >= 1; tryDepth--) {
+        const { pages, next } = list(tryDepth);
+        if ((next === null) || (tryDepth === 1)) {
+          return {
+            locale: readReq.locale,
+            pages,
+            ...((tryDepth < depth) && { reducedDepth: tryDepth }),
+            ...((next !== null) && {
+              truncated: true,
+              next
+            })
           };
-          const rowSize = getSize(row) + 1;
-          if (size + rowSize > room) {
-            stop = {
-              index,
-              ancestors
-            };
-            return;
-          }
-          pages.push(row);
-          size += rowSize;
         }
-        index++;
-        if (page.level - top.level >= depth) {
+      }
+
+      // The start page, then its children from `offset` with their
+      // descendants down to `levels` below it, while they fit. `next` is the
+      // index of the first child left out, or null
+      function list(levels) {
+        const first = row(top, null);
+        const pages = [ first ];
+        let size = getSize(first) + 1;
+        const children = top._children || [];
+        for (let i = offset; i < children.length; i++) {
+          const rows = [];
+          collect(children[i], top._id, levels, rows);
+          const rowsSize = rows.reduce((total, row) => total + getSize(row) + 1, 0);
+          if (size + rowsSize > room) {
+            return {
+              pages,
+              next: i
+            };
+          }
+          pages.push(...rows);
+          size += rowsSize;
+        }
+        return {
+          pages,
+          next: null
+        };
+      }
+
+      // `page` and its descendants, down to `levels` levels counting itself
+      function collect(page, parentId, levels, rows) {
+        if (!allowed.includes(page.type)) {
           return;
         }
-        for (const child of children) {
-          collect(child, page._id, [ ...ancestors, page._id ]);
+        rows.push(row(page, parentId));
+        if (levels > 1) {
+          for (const child of page._children || []) {
+            collect(child, page._id, levels - 1, rows);
+          }
         }
+      }
+
+      function row(page, parentId) {
+        return {
+          _id: page._id,
+          title: page.title,
+          slug: page.slug,
+          type: page.type,
+          level: page.level,
+          parentId,
+          children: (page._children || []).length
+        };
       }
     },
 
