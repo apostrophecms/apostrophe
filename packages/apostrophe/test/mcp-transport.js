@@ -70,9 +70,23 @@ describe('MCP: module and transport', function () {
     it('connects a 2026-07-28 client and sends the site guidance', async function () {
       await withClient(apos, 'auto', (client) => {
         assert.equal(client.getNegotiatedProtocolVersion(), '2026-07-28');
-        assert.equal(client.getServerVersion().name, apos.shortName);
+        assert.equal(client.getServerVersion().name, 'ApostropheCMS (localhost:3000)');
+        assert.equal(client.getServerVersion().title, 'ApostropheCMS (localhost:3000)');
         assert.equal(client.getInstructions(), expectedInstructions(apos));
       });
+    });
+
+    it('names itself for the host the request was sent to when there is no baseUrl', function () {
+      const mcp = apos.modules['@apostrophecms/mcp'];
+      const baseUrl = apos.baseUrl;
+      try {
+        apos.baseUrl = undefined;
+        assert.equal(mcp.getServerName({ get: () => 'localhost:3001' }), 'ApostropheCMS (localhost:3001)');
+        assert.equal(mcp.getServerName(), 'ApostropheCMS');
+        assert.equal(mcp.getSiteSection(), undefined);
+      } finally {
+        apos.baseUrl = baseUrl;
+      }
     });
 
     it('connects a 2025-era client and sends the site guidance', async function () {
@@ -217,5 +231,9 @@ function expectedInstructions(apos) {
     door: 'mcp',
     lockId: 'instructions',
     requestId: 'instructions'
-  }), MODEL_TEXTS);
+  }), [
+    'These tools work on the ApostropheCMS site at localhost:3000. When the user has ' +
+      'several ApostropheCMS sites connected, use them only for this one.',
+    ...MODEL_TEXTS
+  ]);
 }

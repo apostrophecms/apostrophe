@@ -78,7 +78,7 @@ describe('MCP: OAuth', function () {
       const metadata = await response.json();
       assert.equal(metadata.resource, RESOURCE_URL);
       assert.deepEqual(metadata.authorization_servers, [ BASE_URL ]);
-      assert.equal(metadata.resource_name, 'Apostrophe MCP server');
+      assert.equal(metadata.resource_name, 'ApostropheCMS (localhost:3000)');
     });
 
     it('says what a connected tool can do on the approval page', async function () {

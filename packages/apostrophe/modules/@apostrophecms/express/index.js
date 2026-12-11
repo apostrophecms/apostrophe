@@ -660,7 +660,7 @@ module.exports = {
           }
           if (!sessionOptions.store.name) {
             // require from this module's dependencies
-            const MongoStore = require('connect-mongo');
+            const { MongoStore } = require('connect-mongo');
             sessionOptions.store = MongoStore.create(sessionOptions.store.options);
           } else {
             // require from project's dependencies
