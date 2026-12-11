@@ -437,6 +437,11 @@ module.exports = (self) => {
     async getPageTree(req, {
       root, depth, locale, offset = 0
     }) {
+      // Only a truncated depth 1 tree is read on
+      if (offset && (depth !== 1)) {
+        throw self.apos.error('aiToolError', '"offset" reads on from a truncated tree, ' +
+          'which is always depth 1: give "depth" 1 with it.');
+      }
       // A root named by id is read in its own locale
       const named = root && !root.startsWith('/') && await self.findReadable(req, root);
       const readReq = named

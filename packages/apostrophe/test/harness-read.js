@@ -1297,6 +1297,16 @@ describe('Harness: read tools and the schema read', function () {
 
         assert(reads > 1);
         assert.deepEqual(children, whole.pages.slice(1));
+        // Reading on only makes sense at depth 1
+        for (const args of [ { offset: 1 }, {
+          offset: 1,
+          depth: 2
+        } ]) {
+          await assert.rejects(
+            run('get_page_tree', args),
+            { message: /give "depth" 1/ }
+          );
+        }
       } finally {
         tool.maxResultChars = maxResultChars;
         for (const page of extra) {
