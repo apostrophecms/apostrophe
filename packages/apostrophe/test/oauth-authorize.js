@@ -191,6 +191,40 @@ describe('OAuth: authorize', function () {
       }
     });
 
+    it('stops fetching documents for an address that asks for too many, logged in or not', async function () {
+      const oauth = apos.modules['@apostrophecms/oauth'];
+      const { documentFetchThrottle } = oauth.options;
+      const { fetchClientMetadataDocument } = oauth;
+      const fetched = [];
+      oauth.fetchClientMetadataDocument = async (url) => {
+        fetched.push(url);
+        throw Object.assign(new Error('the response status was 404'), { aboutDocument: true });
+      };
+      oauth.options.documentFetchThrottle = {
+        allowedFetches: 2,
+        perMinutes: 60
+      };
+      await oauth.registrations.deleteMany({ _id: /^fetch\|/ });
+      try {
+        const ask = (name, cookie) => authorize({
+          client_id: `https://tool.example.com/${name}.json`
+        }, cookie);
+        await assertErrorPage(await ask('one', null), 400);
+        await assertErrorPage(await ask('two'), 400);
+        const html = await assertErrorPage(await ask('three', null), 429);
+        const parts = getErrorParts(html);
+        assert.match(parts.reason, /checked too many tools/);
+        assert.match(parts.details, /<code>too_many_requests<\/code>/);
+        assert.equal(fetched.length, 2);
+        // A tool that registered itself is looked up, not fetched
+        assert.equal((await authorize()).status, 200);
+      } finally {
+        oauth.options.documentFetchThrottle = documentFetchThrottle;
+        oauth.fetchClientMetadataDocument = fetchClientMetadataDocument;
+        await oauth.registrations.deleteMany({ _id: /^fetch\|/ });
+      }
+    });
+
     it('shows an unexpected error as the site\'s, promising nothing', async function () {
       const getClient = apos.modules['@apostrophecms/oauth'].getClient;
       apos.modules['@apostrophecms/oauth'].getClient = async () => {

@@ -2,7 +2,7 @@ const assert = require('assert').strict;
 const http = require('node:http');
 const t = require('../test-lib/test.js');
 const {
-  ACTION, createOauthApos, getUrl
+  ACTION, connect, createOauthApos, getUrl
 } = require('./utils/oauth.js');
 
 // The OAuth server's S2: clients register with DCR (RFC 7591) or are known
@@ -11,6 +11,8 @@ const {
 
 const REGISTER = `${ACTION}/register`;
 const DOCUMENT_URL = 'https://client.example.com/oauth/client.json';
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 
 function register(apos, body, headers = {}) {
   return fetch(getUrl(apos, REGISTER), {
@@ -42,6 +44,11 @@ describe('OAuth: clients', function () {
 
   after(async function () {
     await t.destroy(apos);
+  });
+
+  // Every test here registers from the same address
+  beforeEach(async function () {
+    await apos.modules['@apostrophecms/oauth'].registrations.deleteMany({});
   });
 
   describe('dynamic client registration', function () {
@@ -215,6 +222,289 @@ describe('OAuth: clients', function () {
     });
   });
 
+  describe('limiting registrations', function () {
+    it('refuses an address that registers too often, failed attempts included', async function () {
+      const { allowedRegistrations } = apos.modules['@apostrophecms/oauth'].options.registrationThrottle;
+      assert.equal(allowedRegistrations, 20);
+      assert.equal((await register(apos, '[]')).status, 400);
+      for (let i = 1; i < allowedRegistrations; i++) {
+        const response = await register(apos, {
+          redirect_uris: [ 'https://tool.example.com/callback' ]
+        });
+        assert.equal(response.status, 201);
+      }
+      const response = await register(apos, {
+        redirect_uris: [ 'https://tool.example.com/callback' ]
+      });
+      const body = await assertOauthError(response, 429, 'too_many_requests');
+      assert.match(body.error_description, /Try again in \d+ minutes?\./);
+    });
+
+    it('counts registrations that arrive at once', async function () {
+      const oauth = apos.modules['@apostrophecms/oauth'];
+      const results = await Promise.allSettled(
+        Array.from({ length: 25 }, () => oauth.checkRegistrationRate('203.0.113.7'))
+      );
+      assert.equal(results.filter(result => result.status === 'fulfilled').length, 20);
+      // Another address has its own allowance
+      await oauth.checkRegistrationRate('203.0.113.8');
+    });
+
+    it('counts an IPv6 address by its /64, and an IPv4 one written as IPv6 as IPv4', function () {
+      const oauth = apos.modules['@apostrophecms/oauth'];
+      assert.equal(oauth.getRegistrationAddress('203.0.113.7'), '203.0.113.7');
+      assert.equal(oauth.getRegistrationAddress('::ffff:203.0.113.7'), '203.0.113.7');
+      assert.equal(oauth.getRegistrationAddress('2001:db8:1:2:3:4:5:6'), '2001:db8:1:2::/64');
+      assert.equal(oauth.getRegistrationAddress('2001:db8:1:2::ffff'), '2001:db8:1:2::/64');
+      assert.equal(oauth.getRegistrationAddress('2001:db8:1:3::1'), '2001:db8:1:3::/64');
+      assert.equal(oauth.getRegistrationAddress('::1'), '0:0:0:0::/64');
+      for (const ip of [ undefined, '', 'not an address' ]) {
+        assert.equal(oauth.getRegistrationAddress(ip), 'unknown');
+      }
+    });
+
+    it('gives the addresses of one IPv6 /64 one allowance', async function () {
+      const oauth = apos.modules['@apostrophecms/oauth'];
+      for (let i = 1; i <= 20; i++) {
+        await oauth.checkRegistrationRate(`2001:db8:5:6::${i.toString(16)}`);
+      }
+      await assert.rejects(
+        oauth.checkRegistrationRate('2001:db8:5:6:ffff::1'),
+        e => e.status === 429
+      );
+      await oauth.checkRegistrationRate('2001:db8:5:7::1');
+    });
+
+    it('takes false to turn the limit off, and refuses a bad option', async function () {
+      const oauth = apos.modules['@apostrophecms/oauth'];
+      const { registrationThrottle } = oauth.options;
+      try {
+        oauth.options.registrationThrottle = false;
+        for (let i = 0; i < 25; i++) {
+          await oauth.checkRegistrationRate('203.0.113.9');
+        }
+        const bads = [
+          true,
+          {},
+          {
+            allowedRegistrations: 0,
+            perMinutes: 60
+          },
+          {
+            allowedRegistrations: 5,
+            perMinutes: 1.5
+          }
+        ];
+        for (const bad of bads) {
+          oauth.options.registrationThrottle = bad;
+          assert.throws(() => oauth.validateOptions(), /registrationThrottle option/);
+        }
+      } finally {
+        oauth.options.registrationThrottle = registrationThrottle;
+        oauth.validateOptions();
+      }
+    });
+  });
+
+  describe('capping unapproved clients', function () {
+    let cookie;
+
+    before(async function () {
+      await t.createUser(apos, 'editor', { username: 'capper' });
+      const jar = await t.loginAs(apos, 'capper');
+      cookie = jar.getCookieStringSync(apos.http.getBase());
+    });
+
+    function countUnapproved() {
+      return apos.modules['@apostrophecms/oauth'].clients.countDocuments({
+        source: 'dcr',
+        approvedAt: null,
+        expiresAt: { $gt: new Date() }
+      });
+    }
+
+    function registerTool() {
+      return register(apos, {
+        redirect_uris: [ 'https://tool.example.com/callback' ]
+      });
+    }
+
+    it('refuses new clients while too many wait, until one is approved', async function () {
+      const oauth = apos.modules['@apostrophecms/oauth'];
+      assert.equal(oauth.options.maxUnapprovedClients, 10000);
+      const { maxUnapprovedClients } = oauth.options;
+      const logWarn = oauth.logWarn;
+      const warnings = [];
+      oauth.logWarn = (...args) => warnings.push(args);
+      oauth.capWarnedAt = null;
+      try {
+        oauth.options.maxUnapprovedClients = (await countUnapproved()) + 1;
+        const waiting = await registerTool();
+        assert.equal(waiting.status, 201);
+        for (let i = 0; i < 2; i++) {
+          await assertOauthError(await registerTool(), 503, 'temporarily_unavailable');
+        }
+        // Once a minute at most, while it stays reached
+        const capWarnings = warnings.filter(args => args[1] === 'unapproved-clients-cap-reached');
+        assert.equal(capWarnings.length, 1);
+        const { maxUnapprovedClients: logged } = capWarnings[0][2];
+        assert.equal(logged, oauth.options.maxUnapprovedClients);
+
+        // An approved client no longer waits
+        const client = await waiting.json();
+        await connect(apos, {
+          client,
+          cookie
+        });
+        const record = await oauth.clients.findOne({ _id: client.client_id });
+        assert.ok(record.approvedAt instanceof Date);
+        assert.equal((await registerTool()).status, 201);
+
+        // Nor does an expired one
+        await assertOauthError(await registerTool(), 503, 'temporarily_unavailable');
+        await oauth.clients.updateMany(
+          {
+            source: 'dcr',
+            approvedAt: null
+          },
+          { $set: { expiresAt: new Date(Date.now() - 1000) } }
+        );
+        assert.equal((await registerTool()).status, 201);
+      } finally {
+        oauth.options.maxUnapprovedClients = maxUnapprovedClients;
+        oauth.logWarn = logWarn;
+      }
+    });
+
+    it('takes false to turn the cap off, and refuses a bad option', async function () {
+      const oauth = apos.modules['@apostrophecms/oauth'];
+      const { maxUnapprovedClients } = oauth.options;
+      try {
+        oauth.options.maxUnapprovedClients = false;
+        oauth.validateOptions();
+        assert.equal((await registerTool()).status, 201);
+        for (const bad of [ true, 0, -1, 1.5, '100' ]) {
+          oauth.options.maxUnapprovedClients = bad;
+          assert.throws(() => oauth.validateOptions(), /maxUnapprovedClients option/);
+        }
+      } finally {
+        oauth.options.maxUnapprovedClients = maxUnapprovedClients;
+        oauth.validateOptions();
+      }
+    });
+  });
+
+  describe('keeping and removing clients', function () {
+    let cookie;
+
+    before(async function () {
+      await t.createUser(apos, 'editor', { username: 'approver' });
+      const jar = await t.loginAs(apos, 'approver');
+      cookie = jar.getCookieStringSync(apos.http.getBase());
+    });
+
+    function getRecord(clientId) {
+      return apos.modules['@apostrophecms/oauth'].clients.findOne({ _id: clientId });
+    }
+
+    async function registerTool() {
+      return (await register(apos, {
+        redirect_uris: [ 'https://tool.example.com/callback' ],
+        grant_types: [ 'authorization_code', 'refresh_token' ]
+      })).json();
+    }
+
+    it('keeps a client nobody approves for an hour', async function () {
+      const client = await registerTool();
+      const record = await getRecord(client.client_id);
+      assert.equal(record.expiresAt - record.createdAt, HOUR);
+    });
+
+    it('keeps a client nobody approves for unapprovedClientLifetime', async function () {
+      const oauth = apos.modules['@apostrophecms/oauth'];
+      const { unapprovedClientLifetime } = oauth.options;
+      try {
+        oauth.options.unapprovedClientLifetime = 15 * 60;
+        const client = await registerTool();
+        const record = await getRecord(client.client_id);
+        assert.equal(record.expiresAt - record.createdAt, 15 * 60 * 1000);
+      } finally {
+        oauth.options.unapprovedClientLifetime = unapprovedClientLifetime;
+      }
+    });
+
+    it('keeps an approved client as long as its connection', async function () {
+      const client = await registerTool();
+      await connect(apos, {
+        client,
+        cookie
+      });
+      const record = await getRecord(client.client_id);
+      const connection = await apos.modules['@apostrophecms/oauth'].connections.findOne({
+        clientId: client.client_id
+      });
+      assert.equal(record.expiresAt.getTime(), connection.expiresAt.getTime());
+      assert.ok(await apos.modules['@apostrophecms/oauth'].getClient(client.client_id));
+    });
+
+    it('never shortens a client\'s time for a later approval', async function () {
+      const oauth = apos.modules['@apostrophecms/oauth'];
+      const client = await registerTool();
+      const later = new Date(Date.now() + (60 * DAY));
+      await oauth.keepClient(client.client_id, later);
+      await connect(apos, {
+        client,
+        cookie
+      });
+      const record = await getRecord(client.client_id);
+      assert.equal(record.expiresAt.getTime(), later.getTime());
+    });
+
+    it('leaves a cached metadata document\'s expiry alone', async function () {
+      const oauth = apos.modules['@apostrophecms/oauth'];
+      const expiresAt = new Date(Date.now() + 60000);
+      await oauth.clients.insertOne({
+        _id: 'https://kept.example.com/client.json',
+        source: 'cimd',
+        metadata: {},
+        expiresAt
+      });
+      await oauth.keepClient('https://kept.example.com/client.json', new Date(Date.now() + DAY));
+      assert.equal(
+        (await getRecord('https://kept.example.com/client.json')).expiresAt.getTime(),
+        expiresAt.getTime()
+      );
+    });
+
+    it('stops finding an expired client, and removes it', async function () {
+      const oauth = apos.modules['@apostrophecms/oauth'];
+      const client = await registerTool();
+      await oauth.clients.updateOne(
+        { _id: client.client_id },
+        { $set: { expiresAt: new Date(Date.now() - 1000) } }
+      );
+      assert.equal(await oauth.getClient(client.client_id), null);
+      // MongoDB's TTL monitor runs once a minute, out of reach here. The
+      // Postgres and SQLite adapters emulate it, and can be asked to run now
+      const reaper = apos.dbClient._ttlReaper;
+      if (reaper) {
+        await reaper.run();
+        assert.equal(await getRecord(client.client_id), null);
+      }
+    });
+
+    it('still finds a client registered before clients expired', async function () {
+      const oauth = apos.modules['@apostrophecms/oauth'];
+      await oauth.clients.insertOne({
+        _id: 'legacy-client',
+        source: 'dcr',
+        metadata: { redirect_uris: [ 'https://tool.example.com/callback' ] },
+        createdAt: new Date()
+      });
+      assert.equal((await oauth.getClient('legacy-client')).clientId, 'legacy-client');
+    });
+  });
+
   describe('matching redirect URIs', function () {
     const client = {
       metadata: {
@@ -310,6 +600,87 @@ describe('OAuth: clients', function () {
       const cached = await apos.modules['@apostrophecms/oauth'].clients.findOne({ _id: DOCUMENT_URL });
       const seconds = (cached.expiresAt - cached.fetchedAt) / 1000;
       assert.ok(Math.abs(seconds - 600) < 5, String(seconds));
+    });
+
+    describe('limiting fetches', function () {
+      const oauth = () => apos.modules['@apostrophecms/oauth'];
+
+      beforeEach(async function () {
+        await oauth().registrations.deleteMany({ _id: /^fetch\|/ });
+        answer = url => ({
+          document: document({ client_id: url }),
+          maxAge: 600
+        });
+      });
+
+      it('refuses an address that makes the server fetch too many documents', async function () {
+        const { allowedFetches } = oauth().options.documentFetchThrottle;
+        assert.equal(allowedFetches, 20);
+        const url = i => `https://client.example.com/oauth/${i}.json`;
+        for (let i = 0; i < allowedFetches; i++) {
+          await oauth().getClient(url(i), { ip: '203.0.113.20' });
+        }
+        await assert.rejects(
+          oauth().getClient(url('one-more'), { ip: '203.0.113.20' }),
+          e => (e.status === 429) && (e.oauth.error === 'too_many_requests') &&
+            /Try again in \d+ minutes?\./.test(e.oauth.error_description)
+        );
+        // Nothing was fetched for the refused request
+        assert.equal(fetched.length, allowedFetches);
+        // A cached document costs nothing, so a tool already known still works
+        assert.ok(await oauth().getClient(url(0), { ip: '203.0.113.20' }));
+        // Another address has its own allowance, and so do registrations
+        assert.ok(await oauth().getClient(url('other'), { ip: '203.0.113.21' }));
+        await oauth().checkRegistrationRate('203.0.113.20');
+      });
+
+      it('counts a fetch that fails, and none for a URL it would never fetch', async function () {
+        answer = () => {
+          throw new Error('unreachable');
+        };
+        const { allowedFetches } = oauth().options.documentFetchThrottle;
+        for (let i = 0; i < allowedFetches; i++) {
+          await assert.rejects(
+            oauth().getClient(DOCUMENT_URL, { ip: '203.0.113.22' }),
+            e => e.status === 400
+          );
+          // Not a valid document URL: refused before any fetch
+          await assert.rejects(
+            oauth().getClient('https://client.example.com/', { ip: '203.0.113.22' }),
+            e => e.status === 400
+          );
+        }
+        await assert.rejects(
+          oauth().getClient(DOCUMENT_URL, { ip: '203.0.113.22' }),
+          e => e.status === 429
+        );
+      });
+
+      it('limits no call without an address, takes false to turn the limit off, and refuses a bad option', async function () {
+        const { documentFetchThrottle } = oauth().options;
+        for (let i = 0; i < 25; i++) {
+          await oauth().getClient(`https://client.example.com/internal/${i}.json`);
+        }
+        try {
+          oauth().options.documentFetchThrottle = false;
+          for (let i = 0; i < 25; i++) {
+            await oauth().getClient(`https://client.example.com/off/${i}.json`, { ip: '203.0.113.23' });
+          }
+          for (const bad of [ true, {}, {
+            allowedFetches: 0,
+            perMinutes: 60
+          }, {
+            allowedFetches: 5,
+            perMinutes: 1.5
+          } ]) {
+            oauth().options.documentFetchThrottle = bad;
+            assert.throws(() => oauth().validateOptions(), /documentFetchThrottle option/);
+          }
+        } finally {
+          oauth().options.documentFetchThrottle = documentFetchThrottle;
+          oauth().validateOptions();
+        }
+      });
     });
 
     it('keeps the cache time within bounds', async function () {

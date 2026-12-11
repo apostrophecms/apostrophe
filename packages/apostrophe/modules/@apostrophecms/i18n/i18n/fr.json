@@ -499,6 +499,7 @@
   "oauthReturnToLocal": "{{ name }}, sur cet ordinateur",
   "oauthServerError": "Un problème est survenu sur ce site.",
   "oauthSite": "Site",
+  "oauthTooManyRequests": "Ce site a vérifié trop d'outils pour votre réseau en peu de temps. Patientez un moment, puis réessayez.",
   "oauthUnknownClient": "Ce site ne reconnaît pas l'outil qui vous a envoyé ici.",
   "oauthUser": "En tant que",
   "office": "Documents Office",

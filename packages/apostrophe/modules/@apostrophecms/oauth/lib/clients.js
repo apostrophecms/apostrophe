@@ -13,14 +13,30 @@
 // Clients with a secret, registered by an admin, are later work (see the
 // design note).
 //
-// Both are kept in one collection, `_id` being the `client_id`: DCR clients
-// for good, CIMD documents until their cache expires.
+// Both are kept in one collection, `_id` being the `client_id`. Each has an
+// `expiresAt`, and the TTL index removes it then:
+//
+// - A CIMD document when its cache expires.
+// - A DCR client `unapprovedClientLifetime` (an hour by default) after it
+//   registers, unless a user approves it. Anyone may register, so a client
+//   nobody approves mustn't stay. Each approval moves its `expiresAt` to
+//   the end of the connection it starts, never earlier, so the client lasts
+//   as long as its longest connection.
+//
+// The register endpoint is also limited per address (see
+// `checkRegistrationRate`), and refuses new clients while too many wait for
+// an approval (see `checkUnapprovedClients`). Fetching a CIMD document is
+// limited per address too (see `checkDocumentFetchRate` in lib/cimd.js).
 
 const crypto = require('node:crypto');
+const ipaddr = require('ipaddr.js');
 
 const MAX_REDIRECT_URIS = 10;
 const MAX_URL_LENGTH = 2000;
 const MAX_TEXT_LENGTH = 200;
+// How often each process logs that the cap on unapproved clients was
+// reached, while it stays reached
+const CAP_WARNING_INTERVAL_MS = 60 * 1000;
 const GRANT_TYPES = [ 'authorization_code', 'refresh_token' ];
 // Never valid as a redirect: a URL of these runs or shows content, or
 // starts a call or a message, instead of reaching the client. What a browser
@@ -38,12 +54,146 @@ module.exports = (self) => {
   return {
     async ensureClientsCollection() {
       self.clients = self.apos.db.collection('aposOauthClients');
-      // Cached CIMD documents expire. DCR clients have no `expiresAt` and
-      // stay off the index
+      // Sparse: DCR clients registered before they expired have no
+      // `expiresAt`, and are kept
       await self.clients.createIndex({ expiresAt: 1 }, {
         expireAfterSeconds: 0,
         sparse: true
       });
+      // For checkUnapprovedClients
+      await self.clients.createIndex({
+        source: 1,
+        approvedAt: 1
+      });
+      // Registrations counted per address (see checkRegistrationRate)
+      self.registrations = self.apos.db.collection('aposOauthRegistrations');
+      await self.registrations.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+    },
+
+    // What registrations are counted by, for `checkRegistrationRate`: an
+    // IPv4 address, or an IPv6 address's /64 prefix, since one network
+    // (often one home or one server) usually has a whole /64 to pick
+    // addresses from. An IPv4 address written as IPv6 (`::ffff:1.2.3.4`)
+    // counts as the IPv4 address
+    getRegistrationAddress(ip) {
+      if ((typeof ip !== 'string') || !ipaddr.isValid(ip)) {
+        // `req.ip` is unset only when the socket is already gone
+        return 'unknown';
+      }
+      const address = ipaddr.process(ip);
+      if (address.kind() === 'ipv4') {
+        return address.toString();
+      }
+      const prefix = address.parts.slice(0, 4)
+        .map(part => part.toString(16))
+        .join(':');
+      return `${prefix}::/64`;
+    },
+
+    // Throws a `503` OAuth error while `maxUnapprovedClients` DCR clients
+    // wait for a user's approval. Normal use never gets near the cap: it's
+    // there so that registering from many addresses, past
+    // `checkRegistrationRate`, still can't fill the clients collection.
+    // While it's reached, tools already approved keep working; only new
+    // registrations wait, at most `unapprovedClientLifetime`, for unapproved
+    // clients to expire.
+    // Requests registering at the same moment may each pass the check, so
+    // the cap can be passed by a few
+    async checkUnapprovedClients(req) {
+      const max = self.options.maxUnapprovedClients;
+      if (!max) {
+        return;
+      }
+      const count = await self.clients.countDocuments({
+        source: 'dcr',
+        approvedAt: null,
+        expiresAt: { $gt: new Date() }
+      });
+      if (count < max) {
+        return;
+      }
+      const now = Date.now();
+      if (!self.capWarnedAt || (now - self.capWarnedAt >= CAP_WARNING_INTERVAL_MS)) {
+        self.capWarnedAt = now;
+        self.logWarn(req, 'unapproved-clients-cap-reached', {
+          count,
+          maxUnapprovedClients: max
+        });
+      }
+      throw self.oauthError(
+        'temporarily_unavailable',
+        'Too many clients are waiting for approval. Try again later.',
+        503
+      );
+    },
+
+    // Throws a `429` OAuth error once the address `ip` has registered
+    // `registrationThrottle.allowedRegistrations` clients in the current
+    // window of `registrationThrottle.perMinutes`. Counts this registration
+    // otherwise
+    async checkRegistrationRate(ip) {
+      const throttle = self.options.registrationThrottle;
+      if (!throttle) {
+        return;
+      }
+      const minutes = await self.countForAddress('', ip, {
+        allowed: throttle.allowedRegistrations,
+        perMinutes: throttle.perMinutes
+      });
+      if (minutes) {
+        throw self.oauthError(
+          'too_many_requests',
+          `Too many clients registered from this address. Try again in ${minutes} minute${(minutes === 1) ? '' : 's'}.`,
+          429
+        );
+      }
+    },
+
+    // Counts one more of something an address may do `allowed` times per
+    // window of `perMinutes`. Returns 0 when it was counted, or the minutes
+    // until the window ends when the address has used its allowance.
+    // `prefix` keeps what is counted apart: '' for registrations, as they
+    // were first stored, 'fetch|' for fetched client metadata documents
+    // (see lib/cimd.js). The address is counted as `getRegistrationAddress`
+    // gives it. The window is fixed, not sliding: it's cheap, and an
+    // address gets at most twice the allowance across a window's edge
+    async countForAddress(prefix, ip, { allowed, perMinutes }) {
+      const windowMs = perMinutes * 60 * 1000;
+      const windowStart = Math.floor(Date.now() / windowMs) * windowMs;
+      const _id = `${prefix}${self.getRegistrationAddress(ip)}|${windowStart}`;
+      // A conditional increment is one statement on every database, so two
+      // requests can't both take the last place. Not an upsert, which the
+      // Postgres and SQLite adapters do as a read, then a write
+      const counted = async () => {
+        const { matchedCount } = await self.registrations.updateOne({
+          _id,
+          count: { $lt: allowed }
+        }, {
+          $inc: { count: 1 }
+        });
+        return matchedCount === 1;
+      };
+      if (await counted()) {
+        return 0;
+      }
+      try {
+        // The window's first
+        await self.registrations.insertOne({
+          _id,
+          count: 1,
+          expiresAt: new Date(windowStart + windowMs)
+        });
+        return 0;
+      } catch (e) {
+        if (e.code !== 11000) {
+          throw e;
+        }
+      }
+      // Another request started the window first
+      if (await counted()) {
+        return 0;
+      }
+      return Math.max(1, Math.ceil((windowStart + windowMs - Date.now()) / 60000));
     },
 
     // Registers a client from DCR metadata. Returns the registration
@@ -52,11 +202,13 @@ module.exports = (self) => {
       const metadata = self.validateClientMetadata(input);
       const clientId = crypto.randomBytes(24).toString('base64url');
       const createdAt = new Date();
+      const lifetimeMs = self.options.unapprovedClientLifetime * 1000;
       await self.clients.insertOne({
         _id: clientId,
         source: 'dcr',
         metadata,
-        createdAt
+        createdAt,
+        expiresAt: new Date(createdAt.getTime() + lifetimeMs)
       });
       return {
         client_id: clientId,
@@ -69,7 +221,12 @@ module.exports = (self) => {
     // null when there is none. For a CIMD client id, fetches the document if
     // it isn't cached, and throws an `invalid_client` OAuth error when it
     // can't be fetched or isn't valid
-    async getClient(clientId) {
+    //
+    // `ip` is the address of the request that named the client, when it
+    // may be anyone's: fetching a document is then limited per address (see
+    // `checkDocumentFetchRate`), and a `429` OAuth error is thrown past the
+    // limit
+    async getClient(clientId, { ip } = {}) {
       if ((typeof clientId !== 'string') || !clientId.length || (clientId.length > MAX_URL_LENGTH)) {
         return null;
       }
@@ -77,17 +234,41 @@ module.exports = (self) => {
         if (!self.options.clientMetadataDocuments) {
           return null;
         }
-        return self.getClientFromDocument(clientId);
+        return self.getClientFromDocument(clientId, { ip });
       }
+      // The TTL index removes an expired client within a minute or so
       const client = await self.clients.findOne({
         _id: clientId,
-        source: 'dcr'
+        source: 'dcr',
+        $or: [
+          { expiresAt: { $gt: new Date() } },
+          { expiresAt: null }
+        ]
       });
       return client && {
         clientId,
         source: 'dcr',
         metadata: client.metadata
       };
+    },
+
+    // Keeps a DCR client at least until `until`, for an approval: the end
+    // of the connection it starts. A CIMD document's cache is left alone
+    async keepClient(clientId, until) {
+      await self.clients.updateOne({
+        _id: clientId,
+        source: 'dcr',
+        approvedAt: null
+      }, {
+        $set: { approvedAt: new Date() }
+      });
+      await self.clients.updateOne({
+        _id: clientId,
+        source: 'dcr',
+        expiresAt: { $lt: until }
+      }, {
+        $set: { expiresAt: until }
+      });
     },
 
     // Checks client metadata from DCR or a CIMD document. Returns the

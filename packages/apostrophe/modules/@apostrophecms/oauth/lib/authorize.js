@@ -51,10 +51,21 @@ module.exports = (self) => {
       // Errors shown to the user, sent nowhere
       let client;
       try {
-        client = await self.getClient(query.client_id);
+        client = await self.getClient(query.client_id, { ip: req.ip });
       } catch (e) {
         if (!e.oauth) {
           throw e;
+        }
+        // Not the tool's fault, and nothing was fetched
+        if (e.status === 429) {
+          self.logWarn(req, 'client-document-fetch-limit', {
+            clientId: self.clipForLog(query.client_id)
+          });
+          return self.sendErrorPage(req, res, 429, {
+            reason: req.t('apostrophe:oauthTooManyRequests'),
+            advice: 'retry',
+            details: e.oauth
+          });
         }
         self.logWarn(req, 'client-document-failed', {
           clientId: self.clipForLog(query.client_id),
@@ -337,9 +348,16 @@ module.exports = (self) => {
     },
 
     // Issues a one-time code for an approved request. Only its hash is
-    // stored. Returns the code
+    // stored. Returns the code. A DCR client is kept for as long as the
+    // connection the code starts may last (see lib/clients.js)
     async createCode(user, request) {
       const code = crypto.randomBytes(32).toString('base64url');
+      const createdAt = new Date();
+      // Counted from the approval, as in exchangeCode
+      await self.keepClient(
+        request.clientId,
+        new Date(createdAt.getTime() + (self.options.connectionLifetime * 1000))
+      );
       await self.codes.insertOne({
         _id: self.hashSecret(code),
         userId: user._id,
@@ -350,8 +368,8 @@ module.exports = (self) => {
         scope: request.scope,
         resource: request.resource,
         codeChallenge: request.codeChallenge,
-        createdAt: new Date(),
-        expiresAt: new Date(Date.now() + LIFETIME_MS)
+        createdAt,
+        expiresAt: new Date(createdAt.getTime() + LIFETIME_MS)
       });
       return code;
     },

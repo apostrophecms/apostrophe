@@ -499,6 +499,7 @@
   "oauthReturnToLocal": "{{ name }}, neste computador",
   "oauthServerError": "Algo deu errado neste site.",
   "oauthSite": "Site",
+  "oauthTooManyRequests": "Este site verificou ferramentas demais para a sua rede em pouco tempo. Aguarde um pouco e tente novamente.",
   "oauthUnknownClient": "Este site não reconhece a ferramenta que enviou você até aqui.",
   "oauthUser": "Como",
   "office": "Office",
