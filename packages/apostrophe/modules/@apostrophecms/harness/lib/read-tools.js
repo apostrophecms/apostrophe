@@ -237,8 +237,12 @@ module.exports = (self) => {
       name: 'get_page_tree',
       label: 'apostrophe:aiToolGetPageTree',
       description: 'The page tree in tree order: each page with its id, title, slug, type, ' +
-        'level, parent and number of children. Starts at the home page or at "root"; ' +
-        'when "truncated", read on from a deeper root.',
+        'level, parent and number of children. Starts at the home page or at "root". ' +
+        'A page with "children" that are not listed is at the depth limit: read them ' +
+        'with that page as "root". Without "truncated", every page down to "depth" is ' +
+        'listed. With it, the result ran out of room: read on with "offset" set to its ' +
+        '"next", keeping "root" and "depth"; "incomplete" names the pages whose ' +
+        'children continue there.',
       input: () => ({
         type: 'object',
         properties: {
@@ -253,6 +257,12 @@ module.exports = (self) => {
             maximum: 5,
             default: 2,
             description: 'Levels below the start'
+          },
+          offset: {
+            type: 'integer',
+            minimum: 0,
+            default: 0,
+            description: 'Pages to skip in tree order: the "next" of the previous read'
           },
           ...locale('The locale of the tree, when "root" is not an id; the current one ' +
             'when omitted')

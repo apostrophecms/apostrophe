@@ -4,8 +4,9 @@
 
 const PREVIEW_CHARS = 80;
 // Characters of the page tree's result budget kept for the result's fields
-// other than `pages` (`locale`, `truncated`)
-const TREE_HEADROOM = 200;
+// other than `pages` (`locale`, `truncated`, `next`, and `incomplete`, which
+// holds up to one id per level of the deepest tree)
+const TREE_HEADROOM = 400;
 
 module.exports = (self) => {
   return {
@@ -435,7 +436,7 @@ module.exports = (self) => {
     },
 
     async getPageTree(req, {
-      root, depth, locale
+      root, depth, locale, offset = 0
     }) {
       // A root named by id is read in its own locale
       const named = root && !root.startsWith('/') && await self.findReadable(req, root);
@@ -465,46 +466,61 @@ module.exports = (self) => {
           : `No home page the user can read in the locale ${readReq.locale}.`);
       }
       const allowed = self.getDocTypeNames();
-      // Pages are added while the result stays within the tool's budget
+      // Pages are added while the result stays within the tool's budget.
+      // Reaching the depth limit is not truncation: a page's "children" count
+      // already says what lies below it
       const room = self.apos.ai.getTool('get_page_tree').maxResultChars - TREE_HEADROOM;
       const pages = [];
       let size = 0;
-      let truncated = false;
-      collect(top, null);
+      // Pages passed so far in tree order, whether listed or skipped by `offset`
+      let index = 0;
+      // Where the budget ran out: the first page left out and the ids of the
+      // pages above it, whose children are not all listed yet
+      let stop = null;
+      collect(top, null, []);
       return {
         locale: readReq.locale,
         pages,
-        ...(truncated && { truncated })
+        ...(stop && {
+          truncated: true,
+          next: stop.index,
+          incomplete: stop.ancestors
+        })
       };
 
-      function collect(page, parentId) {
+      function collect(page, parentId, ancestors) {
         // A type AI may not read takes its branch with it
-        if (!allowed.includes(page.type)) {
+        if (stop || !allowed.includes(page.type)) {
           return;
         }
         const children = page._children || [];
-        const row = {
-          _id: page._id,
-          title: page.title,
-          slug: page.slug,
-          type: page.type,
-          level: page.level,
-          parentId,
-          children: children.length
-        };
-        const rowSize = getSize(row) + 1;
-        if (truncated || (size + rowSize > room)) {
-          truncated = true;
-          return;
+        if (index >= offset) {
+          const row = {
+            _id: page._id,
+            title: page.title,
+            slug: page.slug,
+            type: page.type,
+            level: page.level,
+            parentId,
+            children: children.length
+          };
+          const rowSize = getSize(row) + 1;
+          if (size + rowSize > room) {
+            stop = {
+              index,
+              ancestors
+            };
+            return;
+          }
+          pages.push(row);
+          size += rowSize;
         }
-        pages.push(row);
-        size += rowSize;
+        index++;
         if (page.level - top.level >= depth) {
-          truncated = truncated || (children.length > 0);
           return;
         }
         for (const child of children) {
-          collect(child, page._id);
+          collect(child, page._id, [ ...ancestors, page._id ]);
         }
       }
     },

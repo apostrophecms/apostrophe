@@ -1192,7 +1192,31 @@ describe('Harness: read tools and the schema read', function () {
         children: 1
       });
       assert.equal(page('/services/design/logos'), undefined);
-      assert.equal(result.truncated, true);
+      // The depth limit is not truncation: "children" says what lies below
+      assert.equal(result.truncated, undefined);
+      assert.equal(result.next, undefined);
+      assert.equal(result.incomplete, undefined);
+    });
+
+    it('should list every child of the start after one with children of its own', async function () {
+      const about = await apos.page.insert(userReq(), '_home', 'lastChild', {
+        title: 'About',
+        type: 'read-page',
+        slug: '/about'
+      });
+      try {
+        const result = await run('get_page_tree', { depth: 1 });
+        const home = result.pages[0];
+        const children = result.pages.filter(page => page.parentId === home._id);
+        const slugs = children.map(page => page.slug);
+
+        assert.equal(children.length, home.children);
+        assert(slugs.indexOf('/services') < slugs.indexOf('/about'));
+        assert.equal(result.pages.find(page => page.slug === '/services').children, 1);
+        assert.equal(result.truncated, undefined);
+      } finally {
+        await apos.page.delete(userReq(), about);
+      }
     });
 
     it('should start from a page named by slug or id', async function () {
@@ -1213,16 +1237,46 @@ describe('Harness: read tools and the schema read', function () {
       assert.deepEqual(byId.pages, bySlug.pages);
     });
 
-    it('should stop where its budget would, and say so', async function () {
+    it('should stop where its budget would, say so, and read on from "next"', async function () {
+      const whole = await run('get_page_tree', { depth: 5 });
       const tool = apos.ai.getTool('get_page_tree');
       const { maxResultChars } = tool;
-      tool.maxResultChars = 700;
+      tool.maxResultChars = 800;
       try {
-        const result = await run('get_page_tree', { depth: 5 });
+        const pages = [];
+        let offset = 0;
+        let reads = 0;
+        while (true) {
+          const result = await run('get_page_tree', {
+            depth: 5,
+            offset
+          });
+          reads++;
+          assert(result.pages.length > 0);
+          assert(JSON.stringify(result).length <= 800);
+          pages.push(...result.pages);
+          if (!result.truncated) {
+            assert.equal(result.next, undefined);
+            assert.equal(result.incomplete, undefined);
+            break;
+          }
+          assert.equal(result.next, pages.length);
+          // The pages whose children continue on the next read are those
+          // above its first page
+          const first = whole.pages[result.next];
+          const above = [];
+          let id = first.parentId;
+          while (id) {
+            above.unshift(id);
+            id = whole.pages.find(page => page._id === id).parentId;
+          }
+          assert.deepEqual(result.incomplete, above);
+          offset = result.next;
+          assert(reads < 50);
+        }
 
-        assert.equal(result.truncated, true);
-        assert(result.pages.length > 0);
-        assert(JSON.stringify(result).length <= 700);
+        assert(reads > 1);
+        assert.deepEqual(pages, whole.pages);
       } finally {
         tool.maxResultChars = maxResultChars;
       }
