@@ -1,7 +1,7 @@
 const assert = require('assert').strict;
 const t = require('../test-lib/test.js');
 const {
-  BASE_URL, PATH, TOKEN, USERNAME, createMcpApos, getUrl, post, withClient
+  BASE_URL, PATH, USERNAME, createMcpApos, getUrl, post, withClient
 } = require('./utils/mcp.js');
 const { ACTION, connect } = require('./utils/oauth.js');
 
@@ -231,12 +231,6 @@ describe('MCP: OAuth', function () {
       assert.equal(published.effect, 'publish');
       assert.deepEqual(published.client, entry.client);
     });
-
-    it('still takes the development token', async function () {
-      const response = await post(apos);
-      assert.equal(response.status, 200);
-      assert.equal(users[0].username, USERNAME);
-    });
   });
 
   // The harness refuses a write to a document saved since the door read it.
@@ -293,14 +287,6 @@ describe('MCP: OAuth', function () {
       // The writer never read it, so there is nothing to check against
       const result = await update(writer.access_token, article._id, 'Over MCP');
       assert.equal(result.written.length, 1);
-    });
-
-    it('guards the development token\'s calls too', async function () {
-      const article = await insertArticle();
-      await read(TOKEN, article._id);
-      await editAsBob(article._id);
-      const result = await update(TOKEN, article._id, 'Over MCP');
-      assert.equal(result.refused[0].reason, 'changed');
     });
 
     it('remembers only the seenLimit most recently seen documents', async function () {

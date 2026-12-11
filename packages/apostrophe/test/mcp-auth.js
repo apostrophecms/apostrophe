@@ -1,13 +1,14 @@
 const assert = require('assert').strict;
 const t = require('../test-lib/test.js');
 const {
-  BASE_URL, PATH, TOKEN, USERNAME, createMcpApos, getUrl, initializeMessage, post, withEnv
+  BASE_URL, PATH, USERNAME, createMcpApos, getToken, getUrl, initializeMessage, post
 } = require('./utils/mcp.js');
 
 // An MCP request acts as its bearer token's user and nothing else: the
 // express module's login-token check skips the route, the session cookie is
 // dropped, and the token is read from the `Authorization` header only. These
-// tests use APOS_MCP_DEV_TOKEN; test/mcp-oauth.js covers OAuth's tokens.
+// tests use an OAuth token; test/mcp-oauth.js covers OAuth's tokens
+// further, and test/mcp-api-keys.js the `apiKeys` option.
 
 // The OAuth server's 401 for the route: it points the tool at the route's
 // metadata. `error` only when a token was sent (RFC 6750)
@@ -43,7 +44,7 @@ describe('MCP: bearer tokens', function () {
     await t.destroy(apos);
   });
 
-  it('acts as the development token\'s user', async function () {
+  it('acts as the token\'s user', async function () {
     const response = await post(apos);
     assert.equal(response.status, 200);
     assert.equal(seen.length, 1);
@@ -80,7 +81,7 @@ describe('MCP: bearer tokens', function () {
       apos,
       { authorization: null },
       initializeMessage(),
-      `${PATH}?access_token=${TOKEN}`
+      `${PATH}?access_token=${getToken(apos)}`
     );
     assert.equal(response.status, 401);
     assert.equal(response.headers.get('www-authenticate'), challenge());
@@ -90,7 +91,7 @@ describe('MCP: bearer tokens', function () {
   it('takes no token from the body', async function () {
     const response = await post(apos, { authorization: null }, {
       ...initializeMessage(),
-      access_token: TOKEN
+      access_token: getToken(apos)
     });
     assert.equal(response.status, 401);
     assert.equal(response.headers.get('www-authenticate'), challenge());
@@ -98,33 +99,16 @@ describe('MCP: bearer tokens', function () {
   });
 
   it('takes a lowercase "bearer" scheme', async function () {
-    const response = await post(apos, { authorization: `bearer ${TOKEN}` });
+    const response = await post(apos, { authorization: `bearer ${getToken(apos)}` });
     assert.equal(response.status, 200);
     assert.equal(seen[0].username, USERNAME);
   });
 
   it('leaves other routes to the express module\'s login-token check', async function () {
     const response = await fetch(getUrl(apos, '/api/v1/@apostrophecms/page'), {
-      headers: { authorization: `Bearer ${TOKEN}` }
+      headers: { authorization: `Bearer ${getToken(apos)}` }
     });
     assert.equal(response.status, 401);
-  });
-
-  it('ignores the development token in production', function () {
-    withEnv({
-      APOS_MCP_DEV_TOKEN: `${TOKEN}:${USERNAME}`,
-      NODE_ENV: 'production'
-    }, () => {
-      assert.equal(apos.modules['@apostrophecms/mcp'].getDevToken(), null);
-    });
-  });
-
-  it('refuses a malformed development token', function () {
-    for (const value of [ TOKEN, 'short:editor', `${TOKEN}:` ]) {
-      withEnv({ APOS_MCP_DEV_TOKEN: value }, () => {
-        assert.throws(() => apos.modules['@apostrophecms/mcp'].getDevToken(), /APOS_MCP_DEV_TOKEN must be/);
-      });
-    }
   });
 });
 
@@ -155,7 +139,7 @@ describe('MCP: bearer tokens on a site that reads them from a cookie', function 
   it('takes no token from the cookie', async function () {
     const response = await post(apos, {
       authorization: null,
-      cookie: `access_token=${TOKEN}`
+      cookie: `access_token=${getToken(apos)}`
     });
     assert.equal(response.status, 401);
     assert.equal(response.headers.get('www-authenticate'), challenge());
