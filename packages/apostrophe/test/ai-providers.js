@@ -22,11 +22,12 @@ describe('AI: named providers and baseUrl', function() {
   let savedAnthropicKey;
 
   before(async function() {
-    // The adapters' default envKey variables would override the
-    // fixture keys below; keep the suite hermetic and restore at the end
+    // Anthropic's default envKey variable would override the fixture key
+    // below; keep the suite hermetic and restore at the end. OpenAI's key
+    // belongs to the openai adapter: no openai-compatible entry sends it
     savedOpenaiKey = process.env.APOS_OPENAI_KEY;
     savedAnthropicKey = process.env.APOS_ANTHROPIC_KEY;
-    delete process.env.APOS_OPENAI_KEY;
+    process.env.APOS_OPENAI_KEY = 'sk-openai-env';
     delete process.env.APOS_ANTHROPIC_KEY;
 
     // A minimal host speaking the Chat Completions dialect, echoing
@@ -116,7 +117,9 @@ describe('AI: named providers and baseUrl', function() {
   });
 
   after(async function() {
-    if (savedOpenaiKey !== undefined) {
+    if (savedOpenaiKey === undefined) {
+      delete process.env.APOS_OPENAI_KEY;
+    } else {
       process.env.APOS_OPENAI_KEY = savedOpenaiKey;
     }
     if (savedAnthropicKey !== undefined) {
@@ -209,6 +212,13 @@ describe('AI: named providers and baseUrl', function() {
         catalog.providers.groq.models['llama-3.3-70b-versatile'].reasoning,
         undefined
       );
+    });
+
+    it('lists only an aliased entry\'s own models', function() {
+      const { models } = apos.ai.modelCatalog().providers.groq;
+      assert.deepEqual(Object.keys(models), [
+        'llama-3.1-8b-instant', 'llama-3.3-70b-versatile'
+      ]);
     });
 
     it('reports the anthropic adapter\'s own declarations', function() {
@@ -492,6 +502,56 @@ describe('AI: named providers and baseUrl', function() {
       await apos.ai.generate(apos.task.getReq(), 'p');
       assert.equal(minted, 0);
       assert.equal(hits[0].headers.authorization, 'Bearer env-key');
+    });
+  });
+
+  describe('the openai-compatible entry\'s key', function() {
+    it('fails the boot when the entry names no key', async function() {
+      await t.destroy(apos);
+      apos = null;
+      let captured;
+      try {
+        await assert.rejects(t.create({
+          root: module,
+          exit: 'throw',
+          modules: {
+            capture: {
+              init(self) {
+                captured = self.apos;
+              }
+            },
+            '@apostrophecms/ai': {
+              options: {
+                providers: {
+                  'openai-compatible': { baseUrl }
+                }
+              }
+            }
+          }
+        }), /the "openai-compatible" provider requires an apiKey/);
+      } finally {
+        await t.destroy(captured);
+      }
+    });
+
+    it('reads the variable the entry names', async function() {
+      apos = await t.create({
+        root: module,
+        modules: {
+          '@apostrophecms/ai': {
+            options: {
+              providers: {
+                'openai-compatible': {
+                  baseUrl,
+                  envKey: 'APOS_OPENAI_KEY'
+                }
+              }
+            }
+          }
+        }
+      });
+      await apos.ai.generate(apos.task.getReq(), 'p');
+      assert.equal(hits[0].headers.authorization, 'Bearer sk-openai-env');
     });
   });
 });
