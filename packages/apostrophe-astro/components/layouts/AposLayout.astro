@@ -37,6 +37,8 @@ if (!config.staticBuild && headersToInclude && Array.isArray(headersToInclude)) 
 
 if (aposData.errorFetchingPage) {
   Astro.response.status = 500;
+} else if (aposData.forbidden) {
+  Astro.response.status = 403;
 }
 
 const LayoutComponent = aposData.user 

@@ -1197,6 +1197,83 @@ describe(`Database Adapter (${ADAPTER})`, function() {
         expect(doc.nested.a).to.equal(1);
         expect(doc.nested.b).to.equal(2);
       });
+
+      it('should create missing parent objects of a nested field', async function() {
+        await db.collection('test').insertOne({ _id: 'set3' });
+        const result = await db.collection('test').updateOne({ _id: 'set3' }, {
+          $set: {
+            'requests.oauth2': { token: 't1' },
+            'deep.er.still': 1
+          }
+        });
+        expect(result.modifiedCount).to.equal(1);
+        const doc = await db.collection('test').findOne({ _id: 'set3' });
+        expect(doc.requests).to.deep.equal({ oauth2: { token: 't1' } });
+        expect(doc.deep).to.deep.equal({ er: { still: 1 } });
+        const found = await db.collection('test').findOne({ 'requests.oauth2.token': 't1' });
+        expect(found._id).to.equal('set3');
+      });
+
+      it('should set several fields under the same missing parent', async function() {
+        await db.collection('test').insertOne({ _id: 'set4' });
+        await db.collection('test').updateOne({ _id: 'set4' }, {
+          $set: {
+            'parent.a': 1,
+            'parent.b': 2
+          }
+        });
+        const doc = await db.collection('test').findOne({ _id: 'set4' });
+        expect(doc.parent).to.deep.equal({
+          a: 1,
+          b: 2
+        });
+      });
+    });
+
+    describe('nested fields with missing parents', function() {
+      it('should $inc a nested field whose parent is missing', async function() {
+        await db.collection('test').insertOne({ _id: 'missing1' });
+        await db.collection('test').updateOne({ _id: 'missing1' }, { $inc: { 'stats.views': 2 } });
+        const doc = await db.collection('test').findOne({ _id: 'missing1' });
+        expect(doc.stats).to.deep.equal({ views: 2 });
+      });
+
+      it('should $push and $addToSet to a nested array whose parent is missing', async function() {
+        await db.collection('test').insertOne({ _id: 'missing2' });
+        await db.collection('test').updateOne({ _id: 'missing2' }, {
+          $push: { 'lists.pushed': 'a' },
+          $addToSet: { 'sets.added': 'b' }
+        });
+        const doc = await db.collection('test').findOne({ _id: 'missing2' });
+        expect(doc.lists).to.deep.equal({ pushed: [ 'a' ] });
+        expect(doc.sets).to.deep.equal({ added: [ 'b' ] });
+      });
+
+      it('should $currentDate a nested field whose parent is missing', async function() {
+        await db.collection('test').insertOne({ _id: 'missing3' });
+        await db.collection('test').updateOne({ _id: 'missing3' }, { $currentDate: { 'times.seen': true } });
+        const doc = await db.collection('test').findOne({ _id: 'missing3' });
+        expect(doc.times.seen).to.be.an.instanceof(Date);
+      });
+
+      it('should $unset in the same update as a nested $set', async function() {
+        await db.collection('test').insertOne({
+          _id: 'missing4',
+          old: 1,
+          kept: 2
+        });
+        const result = await db.collection('test').updateOne({ _id: 'missing4' }, {
+          $set: { 'fresh.value': 3 },
+          $unset: { old: 1 }
+        });
+        expect(result.modifiedCount).to.equal(1);
+        const doc = await db.collection('test').findOne({ _id: 'missing4' });
+        expect(doc).to.deep.equal({
+          _id: 'missing4',
+          kept: 2,
+          fresh: { value: 3 }
+        });
+      });
     });
 
     describe('$unset', function() {
@@ -3009,6 +3086,56 @@ describe(`Database Adapter (${ADAPTER})`, function() {
         .sort({ rank: -1 })
         .toArray();
       expect(down.map(doc => doc.rank)).to.deep.equal([ ...mixed ].reverse());
+    });
+
+    it('should sort null and missing values lowest, in both directions', async function() {
+      await db.collection('test').insertMany([
+        {
+          _id: 'n1',
+          rank: null
+        },
+        { _id: 'n2' },
+        {
+          _id: 's1',
+          rank: 'apple'
+        }
+      ]);
+
+      const up = await db.collection('test')
+        .find({})
+        .sort({ rank: 1 })
+        .toArray();
+      const down = await db.collection('test')
+        .find({})
+        .sort({ rank: -1 })
+        .toArray();
+      expect(up.slice(0, 2).map(doc => doc._id).sort()).to.deep.equal([ 'n1', 'n2' ]);
+      expect(up.slice(2).map(doc => doc.rank)).to.deep.equal([ ...ascending, 'apple' ]);
+      expect(down.slice(0, -2).map(doc => doc.rank)).to.deep.equal([ ...ascending, 'apple' ].reverse());
+      expect(down.slice(-2).map(doc => doc._id).sort()).to.deep.equal([ 'n1', 'n2' ]);
+    });
+
+    it('should sort a null date after the others when descending', async function() {
+      await db.collection('test').insertMany([
+        {
+          _id: 'never',
+          at: null
+        },
+        {
+          _id: 'old',
+          at: new Date('2026-01-01')
+        },
+        {
+          _id: 'new',
+          at: new Date('2026-06-01')
+        }
+      ]);
+
+      const down = await db.collection('test')
+        .find({ _id: { $in: [ 'never', 'old', 'new' ] } })
+        .sort({ at: -1 })
+        .toArray();
+      expect(down.map(doc => doc._id)).to.deep.equal([ 'new', 'old', 'never' ]);
     });
   });
 
