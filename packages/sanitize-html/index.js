@@ -1,7 +1,7 @@
 const htmlparser = require('htmlparser2');
 const escapeStringRegexp = require('escape-string-regexp');
 const { isPlainObject } = require('is-plain-object');
-const parseSrcset = require('parse-srcset');
+const parseSrcset = require('./lib/parse-srcset');
 const { parse: postcssParse } = require('postcss');
 const { naughtyHref: launderNaughtyHref } = require('launder');
 // Tags that can conceivably represent stand-alone media.
