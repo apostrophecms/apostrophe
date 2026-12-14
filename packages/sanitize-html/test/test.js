@@ -3321,4 +3321,100 @@ describe('sanitizeHtml', function() {
       );
     });
   });
+
+  describe('backslash and control characters in iframe and script src host checks', function() {
+    const bs = '\\';
+    const soh = String.fromCharCode(1);
+    const iframeOptions = {
+      allowedTags: [ 'iframe' ],
+      allowedAttributes: { iframe: [ 'src' ] },
+      allowedIframeHostnames: [ 'www.youtube.com', 'player.vimeo.com' ]
+    };
+    const iframeDomainOptions = {
+      allowedTags: [ 'iframe' ],
+      allowedAttributes: { iframe: [ 'src' ] },
+      allowedIframeDomains: [ 'zoom.us' ]
+    };
+    const relativeOptions = {
+      ...iframeOptions,
+      allowIframeRelativeUrls: true
+    };
+    const scriptHostnameOptions = {
+      allowedTags: [ 'script' ],
+      allowVulnerableTags: true,
+      allowedAttributes: { script: [ 'src' ] },
+      allowedScriptHostnames: [ 'www.authorized.com' ]
+    };
+    const scriptDomainOptions = {
+      allowedTags: [ 'script' ],
+      allowVulnerableTags: true,
+      allowedAttributes: { script: [ 'src' ] },
+      allowedScriptDomains: [ 'authorized.com' ]
+    };
+    const iframe = src => `<iframe src="${src}"></iframe>`;
+    const script = src => `<script src="${src}"></script>`;
+
+    it('should not let a backslash in the authority hide the real iframe host', function() {
+      [
+        [ `//evil.example${bs}@www.youtube.com/embed/x`, iframeOptions ],
+        [ `${bs}${bs}evil.example${bs}@player.vimeo.com/video/1`, iframeOptions ],
+        [ `/${bs}evil.example${bs}@www.youtube.com/embed/x`, iframeOptions ],
+        [ `//evil.example${bs}@www.youtube.com/embed/x`, relativeOptions ],
+        [ `//evil.example${bs}@us02web.zoom.us/embed/1`, iframeDomainOptions ],
+        [ `${bs}${bs}evil.example${bs}@x.zoom.us/`, iframeDomainOptions ]
+      ].forEach(([ src, options ]) => {
+        assert.strictEqual(sanitizeHtml(iframe(src), options), '<iframe></iframe>', src);
+      });
+    });
+
+    it('should not let a backslash in the authority hide the real script host', function() {
+      [
+        [ `//evil.example${bs}@www.authorized.com/lib.js`, scriptHostnameOptions ],
+        [ `${bs}${bs}evil.example${bs}@www.authorized.com/lib.js`, scriptHostnameOptions ],
+        [ `//evil.example${bs}@www.safe.authorized.com/lib.js`, scriptDomainOptions ]
+      ].forEach(([ src, options ]) => {
+        assert.strictEqual(sanitizeHtml(script(src), options), '<script></script>', src);
+      });
+    });
+
+    it('should not treat a control character followed by a protocol-relative src as relative', function() {
+      [
+        `${soh}/${bs}evil.example/`,
+        `${soh}${bs}${bs}evil.example/`,
+        `${soh}//evil.example/`
+      ].forEach(src => {
+        assert.strictEqual(sanitizeHtml(iframe(src), relativeOptions), '<iframe></iframe>', JSON.stringify(src));
+      });
+    });
+
+    it('should not treat a src with a scheme but no slashes as relative', function() {
+      [
+        'https:evil.example/x',
+        'https:/evil.example/x',
+        'HTTPS:evil.example/x',
+        'http:evil.example/x'
+      ].forEach(src => {
+        assert.strictEqual(sanitizeHtml(iframe(src), relativeOptions), '<iframe></iframe>', src);
+      });
+    });
+
+    it('should still keep allowed and relative src values', function() {
+      [
+        [ '//www.youtube.com/embed/x', iframeOptions ],
+        [ 'https://www.youtube.com/embed/x', iframeOptions ],
+        [ '//us02web.zoom.us/embed/1', iframeDomainOptions ],
+        [ '/embed/x', relativeOptions ],
+        [ 'embed/x?a=b#c', relativeOptions ],
+        [ '../embed/x', relativeOptions ]
+      ].forEach(([ src, options ]) => {
+        assert.strictEqual(sanitizeHtml(iframe(src), options), iframe(src), src);
+      });
+      [
+        [ '//www.authorized.com/lib.js', scriptHostnameOptions ],
+        [ 'https://www.safe.authorized.com/lib.js', scriptDomainOptions ]
+      ].forEach(([ src, options ]) => {
+        assert.strictEqual(sanitizeHtml(script(src), options), script(src), src);
+      });
+    });
+  });
 });
