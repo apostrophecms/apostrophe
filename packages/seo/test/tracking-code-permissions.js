@@ -1,6 +1,6 @@
 // Regression tests for GHSA-5rvg-vmhc-3w9w: the global fields that choose
-// which remote tracking script runs on the site must not be editable by
-// users who cannot publish the global document.
+// which remote tracking script runs on the site may be seen and changed only
+// by admins.
 
 const assert = require('assert').strict;
 const t = require('apostrophe/test-lib/util.js');
@@ -40,7 +40,7 @@ describe('@apostrophecms/seo - tracking code field permissions', function () {
         }
       }
     });
-    for (const role of [ 'contributor', 'editor' ]) {
+    for (const role of [ 'contributor', 'editor', 'admin' ]) {
       await t.createUser(apos, role);
       jars[role] = await t.loginAs(apos, role);
     }
@@ -126,28 +126,59 @@ describe('@apostrophecms/seo - tracking code field permissions', function () {
     assert.equal(draft.seoGoogleTrackingId || '', '');
   });
 
-  it('editor: can set the tracking code fields, and contributor edits keep them', async function () {
+  it('editor: PUT cannot set the tracking code fields of the global draft', async function () {
     await resetGlobal();
     await putGlobal('editor', {
       seoGoogleTagManager: 'GTM-EDITOR1',
-      seoGoogleTrackingId: 'G-EDITOR1'
+      seoGoogleTrackingId: 'G-EDITOR1',
+      seoSiteName: 'Editor Site Name'
+    });
+    const draft = await getGlobalDraft();
+    assert.equal(draft.seoSiteName, 'Editor Site Name');
+    assert.equal(draft.seoGoogleTagManager || '', '');
+    assert.equal(draft.seoGoogleTrackingId || '', '');
+  });
+
+  it('editor: PATCH cannot set the tracking code fields of the global draft', async function () {
+    await resetGlobal();
+    await patchGlobal('editor', {
+      seoGoogleTagManager: 'GTM-EDITOR2',
+      seoGoogleTrackingId: 'G-EDITOR2',
+      seoSiteName: 'Editor Site Name 2'
+    });
+    const draft = await getGlobalDraft();
+    assert.equal(draft.seoSiteName, 'Editor Site Name 2');
+    assert.equal(draft.seoGoogleTagManager || '', '');
+    assert.equal(draft.seoGoogleTrackingId || '', '');
+  });
+
+  it('admin: can set the tracking code fields, which editors and contributors can neither see nor change', async function () {
+    await resetGlobal();
+    await putGlobal('admin', {
+      seoGoogleTagManager: 'GTM-ADMIN1',
+      seoGoogleTrackingId: 'G-ADMIN1'
     });
     let draft = await getGlobalDraft();
-    assert.equal(draft.seoGoogleTagManager, 'GTM-EDITOR1');
-    assert.equal(draft.seoGoogleTrackingId, 'G-EDITOR1');
-    const html = await previewAs('editor');
+    assert.equal(draft.seoGoogleTagManager, 'GTM-ADMIN1');
+    assert.equal(draft.seoGoogleTrackingId, 'G-ADMIN1');
+    const html = await previewAs('admin');
     assert(html.includes('googletagmanager.com/gtm.js'));
-    assert(html.includes('GTM-EDITOR1'));
-    assert(html.includes('G-EDITOR1'));
+    assert(html.includes('GTM-ADMIN1'));
+    assert(html.includes('G-ADMIN1'));
 
-    await putGlobal('contributor', {
-      seoGoogleTagManager: 'GTM-CONTRIB3',
-      seoGoogleTrackingId: 'G-CONTRIB3',
-      seoSiteName: 'Contributor Site Name 3'
-    });
-    draft = await getGlobalDraft();
-    assert.equal(draft.seoSiteName, 'Contributor Site Name 3');
-    assert.equal(draft.seoGoogleTagManager, 'GTM-EDITOR1');
-    assert.equal(draft.seoGoogleTrackingId, 'G-EDITOR1');
+    for (const role of [ 'editor', 'contributor' ]) {
+      const fetched = await apos.http.get(globalUrl(draft._id), { jar: jars[role] });
+      assert.equal(fetched.seoGoogleTagManager, undefined, role);
+      assert.equal(fetched.seoGoogleTrackingId, undefined, role);
+      await putGlobal(role, {
+        seoGoogleTagManager: `GTM-${role}`,
+        seoGoogleTrackingId: `G-${role}`,
+        seoSiteName: `Site Name by ${role}`
+      });
+      draft = await getGlobalDraft();
+      assert.equal(draft.seoSiteName, `Site Name by ${role}`);
+      assert.equal(draft.seoGoogleTagManager, 'GTM-ADMIN1', role);
+      assert.equal(draft.seoGoogleTrackingId, 'G-ADMIN1', role);
+    }
   });
 });
