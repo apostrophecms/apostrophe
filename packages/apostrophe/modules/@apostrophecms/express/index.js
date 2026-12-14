@@ -394,7 +394,10 @@ module.exports = {
         self.options.expressBearerToken || {}
       ),
       async bearerTokens(req, res, next) {
-        if (!req.token) {
+        // The MCP route takes bearer tokens of its own kind (its
+        // OAuth tokens): it sets `req.aposMcpBearerToken` in a middleware that
+        // runs before this module's, and checks the token itself
+        if (!req.token || req.aposMcpBearerToken) {
           return next();
         }
         // The token can come from the query string, where qs
@@ -657,7 +660,7 @@ module.exports = {
           }
           if (!sessionOptions.store.name) {
             // require from this module's dependencies
-            const MongoStore = require('connect-mongo');
+            const { MongoStore } = require('connect-mongo');
             sessionOptions.store = MongoStore.create(sessionOptions.store.options);
           } else {
             // require from project's dependencies
@@ -764,6 +767,16 @@ module.exports = {
         });
       },
 
+      // True when an error response to `req` should be JSON: for every
+      // client but a browser navigating. That is the API, the external front
+      // (which forwards the browser's own Accept header), and any request
+      // whose Accept header does not put HTML first.
+      wantsJson(req) {
+        return req.path.startsWith('/api/v1/') ||
+          Boolean(req.aposExternalFront) ||
+          (req.accepts([ 'json', 'html' ]) !== 'html');
+      },
+
       // Log the error as a `request-error` event and answer the request.
       // A client that went away while its body was being read is `debug`,
       // any other client error `warn`, everything else `error` with the
@@ -799,13 +812,7 @@ module.exports = {
         // A message the error marks as safe for the client, as body-parser
         // does for its own.
         const message = err.expose ? err.message : undefined;
-        // JSON for every client but a browser navigating: the API, the
-        // external front (which forwards the browser's own Accept header),
-        // and any request whose Accept header does not put HTML first.
-        const wantsJson = req.path.startsWith('/api/v1/') ||
-          req.aposExternalFront ||
-          (req.accepts([ 'json', 'html' ]) !== 'html');
-        if (wantsJson) {
+        if (self.wantsJson(req)) {
           return res.send({
             name: 'error',
             ...(message && { message })
@@ -1007,10 +1014,25 @@ module.exports = {
         const { enableCacheOnDemand = true } = self.options;
         if (enableCacheOnDemand) {
           // Instantiate independently for this instance of ApostropheCMS
-          self.apos.expressCacheOnDemand = expressCacheOnDemand(undefined, {
-            logger: self.getConsoleLogger('cache-on-demand')
-          });
+          self.apos.expressCacheOnDemand = expressCacheOnDemand(
+            self.cacheOnDemandHasher,
+            { logger: self.getConsoleLogger('cache-on-demand') }
+          );
         }
+      },
+      // Returns the key under which simultaneous requests share a single
+      // response via cache-on-demand, or `false` if the request must get its
+      // own response. Requests from an external front end get a JSON
+      // response, so they never share one with ordinary requests for the
+      // same URL. The key cannot collide with a key from the default hasher,
+      // which never contains spaces
+      cacheOnDemandHasher(req) {
+        const key = expressCacheOnDemand.expressHasher(req);
+        if (!key || !req.aposExternalFront) {
+          return key;
+        }
+        const variant = req.aposStaticBuild ? 'external-front static-build' : 'external-front';
+        return `[${variant}] ${key}`;
       }
     };
   }
