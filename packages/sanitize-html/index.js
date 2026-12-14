@@ -1110,15 +1110,21 @@ function sanitizeHtml(html, options, _fallback) {
     // whether to allow relative URLs.
     //
     // Build a placeholder "base URL" against which any reasonable
-    // relative URL may be parsed successfully
-    let base = 'relative://relative-site';
+    // relative URL may be parsed successfully. It must use a special
+    // scheme, as the page does: only then does a backslash end the host
+    // the way it does in a browser. The .invalid host never resolves
+    let path = '';
     for (let i = 0; (i < 100); i++) {
-      base += `/${i}`;
+      path += `/${i}`;
     }
 
-    const parsed = new URL(value, base);
+    const parsed = new URL(value, `https://relative-site.invalid${path}`);
+    // "https:example.com" is relative only on an https page, so a
+    // relative URL must also be relative on an http page
+    const parsedHttp = new URL(value, `http://relative-site.invalid${path}`);
 
-    const isRelativeUrl = parsed && parsed.hostname === 'relative-site' && parsed.protocol === 'relative:';
+    const isRelativeUrl = parsed.origin === 'https://relative-site.invalid' &&
+      parsedHttp.origin === 'http://relative-site.invalid';
     return {
       isRelativeUrl,
       url: parsed
