@@ -36,6 +36,7 @@
 
 const i18next = require('i18next');
 const fs = require('fs');
+const http = require('http');
 const _ = require('lodash');
 const { stripIndent } = require('common-tags');
 const ExpressSessionCookie = require('express-session/session/cookie');
@@ -367,15 +368,19 @@ module.exports = {
         // Support for a single aposLocale query param that
         // also contains the mode, which is likely to occur
         // since we have the `aposLocale` property in docs
-        // structured that way
-        if (req.query.aposLocale && req.query.aposLocale.includes(':')) {
+        // structured that way.
+        //
+        // The query parser can also produce an object or an array
+        // (`?aposLocale[a]=1`, a repeated `aposLocale`), which is ignored
+        // just like a missing value
+        if (typeof req.query.aposLocale === 'string' && req.query.aposLocale.includes(':')) {
           const parts = req.query.aposLocale.split(':');
           req.query.aposLocale = parts[0];
           req.query.aposMode = parts[1];
         }
         const validModes = [ 'draft', 'published' ];
         let locale;
-        if (self.isValidLocale(req.query.aposLocale)) {
+        if (typeof req.query.aposLocale === 'string' && self.isValidLocale(req.query.aposLocale)) {
           locale = req.query.aposLocale;
         } else {
           locale = self.matchLocale(req);
@@ -417,9 +422,13 @@ module.exports = {
         req.mode = mode;
         self.setPrefixUrls(req);
         if ((req.mode === 'draft') && (!self.apos.permission.can(req, 'view-draft'))) {
-          return res.status(403).send({
-            name: 'forbidden'
-          });
+          res.status(403);
+          if (self.apos.modules['@apostrophecms/express'].wantsJson(req)) {
+            return res.send({
+              name: 'forbidden'
+            });
+          }
+          return res.type('text/plain').send(http.STATUS_CODES[403]);
         }
         _.defaults(req.data, _.pick(req, 'baseUrl', 'baseUrlWithPrefix', 'absoluteUrl'));
         return next();
@@ -608,12 +617,11 @@ module.exports = {
           return;
         }
         // Only the request that actually removes the entry may use it, so
-        // that simultaneous requests cannot all use the same token
-        const { deletedCount } = await self.apos.cache.cacheCollection.deleteOne({
-          namespace: CROSS_DOMAIN_SESSIONS,
-          key: token
-        });
-        if (deletedCount !== 1) {
+        // that simultaneous requests cannot all use the same token. A cache
+        // implementation whose `delete` does not report a count is trusted
+        // to have removed it
+        const deleted = await self.apos.cache.delete(CROSS_DOMAIN_SESSIONS, token);
+        if (((typeof deleted) === 'number') && (deleted < 1)) {
           return;
         }
         return bound ? entry.session : entry;
