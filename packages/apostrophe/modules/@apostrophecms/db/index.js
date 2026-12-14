@@ -57,7 +57,12 @@
 // in your project. However you may find it easier to just use the
 // `client` option.
 
-const dbConnect = require('@apostrophecms/db-connect');
+// Required on first use: the database drivers cost ~9MB of heap to load,
+// which tasks that run before this module initializes, like the asset build,
+// should not pay
+function dbConnect(...args) {
+  return require('@apostrophecms/db-connect')(...args);
+}
 const escapeHost = require('../../../lib/escape-host.js');
 
 module.exports = {
@@ -66,7 +71,7 @@ module.exports = {
   },
   async init(self) {
     // Extended JSON of the driver in use, for modules that serialize documents
-    self.EJSON = dbConnect.EJSON;
+    self.EJSON = require('@apostrophecms/db-connect').EJSON;
     await self.connectToDb();
     await self.versionCheck();
   },
