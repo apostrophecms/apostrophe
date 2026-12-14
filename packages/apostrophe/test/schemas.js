@@ -1945,6 +1945,24 @@ describe('Schemas', function() {
     await testSchemaError(schema, { age: '' }, 'age', 'required');
   });
 
+  for (const type of [ 'string', 'integer', 'float', 'range' ]) {
+    it(`reports a required ${type} field sent as null as required`, async function() {
+      const schema = apos.schema.compose({
+        addFields: [
+          {
+            name: 'age',
+            label: 'Age',
+            type,
+            required: true,
+            min: 0,
+            max: 10
+          }
+        ]
+      });
+      await testSchemaError(schema, { age: null }, 'age', 'required');
+    });
+  }
+
   it('ignores required property for hidden field', async function() {
     const req = apos.task.getReq();
     const schema = apos.schema.compose({
