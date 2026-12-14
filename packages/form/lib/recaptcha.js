@@ -9,6 +9,17 @@ module.exports = function(self) {
           ? globalDoc.recaptchaSecret
           : null;
     },
+    // The score threshold travels with the keys: when they are entered in
+    // global settings, so is the threshold, falling back to the option
+    async getRecaptchaMinScore (req) {
+      if (self.options.recaptchaSecret) {
+        return self.options.recaptchaMinScore;
+      }
+      const globalDoc = await self.apos.global.find(req, {}).toObject();
+      return (typeof globalDoc.recaptchaMinScore === 'number')
+        ? globalDoc.recaptchaMinScore
+        : self.options.recaptchaMinScore;
+    },
     cleanOptions (options) {
       if (!options.recaptchaSecret || !options.recaptchaSite) {
         // No fooling around. If they are not *both* included, both are invalid.
@@ -52,7 +63,7 @@ module.exports = function(self) {
         if (
           !response.success ||
           (response.action !== 'submit') ||
-          !(response.score >= self.options.recaptchaMinScore)
+          !(response.score >= await self.getRecaptchaMinScore(req))
         ) {
           formErrors.push({
             global: true,
