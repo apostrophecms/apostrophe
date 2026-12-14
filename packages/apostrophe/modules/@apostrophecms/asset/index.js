@@ -918,7 +918,12 @@ module.exports = {
         if (!lockPath) {
           return null;
         }
-        return self.apos.util.md5(await fs.readFile(lockPath, 'utf8'));
+        // Turning a module on or off changes what is built, just like
+        // a dependency change
+        const disabled = [ ...self.apos.disabledModules ].sort().join(',');
+        return self.apos.util.md5(
+          await fs.readFile(lockPath, 'utf8') + `\ndisabledModules:${disabled}`
+        );
       },
 
       // Where the lock file hash from the last build is persisted.

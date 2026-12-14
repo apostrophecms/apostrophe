@@ -394,7 +394,10 @@ module.exports = {
         self.options.expressBearerToken || {}
       ),
       async bearerTokens(req, res, next) {
-        if (!req.token) {
+        // The MCP route takes bearer tokens of its own kind (its
+        // OAuth tokens): it sets `req.aposMcpBearerToken` in a middleware that
+        // runs before this module's, and checks the token itself
+        if (!req.token || req.aposMcpBearerToken) {
           return next();
         }
         // The token can come from the query string, where qs
@@ -657,7 +660,7 @@ module.exports = {
           }
           if (!sessionOptions.store.name) {
             // require from this module's dependencies
-            const MongoStore = require('connect-mongo');
+            const { MongoStore } = require('connect-mongo');
             sessionOptions.store = MongoStore.create(sessionOptions.store.options);
           } else {
             // require from project's dependencies
