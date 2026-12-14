@@ -128,7 +128,10 @@ export default {
     // documents over the lifetime of the component.
     async unlock() {
       if (this.locked) {
+        // Stop refreshing first so a refresh in flight cannot reschedule
+        this.locked = false;
         clearTimeout(this.lockTimeout);
+        this.lockTimeout = null;
         if (this.lockRefreshing) {
           // First await the promise we held onto to make sure there is
           // no race condition that leaves the lock in place
@@ -154,6 +157,7 @@ export default {
     // Implementation detail, do not call.
     markLockedAndScheduleRefresh() {
       this.locked = true;
+      clearTimeout(this.lockTimeout);
       this.lockTimeout = setTimeout(this.refreshLock, 10000);
     },
 
@@ -170,10 +174,13 @@ export default {
             },
             draft: true
           });
-          // Reset this each time to avoid various race conditions
-          this.lockTimeout = setTimeout(this.refreshLock, 10000);
+          // Reset this each time to avoid various race conditions, unless
+          // the lock was released meanwhile
+          if (this.locked) {
+            this.lockTimeout = setTimeout(this.refreshLock, 10000);
+          }
         } catch (e) {
-          if (this.isLockedError(e)) {
+          if (this.locked && this.isLockedError(e)) {
             await this.showLockedError(e);
             clearTimeout(this.lockTimeout);
             this.lockTimeout = null;

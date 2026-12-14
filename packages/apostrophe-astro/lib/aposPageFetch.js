@@ -17,9 +17,11 @@ import { logError } from './log.js';
  * including automatic handling of trailing-slash redirects.
  *
  * @param {Request} req - The incoming Astro request (`Astro.request`).
- * @returns {Promise<object>} The Apostrophe page data object. On error,
- *   returns an object with `errorFetchingPage` set to the caught error
- *   and `page.type` set to `'apos-fetch-error'`.
+ * @returns {Promise<object>} The Apostrophe page data object. When
+ *   Apostrophe refuses the request (403), `forbidden` is `true` and
+ *   `template` is `'apos-forbidden'`. On any other error, returns an object
+ *   with `errorFetchingPage` set to the caught error and `page.type` set to
+ *   `'apos-fetch-error'`.
  */
 export async function aposPageFetch(req) {
   let aposData = {};
@@ -40,8 +42,10 @@ export async function aposPageFetch(req) {
         method: 'GET'
       });
     }
-    const response = await aposResponse(request);
+    // A refused connection reaches the catch below with its own `code`
+    const response = await aposResponse(request, { rethrow: true });
     let headers = response.headers;
+    let status = response.status;
     aposData = await response.json();
 
     // Apostrophe's external-front middleware returns redirects as JSON
@@ -79,8 +83,9 @@ export async function aposPageFetch(req) {
         const search = target.search || requestUrl.search;
         const retryUrl = prefix + target.pathname + search;
         const retry = new Request(new URL(retryUrl, request.url), request);
-        const retryResponse = await aposResponse(retry);
+        const retryResponse = await aposResponse(retry, { rethrow: true });
         headers = retryResponse.headers;
+        status = retryResponse.status;
         const retryData = await retryResponse.json();
         // Safety check: if the retry itself redirects to the same
         // URL we just tried, we've hit an infinite redirect loop.
@@ -94,6 +99,14 @@ export async function aposPageFetch(req) {
       }
     }
 
+    if ((status >= 400) && !aposData.template) {
+      // An error answer such as `{ name: 'forbidden' }`, not page data
+      if (status !== 403) {
+        throw new Error(`Apostrophe responded with status ${status}`);
+      }
+      aposData.forbidden = true;
+      aposData.template = 'apos-forbidden';
+    }
     aposData.aposResponseHeaders = headers;
     if (aposData.template === '@apostrophecms/page:notFound') {
       aposData.notFound = true;
