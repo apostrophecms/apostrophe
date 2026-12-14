@@ -14,6 +14,7 @@ const glob = require('./lib/glob.js');
 const moogRequire = require('./lib/moog-require');
 const importFresh = require('./lib/import-fresh');
 const createLogger = require('./logger');
+const describeThrown = require('./lib/logger/describe-thrown');
 const { pathToFileURL } = require('node:url');
 let defaults = require('./defaults.js');
 
@@ -259,9 +260,9 @@ async function apostrophe(options, telemetry, rootSpan, { logger }) {
       // we are at the point where errors are ignored,
       // if emitter is already registered, all handler errors
       // are already recorded by the event module instrumentation
-      logger.error('before-exit-emit-error', e.message, {
+      logger.error('before-exit-emit-error', {
         module: CORE,
-        stack: e.stack
+        ...describeThrown(e)
       });
     }
 
@@ -279,9 +280,9 @@ async function apostrophe(options, telemetry, rootSpan, { logger }) {
       try {
         await options.beforeExit(code, message);
       } catch (e) {
-        logger.error('before-exit-handler-error', e.message, {
+        logger.error('before-exit-handler-error', {
           module: CORE,
-          stack: e.stack
+          ...describeThrown(e)
         });
       }
     }
@@ -424,10 +425,10 @@ async function apostrophe(options, telemetry, rootSpan, { logger }) {
     return self;
   } catch (e) {
     if (options.exit === false) {
-      logger.error('startup-error', e.message, {
+      logger.error('startup-error', {
         module: CORE,
         outcome: 'continuing',
-        stack: e.stack
+        ...describeThrown(e)
       });
       // returns undefined, for legacy reasons
     } else if (options.exit === 'throw') {
@@ -436,10 +437,10 @@ async function apostrophe(options, telemetry, rootSpan, { logger }) {
       throw e;
     } else {
       // Longstanding default behavior
-      logger.error('startup-error', e.message, {
+      logger.error('startup-error', {
         module: CORE,
         outcome: 'exiting',
-        stack: e.stack
+        ...describeThrown(e)
       });
       await self._exit(1, e);
     }
@@ -685,6 +686,18 @@ async function apostrophe(options, telemetry, rootSpan, { logger }) {
     // be applied before any project level version of @apostrophecms/global
     synth.applyImprovementsBeforeProjectLevel();
 
+    // Modules with an effective top level `enabled: false` are defined,
+    // so they can still be extended, but never instantiated
+    self.disabledModules = new Set();
+    for (const name of Object.keys(self.options.modules)) {
+      if (synth.isImprovement(name)) {
+        continue;
+      }
+      if (!(await synth.isEnabled(name))) {
+        self.disabledModules.add(name);
+      }
+    }
+
     return synth;
   }
 
@@ -702,7 +715,11 @@ async function apostrophe(options, telemetry, rootSpan, { logger }) {
     // The base module sort metadata
     for (const name of moduleNames) {
       const metadata = await self.synth.getMetadata(name);
-      const before = Object.values(metadata.before).reverse().find(name => typeof name === 'string');
+      let before = Object.values(metadata.before).reverse().find(name => typeof name === 'string');
+      if (before && self.disabledModules.has(before)) {
+        // Nothing to be before if that module is turned off
+        before = undefined;
+      }
       if (before) {
         beforeModules.push(name);
       }
@@ -784,15 +801,27 @@ async function apostrophe(options, telemetry, rootSpan, { logger }) {
   function modulesToBeInstantiated() {
     return Object.keys(self.options.modules).filter(name => {
       const improvement = self.synth.isImprovement(name);
+      if (self.disabledModules && self.disabledModules.has(name)) {
+        return false;
+      }
       return !(self.options.modules[name] &&
         (improvement || self.options.modules[name].instantiate === false));
     });
   }
 
   async function lintModules() {
+    await lintEnabled();
     const validSteps = [];
     for (const apostropheModule of Object.values(self.modules)) {
       for (const step of apostropheModule.__meta.chain) {
+        validSteps.push(step.name);
+      }
+    }
+    // The project level folder of a module that is turned off is not an
+    // orphan, it is just not active right now
+    for (const name of self.disabledModules) {
+      const metadata = await self.synth.getMetadata(name);
+      for (const step of metadata.__meta.chain) {
         validSteps.push(step.name);
       }
     }
@@ -978,6 +1007,97 @@ async function apostrophe(options, telemetry, rootSpan, { logger }) {
       self.util.warnDev(stripIndent`
         It looks like you may have made a mistake in your code:\n${s}
       `);
+    }
+  }
+
+  // Warn about likely mistakes involving the top level `enabled` property,
+  // including for modules that are turned off and so never instantiated
+  async function lintEnabled() {
+    // Modules already warned about for "enabled" in their options
+    const enabledInOptions = new Set();
+    for (const name of Object.keys(self.options.modules)) {
+      if (self.synth.isImprovement(name)) {
+        continue;
+      }
+      const steps = await self.synth.getSteps(name);
+      const invalid = steps.find(step => (step.enabled !== undefined) &&
+        ((typeof step.enabled) !== 'boolean'));
+      if (invalid) {
+        warnDevOnce(
+          'module-enabled-not-boolean',
+          stripIndent`
+            The module ${self.synth.myToOriginal(invalid.__meta.name)} sets the top level "enabled" property
+            to ${JSON.stringify(invalid.enabled)}. It must be true or false.
+            The module will be treated as enabled.
+          `
+        );
+      }
+      // Only the project level (app.js or modules/name/index.js) settings
+      // of a module that is also defined elsewhere, typically in npm. A
+      // project's own modules may have their own `enabled` option
+      const [ projectLevel, ...others ] = steps;
+      if (
+        !projectLevel.__meta.my ||
+        ((typeof projectLevel.options?.enabled) !== 'boolean') ||
+        others.some(step => step.options && _.has(step.options, 'enabled'))
+      ) {
+        continue;
+      }
+      enabledInOptions.add(name);
+      warnDevOnce(
+        'module-enabled-option',
+        stripIndent`
+          The module ${name} has "enabled" in its options, but it does not
+          have an "enabled" option, so this does nothing. To turn a module
+          on or off, add "enabled" to its configuration, outside of "options":
+
+          '${name}': {
+            enabled: ${projectLevel.options.enabled}
+          }
+        `
+      );
+    }
+    // Project level configuration of a module that is turned off by
+    // default, which does nothing unless the project turns it on
+    for (const name of self.disabledModules) {
+      const [ projectLevel ] = await self.synth.getSteps(name);
+      if (
+        !projectLevel.__meta.my ||
+        (projectLevel.enabled !== undefined) ||
+        enabledInOptions.has(name)
+      ) {
+        continue;
+      }
+      const configured = Object.keys(projectLevel)
+        .some(key => ![ '__meta', 'extend' ].includes(key)) ||
+        fs.existsSync(projectLevel.__meta.dirname);
+      if (!configured) {
+        continue;
+      }
+      warnDevOnce(
+        'module-disabled-configured',
+        stripIndent`
+          You have configured ${name} in your project, but this module is
+          turned off by default, so your configuration has no effect. To turn
+          it on, add "enabled: true" to its configuration, outside of "options":
+
+          '${name}': {
+            enabled: true
+          }
+        `
+      );
+    }
+  }
+
+  function warnDevOnce(name, message) {
+    if (self.util) {
+      self.util.warnDevOnce(name, message);
+    } else {
+      // apos.util not in play, this can be the case in our bootstrap tests
+      if (self.argv[`ignore-${name}`]) {
+        return;
+      }
+      logger.warn(name, message, { module: CORE });
     }
   }
 
