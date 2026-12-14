@@ -28,7 +28,7 @@ module.exports = function (baseClass) {
   }
 
   // See collection.js for why this is guarded and `configurable`: multiple
-  // copies of this module may patch the same shared `mongodb-legacy` prototype
+  // copies of this module may patch the same shared legacy prototype
   // via the global `Symbol.for()` key.
   if (!Object.prototype.hasOwnProperty.call(baseClass.prototype, toEmulate)) {
     Object.defineProperty(
