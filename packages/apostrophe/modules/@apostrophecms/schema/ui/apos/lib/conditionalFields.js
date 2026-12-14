@@ -118,10 +118,11 @@ export function getConditionalFields(
   const result = getConditionTypesObject();
 
   for (const field of schema) {
+    const fieldValues = withoutOutsideWidget(field, values);
     for (const conditionType of conditionTypes) {
       if (field[conditionType]) {
         result[conditionType][field.name] = checkIfConditions(
-          values,
+          fieldValues,
           field[conditionType],
           (propName, condition, docValue) =>
             evaluateExternalAndHidden(propName, condition, conditionType)
@@ -143,6 +144,19 @@ export function getConditionalFields(
       return false;
     }
   }
+}
+
+// A widget's conditions never read fields outside the widget, as on the
+// server, even when they reach the editor through `following`
+function withoutOutsideWidget(field, values) {
+  if (!field.conditionKeysOutsideWidget) {
+    return values;
+  }
+  const result = { ...values };
+  for (const key of field.conditionKeysOutsideWidget) {
+    delete result[key];
+  }
+  return result;
 }
 
 // Check if any of the conditional fields has a parent following value.

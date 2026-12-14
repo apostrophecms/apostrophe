@@ -140,6 +140,21 @@ value when running your Astro project, and also set the same variable to the sam
 This ensures that other sites on the web cannot fetch excessive amounts of
 information from ApostropheCMS without your permission.
 
+### Cross-site form submissions
+
+Astro refuses cross-site form submissions to on-demand routes (`security.checkOrigin`); Astro 5 and 6 also refuse ones
+with no `Origin`. That check would also refuse the requests AI tools such as ChatGPT and Cursor send when they connect
+to Apostrophe's MCP server: OAuth requires their token requests to be form posts, and they come from another origin, or
+from a server with none. Astro can't leave out a single route, so in SSR mode this integration turns Astro's check off
+and runs the same check itself, first, for every on-demand route, Astro Actions included, except Apostrophe's OAuth
+`token`, `revoke` and `register` endpoints. Those endpoints take no identity from a session or a cookie, so a
+cross-site request has nothing to borrow.
+
+The check follows Astro 7's rules on every Astro version: `Sec-Fetch-Site` decides when the browser sends it, then
+`Origin` must be the site's own, and a request with neither header passes, since no browser sent it.
+
+If your project sets `security: { checkOrigin: false }`, the integration leaves it that way and adds no check.
+
 ## Configuration (Astro)
 
 Since this is an Astro integration, you will need to add it to your Astro project's `astro.config.mjs` file.
@@ -341,10 +356,11 @@ the standard name for this template in ApostropheCMS.
 
 ### Special template names
 
-The integration comes with two additional special template names that can be mapped to Astro templates.
+The integration comes with three additional special template names that can be mapped to Astro templates.
 You should not add a module name to these special names:
 
 * `apos-fetch-error`: served when Apostrophe generates a 500-class error. The integration will set Astro's response status to 500.
+* `apos-forbidden`: served when Apostrophe refuses the request, for instance a logged-out visitor asking for the draft of a page with `?aposMode=draft`. The integration will set Astro's response status to 403. If you don't map it, your `@apostrophecms/page:notFound` template is used.
 * `apos-no-template`: served when there is no mapping corresponding to the Apostrophe page type for this page.
 
 See below for an example Astro template for the `@apostrophe-cms/home-page` type. But first,
@@ -744,6 +760,15 @@ Much like the redirect case, when Apostrophe determines that the page was not
 found, `aposData.notFound` will be set to true. The example `[...slug].astro`
 file provided above includes logic to set Astro's status code to 404 in this
 situation.
+
+## 403 Forbidden
+
+When Apostrophe refuses the request, for instance a logged-out visitor asking
+for the draft of a page with `?aposMode=draft`, `aposData.forbidden` is set to
+true and the `apos-forbidden` template is rendered (see "Special template
+names"). The integration sets Astro's status code to 403 for you. If your
+project sets its own caching headers, treat this response like a 404 and do not
+let it be cached.
 
 ## Reserved routes
 
