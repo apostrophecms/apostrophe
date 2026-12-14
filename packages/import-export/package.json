@@ -29,7 +29,7 @@
   },
   "dependencies": {
     "bluebird": "^3.7.2",
-    "bson": "^6.10.4",
+    "bson": "^7.3.2",
     "csv-parse": "^7.0.3",
     "csv-stringify": "^6.8.3",
     "dayjs": "^1.11.23",
