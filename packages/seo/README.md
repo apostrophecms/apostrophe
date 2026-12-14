@@ -379,6 +379,8 @@ apostrophe({
 
 Add your GTM container ID (e.g., `GTM-XXXXXXX`) in the global configuration.
 
+Only admins can see or change the Google Analytics and Google Tag Manager IDs. These IDs decide which remote script runs on every page of the site, including the login page, so they are protected with `viewPermission` and `editPermission` and do not appear for editors or contributors. Visitors and editors still get the tracking code on every page once an admin has set it.
+
 ### Google Site Verification
 
 Verify site ownership for Google Search Console:
