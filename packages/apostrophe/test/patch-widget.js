@@ -122,7 +122,8 @@ describe('Patch widget shortcut', function() {
     const superPatchWidgetIfSuitable = apos.schema.patchWidgetIfSuitable;
     apos.schema.patchWidgetIfSuitable = async (...args) => {
       const result = await superPatchWidgetIfSuitable(...args);
-      shortcut.push(result);
+      // The name of the area's top level field when it is taken
+      shortcut.push(Boolean(result));
       return result;
     };
 
