@@ -181,4 +181,22 @@ describe('@apostrophecms/seo - tracking code field permissions', function () {
       assert.equal(draft.seoGoogleTrackingId, 'G-ADMIN1', role);
     }
   });
+
+  it('admin: published tracking code still runs for visitors and editors', async function () {
+    await resetGlobal();
+    await putGlobal('admin', {
+      seoGoogleTagManager: 'GTM-ADMIN2',
+      seoGoogleTrackingId: 'G-ADMIN2'
+    });
+    const req = apos.task.getReq({ mode: 'draft' });
+    await apos.global.publish(req, await apos.global.findGlobal(req));
+    const pages = {
+      visitor: await apos.http.get('/'),
+      editor: await apos.http.get('/', { jar: jars.editor })
+    };
+    for (const [ who, html ] of Object.entries(pages)) {
+      assert(html.includes('GTM-ADMIN2'), who);
+      assert(html.includes('G-ADMIN2'), who);
+    }
+  });
 });

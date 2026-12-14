@@ -338,11 +338,11 @@ module.exports = {
       }
     };
 
-    // These fields choose which remote script runs on every page, so only
-    // users who can publish the global document may change them
+    // These fields choose which remote script runs on every page, including
+    // the login page, so only admins may see or change them
     const trackingCodePermission = {
-      action: 'publish',
-      type: '@apostrophecms/global'
+      action: 'edit',
+      type: '@apostrophecms/user'
     };
 
     if (options.seoGoogleTagManager) {
@@ -350,6 +350,7 @@ module.exports = {
         label: 'aposSeo:gtmId',
         type: 'string',
         help: 'aposSeo:gtmIdHelp',
+        viewPermission: trackingCodePermission,
         editPermission: trackingCodePermission
       };
       group.seo.fields.push('seoGoogleTagManager');
@@ -359,6 +360,7 @@ module.exports = {
         label: 'aposSeo:gaId',
         type: 'string',
         help: 'aposSeo:gaIdHelp',
+        viewPermission: trackingCodePermission,
         editPermission: trackingCodePermission
       };
       group.seo.fields.push('seoGoogleTrackingId');
