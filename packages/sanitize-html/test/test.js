@@ -1097,6 +1097,28 @@ describe('sanitizeHtml', function() {
       '<img src="fallback.jpg" srcset="/upload/f_auto,q_auto:eco,c_fit,w_1460,h_2191/abc.jpg 1460w, /upload/f_auto,q_auto:eco,c_fit,w_1360,h_2041/abc.jpg" />'
     );
   });
+  it('should parse a srcset with a long run of commas in linear time', function() {
+    this.timeout(30000);
+    const commas = ','.repeat(100000);
+    const options = {
+      allowedTags: [ 'img', 'link' ],
+      allowedAttributes: {
+        img: [ 'srcset' ],
+        link: [ 'imagesrcset' ]
+      }
+    };
+    [
+      [ `<img srcset="a${commas}x," />`, `<img srcset="a${commas}x" />` ],
+      [ `<link imagesrcset="a${commas}x, b.jpg 2x" />`, `<link imagesrcset="a${commas}x, b.jpg 2x" />` ]
+    ].forEach(([ input, expected ]) => {
+      const start = Date.now();
+      const output = sanitizeHtml(input, options);
+      const elapsed = Date.now() - start;
+      assert.strictEqual(output, expected);
+      // Quadratic parsing takes several seconds here, linear a few milliseconds
+      assert.ok(elapsed < 1000, `took ${elapsed}ms`);
+    });
+  });
   it('should apply allowedSchemesByTag restrictions to srcset URLs', function() {
     assert.equal(
       sanitizeHtml('<img src="https://example.com/fallback.jpg" srcset="https://example.com/foo.jpg 100w" />', {
