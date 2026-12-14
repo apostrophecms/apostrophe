@@ -1,4 +1,5 @@
 import { createId } from 'apostrophe/lib/beneath.js';
+import { isSameOutsideValue } from 'Modules/@apostrophecms/ui/utils';
 import { unref } from 'vue';
 import { mapState, mapActions } from 'pinia';
 import AposThemeMixin from 'Modules/@apostrophecms/ui/mixins/AposThemeMixin';
@@ -27,6 +28,12 @@ export default {
       from: 'aposReadOnly',
       default: false
     }
+  },
+  // For the widgets of this area, see `addBeside`
+  provide() {
+    return {
+      aposAreaAddBeside: (...args) => this.addBeside(...args)
+    };
   },
   props: {
     docId: {
@@ -254,6 +261,7 @@ export default {
       apos.bus.$on('command-menu-area-duplicate-widget', this.handleDuplicate);
       apos.bus.$on('command-menu-area-paste-widget', this.handlePaste);
       apos.bus.$on('command-menu-area-remove-widget', this.handleRemove);
+      apos.bus.$on('widget-edit', this.onWidgetEdit);
       apos.bus.$on('widget-selection-collect', this.onSelectionCollect);
       apos.bus.$on('widget-selection-mutate', this.onSelectionMutate);
       apos.bus.$on('context-history-apply', this.contextHistoryApplyHandler);
@@ -267,6 +275,7 @@ export default {
       apos.bus.$off('command-menu-area-duplicate-widget', this.handleDuplicate);
       apos.bus.$off('command-menu-area-paste-widget', this.handlePaste);
       apos.bus.$off('command-menu-area-remove-widget', this.handleRemove);
+      apos.bus.$off('widget-edit', this.onWidgetEdit);
       apos.bus.$off('widget-selection-collect', this.onSelectionCollect);
       apos.bus.$off('widget-selection-mutate', this.onSelectionMutate);
       apos.bus.$off('context-history-apply', this.contextHistoryApplyHandler);
@@ -278,8 +287,16 @@ export default {
     isInsideFocusedArea() {
       return this.focusedArea === this.areaId;
     },
-    resetFocusedArea() {
+    // A click that keeps the widget selection, as on the selection's toolbar
+    // and its menus, keeps the area the selection is in
+    resetFocusedArea(event) {
       if (this.focusedArea !== this.areaId) {
+        return;
+      }
+      if (
+        event?.composedPath?.()
+          .some(el => el.matches?.('[data-apos-ignore-unfocus="true"]'))
+      ) {
         return;
       }
 
@@ -307,6 +324,17 @@ export default {
     },
     handleRemove() {
       this.runWidgetCommand('remove');
+    },
+    // `widget-edit` opens the editor of the widget selected alone, as a
+    // double click does, from outside the area. Only the area holding the
+    // selection answers, so a widget both on the page and in a modal opens
+    // once
+    onWidgetEdit({ widgetId } = {}) {
+      if ((this.selectedWidgetIds.length > 1) || !this.isInsideFocusedArea() ||
+        (this.focusedWidget !== widgetId) || (this.focusedWidgetIndex === -1)) {
+        return;
+      }
+      this.edit({ index: this.focusedWidgetIndex });
     },
     // Every area editor hears the shortcut. A multi-selection runs once,
     // from the area that owns the focused widget. A single widget runs
@@ -456,7 +484,9 @@ export default {
       ) {
         return;
       }
-      const result = applyPatch(this.id, this.next, event.patch);
+      const result = applyPatch(this.id, this.next, event.patch, {
+        base: event.base
+      });
       if (!result) {
         return;
       }
@@ -1037,27 +1067,31 @@ export default {
           index
         });
       }
-      if (this.widgetIsContextual(name)) {
+      const newWidget = await this.newWidgetOfType(name, index);
+      if (newWidget) {
         return this.insert({
-          widget: {
-            ...this.newWidget(name),
-            ...this.contextualWidgetDefaultData(name),
-            aposPlaceholder: this.widgetHasPlaceholder(name)
-          },
+          widget: newWidget,
           index
         });
+      }
+    },
+    // A new widget of the type `name`, to be inserted at `index`, as `add`
+    // would make it: through its editor modal if it has one, in which case
+    // null means the user cancelled
+    async newWidgetOfType(name, index) {
+      if (this.widgetIsContextual(name)) {
+        return {
+          ...this.newWidget(name),
+          ...this.contextualWidgetDefaultData(name),
+          aposPlaceholder: this.widgetHasPlaceholder(name)
+        };
       }
       if (!this.widgetHasInitialModal(name)) {
-        const newWidget = this.newWidget(name);
-        return this.insert({
-          widget: {
-            ...newWidget,
-            aposPlaceholder: this.widgetHasPlaceholder(name)
-          },
-          index
-        });
+        return {
+          ...this.newWidget(name),
+          aposPlaceholder: this.widgetHasPlaceholder(name)
+        };
       }
-
       const componentName = this.widgetEditorComponent(name);
       apos.area.activeEditor = this;
       const preview = this.widgetPreview(name, index, true);
@@ -1071,12 +1105,94 @@ export default {
         preview
       });
       apos.area.activeEditor = null;
-      if (newWidget) {
-        return this.insert({
-          widget: newWidget,
-          index
+      return newWidget || null;
+    },
+    // Add a widget of the type `name` beside the widget `widgetId`, for that
+    // widget's own editor, as rich text's insert menu does.
+    //
+    // Once the new widget exists (the user may cancel its modal), `split` is
+    // called with `{ canSplit }`, whether there is room for two more
+    // widgets, and returns where the new widget goes:
+    //
+    // - `position`: `'before'` or `'after'` (the default) the widget
+    // - `update`: properties that change on the widget itself
+    // - `tail`: properties for a copy of the widget that follows the new
+    //   one, splitting the widget in two around it. Only when `canSplit`
+    //
+    // All of it is one edit, so that one undo takes it back.
+    async addBeside(widgetId, name, split) {
+      if (this.readOnly) {
+        return;
+      }
+      const indexOf = () => this.next.findIndex((widget) => widget._id === widgetId);
+      if (indexOf() === -1) {
+        return;
+      }
+      const widget = await this.newWidgetOfType(name, indexOf() + 1);
+      const at = indexOf();
+      if (!widget || (at === -1)) {
+        return;
+      }
+      if (!widget._id) {
+        widget._id = createId();
+      }
+      if (!widget.metaType) {
+        widget.metaType = 'widget';
+      }
+      const max = this.options.max || this.field?.max;
+      const canSplit = !max || (this.next.length + 2 <= max);
+      const {
+        position = 'after',
+        update = null,
+        tail = null
+      } = split?.({ canSplit }) || {};
+      const existing = this.next[at];
+      const updated = update
+        ? {
+          ...existing,
+          ...update
+        }
+        : existing;
+      const inserted = [ widget ];
+      if (tail && canSplit) {
+        inserted.push({
+          ...cloneWidget(existing),
+          ...tail
         });
       }
+      const items = (position === 'before')
+        ? [ ...this.next.slice(0, at), ...inserted, updated, ...this.next.slice(at + 1) ]
+        : [ ...this.next.slice(0, at), updated, ...inserted, ...this.next.slice(at + 1) ];
+      if (this.docId === window.apos.adminBar.contextId) {
+        this.contextEdited(
+          {
+            [`@${this.id}`]: {
+              _id: this.id,
+              metaType: 'area',
+              items
+            }
+          },
+          {
+            [`@${this.id}`]: {
+              _id: this.id,
+              metaType: 'area',
+              items: klona(this.next)
+            }
+          },
+          {
+            widgetId: widget._id,
+            anchorId: existing._id
+          }
+        );
+      }
+      this.next = items;
+      if (update) {
+        this.edited[existing._id] = true;
+      }
+      if (this.widgetIsContextual(widget.type)) {
+        this.edit({ index: items.indexOf(widget) });
+      }
+      this.setFocusedWidget(widget._id, this.areaId, { scrollTo: true });
     },
     widgetOptionsByType(name) {
       if (this.options.widgets) {
@@ -1308,8 +1424,23 @@ export default {
       }
     },
 
-    getValidItems() {
-      return this.items.filter(item => {
+    // Widgets from outside the editor, such as the assistant's, in place of
+    // those the area holds. Like `update`, a changed widget is a new object
+    // and an unchanged one keeps its own, so only changed widgets render
+    // again, in place
+    applyOutsideItems(items) {
+      const held = new Map(this.next.map(widget => [ widget._id, widget ]));
+      this.next = this.getValidItems(items).map(item => {
+        const widget = held.get(item._id);
+        if (widget && isSameOutsideValue(widget, item)) {
+          return widget;
+        }
+        this.edited[item._id] = true;
+        return item;
+      });
+    },
+    getValidItems(items = this.items) {
+      return items.filter(item => {
         if (!window.apos.modules[`${item.type}-widget`]) {
           // eslint-disable-next-line no-console
           console.warn(`The widget type ${item.type} exists in the content but is not configured.`);
