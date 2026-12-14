@@ -833,6 +833,15 @@ module.exports = {
         if (viaEnv) {
           return viaEnv;
         }
+        // The rest reads the disk or even runs git, and the answer cannot
+        // change while the process runs, so only work it out once. Called
+        // on every page request (asset URLs, ETags)
+        self.releaseIdDetected ??= self.detectReleaseId();
+        return self.releaseIdDetected;
+      },
+      // Implementation detail of `getReleaseId`, when no environment
+      // variable supplies the release id
+      detectReleaseId() {
         try {
           return fs.readFileSync(`${self.apos.rootDir}/release-id`, 'utf8').trim();
         } catch (e) {
@@ -909,7 +918,12 @@ module.exports = {
         if (!lockPath) {
           return null;
         }
-        return self.apos.util.md5(await fs.readFile(lockPath, 'utf8'));
+        // Turning a module on or off changes what is built, just like
+        // a dependency change
+        const disabled = [ ...self.apos.disabledModules ].sort().join(',');
+        return self.apos.util.md5(
+          await fs.readFile(lockPath, 'utf8') + `\ndisabledModules:${disabled}`
+        );
       },
 
       // Where the lock file hash from the last build is persisted.
