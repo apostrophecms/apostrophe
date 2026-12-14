@@ -116,9 +116,11 @@ export default {
     },
     validate(value = '') {
       const isString = typeof value === 'string';
-      if (isString && !value.length) {
-        // Also correct for float and integer because Vue coerces
-        // number fields to either a number or the empty string
+      // Also correct for float and integer because Vue coerces
+      // number fields to either a number or the empty string.
+      // An empty number field starts as null (new docs, or a doc
+      // saved with it empty), which must not reach the min check
+      if ((value == null) || (isString && !value.length)) {
         return this.field.required ? 'required' : false;
       }
 
