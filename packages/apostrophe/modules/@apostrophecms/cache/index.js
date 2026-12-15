@@ -73,6 +73,85 @@ module.exports = {
         }, action, { upsert: true });
       },
 
+      // Atomically add 1 to the number cached under the given key in the
+      // given namespace and return the result. If there is no such number,
+      // or it has expired, it starts over at 1, expiring after `lifetime`
+      // seconds if `lifetime` is given. Incrementing an existing number does
+      // not change when it expires. Simultaneous calls each count, and each
+      // returns its own count, so this is suitable for counting attempts
+      // against a limit.
+      //
+      // Be sure to use `await`.
+
+      async incr(namespace, key, lifetime = 0) {
+        if (!self.cacheCollection) {
+          // An alternative cache implementation that predates this method.
+          // A lock makes its get and set atomic, and the lifetime starts
+          // over with each increment
+          return self.apos.lock.withLock(
+            `@apostrophecms/cache:incr:${namespace}:${key}`,
+            async () => {
+              const value = ((await self.get(namespace, key)) || 0) + 1;
+              await self.set(namespace, key, value, lifetime);
+              return value;
+            }
+          );
+        }
+        while (true) {
+          const unexpired = {
+            namespace,
+            key,
+            $or: [
+              { expires: { $exists: false } },
+              { expires: { $gt: new Date() } }
+            ]
+          };
+          const item = await self.cacheCollection.findOne(unexpired);
+          if (item) {
+            // Increment only the value just read, a single statement on
+            // every database, so that the result is this call's own count.
+            // A simultaneous call that got there first makes it match
+            // nothing, and this call tries again
+            const { matchedCount } = await self.cacheCollection.updateOne({
+              ...unexpired,
+              value: item.value
+            }, {
+              $inc: {
+                value: 1
+              }
+            });
+            if (matchedCount) {
+              return item.value + 1;
+            }
+            continue;
+          }
+          // Make way for a new number in place of an expired one
+          await self.cacheCollection.deleteOne({
+            namespace,
+            key,
+            expires: { $lte: new Date() }
+          });
+          try {
+            await self.cacheCollection.insertOne({
+              namespace,
+              key,
+              value: 1,
+              ...(lifetime && {
+                expires: new Date(Date.now() + lifetime * 1000)
+              })
+            });
+            return 1;
+          } catch (e) {
+            if (!self.apos.doc.isUniqueError(e)) {
+              throw e;
+            }
+            // A simultaneous call started the number first. Go around
+            // again, which finds and increments it
+            continue;
+          }
+        }
+      },
+
       // Clear the cache of all keys and values in the given namespace.
       // Be sure to use `await`.
 
