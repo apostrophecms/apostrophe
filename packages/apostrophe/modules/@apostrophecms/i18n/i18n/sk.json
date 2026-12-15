@@ -507,6 +507,7 @@
   "oauthReturnToLocal": "{{ name }}, na tomto počítači",
   "oauthServerError": "Na tomto webe sa niečo pokazilo.",
   "oauthSite": "Web",
+  "oauthTooManyRequests": "Tento web v krátkom čase overil príliš veľa nástrojov pre vašu sieť. Chvíľu počkajte a skúste to znova.",
   "oauthUnknownClient": "Tento web nepozná nástroj, ktorý vás sem poslal.",
   "oauthUser": "Ako",
   "office": "Dokumenty Office",
