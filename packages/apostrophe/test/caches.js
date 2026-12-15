@@ -89,6 +89,16 @@ describe('Cache counters', function() {
     assert.strictEqual(await apos.cache.get('counters', 'simultaneous'), 20);
   });
 
+  it('gives each of many simultaneous increments its own count', async function() {
+    const results = await Promise.all(
+      Array.from({ length: 20 }, () => apos.cache.incr('counters', 'own', 60))
+    );
+    assert.deepStrictEqual(
+      results.sort((a, b) => a - b),
+      Array.from({ length: 20 }, (value, i) => i + 1)
+    );
+  });
+
   it('sets the lifetime only when the counter starts', async function() {
     await apos.cache.incr('counters', 'lifetime', 60);
     const { expires } = await apos.cache.cacheCollection.findOne({
