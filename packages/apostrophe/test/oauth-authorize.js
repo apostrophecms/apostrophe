@@ -204,7 +204,7 @@ describe('OAuth: authorize', function () {
         allowedFetches: 2,
         perMinutes: 60
       };
-      await oauth.registrations.deleteMany({ _id: /^fetch\|/ });
+      await apos.cache.clear('@apostrophecms/oauth:documentFetches');
       try {
         const ask = (name, cookie) => authorize({
           client_id: `https://tool.example.com/${name}.json`
@@ -221,7 +221,7 @@ describe('OAuth: authorize', function () {
       } finally {
         oauth.options.documentFetchThrottle = documentFetchThrottle;
         oauth.fetchClientMetadataDocument = fetchClientMetadataDocument;
-        await oauth.registrations.deleteMany({ _id: /^fetch\|/ });
+        await apos.cache.clear('@apostrophecms/oauth:documentFetches');
       }
     });
 
