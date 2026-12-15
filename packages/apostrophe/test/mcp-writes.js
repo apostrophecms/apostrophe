@@ -97,12 +97,16 @@ describe('MCP: writes and the change log', function () {
         assert.equal(entry.ai, true);
         assert.equal(entry.userId, editor._id);
         assert.equal(entry.userTitle, 'Ed Itor');
-        // The development token stands for no registered tool
-        assert.deepEqual(entry.client, {
-          id: 'apos-mcp-dev-token',
-          name: null,
+        // The tool "editor" connected through OAuth
+        const { id, ...client } = entry.client;
+        assert.equal(typeof id, 'string');
+        assert.deepEqual(client, {
+          name: 'Test tool',
           clientHost: null,
-          redirectTo: null
+          redirectTo: {
+            host: 'tool.example.com',
+            local: false
+          }
         });
         assert.equal(entry.effect, 'update');
         assert.deepEqual(entry.toolCalls, [ {

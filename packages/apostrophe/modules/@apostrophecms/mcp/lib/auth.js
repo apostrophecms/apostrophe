@@ -15,41 +15,85 @@
 // to.
 //
 // The token is an access token of `@apostrophecms/oauth`, issued for this
-// route. Outside production, the development token
-// `APOS_MCP_DEV_TOKEN=<token>:<username>` works too. A request with no
+// route, or one of the keys of the `apiKeys` option. A request with no
 // token, or any other token, gets the OAuth server's 401, which points the
 // tool at the route's metadata and from there at the server.
+//
+// An API key loads no user: it acts as a user of its own, with the key's
+// `username` and `role` (see `getApiKeyUser`), as a command line task acts as
+// "System Task".
 //
 // A valid token is not enough: its user must be able to view drafts (see
 // `canConnect`), or the request is refused with a 403.
 
 const crypto = require('node:crypto');
 
-const DEV_TOKEN_MIN_LENGTH = 16;
+const API_KEY_MIN_LENGTH = 32;
+// The roles that may view drafts (see `canConnect`): a guest's key would be
+// refused on every request
+const API_KEY_ROLES = [ 'admin', 'editor', 'contributor' ];
 
 module.exports = (self) => {
   return {
-    // Reads `APOS_MCP_DEV_TOKEN` once at startup: `{ token, username }`, or
-    // null when it is unset or ignored
-    getDevToken() {
-      const value = process.env.APOS_MCP_DEV_TOKEN;
-      if (!value) {
-        return null;
+    // Validates the `apiKeys` option once at startup. Returns a Map of
+    // `{ username, role }` by the key's hash (see `hashApiKey`). Errors name
+    // a key by its username, never by the key itself
+    getApiKeys() {
+      const { apiKeys } = self.options;
+      const keys = new Map();
+      if (apiKeys == null) {
+        return keys;
       }
-      if (process.env.NODE_ENV === 'production') {
-        self.logWarn('mcp-dev-token-ignored', 'APOS_MCP_DEV_TOKEN is set but ignored in production.');
-        return null;
+      const prefix = 'The "@apostrophecms/mcp" module\'s apiKeys option';
+      if ((typeof apiKeys !== 'object') || Array.isArray(apiKeys)) {
+        throw new Error(`${prefix} must be an object whose properties are the keys.`);
       }
-      const at = value.indexOf(':');
-      const token = (at === -1) ? '' : value.slice(0, at);
-      const username = (at === -1) ? '' : value.slice(at + 1);
-      if ((token.length < DEV_TOKEN_MIN_LENGTH) || !username) {
-        throw new Error(`APOS_MCP_DEV_TOKEN must be "<token>:<username>", with a token of at least ${DEV_TOKEN_MIN_LENGTH} characters.`);
+      const usernames = new Set();
+      for (const [ key, settings ] of Object.entries(apiKeys)) {
+        const username = settings?.username;
+        const role = settings?.role ?? 'admin';
+        if (!((typeof username === 'string') && username.length)) {
+          throw new Error(`${prefix} needs a username for every key.`);
+        }
+        if (key.length < API_KEY_MIN_LENGTH) {
+          throw new Error(`${prefix} has a key shorter than ${API_KEY_MIN_LENGTH} characters, for "${username}". If the key comes from an environment variable, check that it is set.`);
+        }
+        if (!API_KEY_ROLES.includes(role)) {
+          throw new Error(`${prefix} gives "${username}" the role "${role}": it must be one of ${API_KEY_ROLES.join(', ')}.`);
+        }
+        if (usernames.has(username)) {
+          throw new Error(`${prefix} has two keys for "${username}": each key needs a username of its own.`);
+        }
+        usernames.add(username);
+        keys.set(self.hashApiKey(key), {
+          username,
+          role
+        });
       }
-      self.logWarn('mcp-dev-token', `APOS_MCP_DEV_TOKEN is set: MCP requests carrying it act as "${username}". For development only.`);
+      return keys;
+    },
+
+    // Keys are found by their SHA-256 hash, as the OAuth server finds its
+    // tokens: no comparison is made with the key itself
+    hashApiKey(key) {
+      return crypto.createHash('sha256').update(key).digest('hex');
+    },
+
+    // The user an API key acts as. Not a user of the site: no user is
+    // loaded, and the key's role alone decides what it may do. A task
+    // user of that role, as the express module's `apiKeys` act as, so that
+    // a module that changes how permissions work changes them for keys
+    // too: Advanced Permission gives a task user a group with the role's
+    // permissions, since it ignores `role`. Its `_id` is the key's own, so
+    // that Document Versions, the change log and the harness's stale-write
+    // guard tell its saves apart from everyone else's, other keys'
+    // included. A new object for every request
+    getApiKeyUser({ username, role }) {
       return {
-        token,
-        username
+        ...self.apos.task.getReq({ role }).user,
+        _id: `apos-mcp-api-key:${username}`,
+        username,
+        title: username
       };
     },
 
@@ -116,13 +160,15 @@ module.exports = (self) => {
     // `{ user, connection, clientId, clientName, clientHost, redirectTo,
     // scopes }` for a token this route accepts, or null
     async verifyToken(token) {
-      if (self.matchesDevToken(token)) {
-        const user = await self.findDevUser();
-        return user && {
-          user,
-          connection: 'dev',
-          clientId: 'apos-mcp-dev-token',
-          clientName: null,
+      const apiKey = self.apiKeys.get(self.hashApiKey(token));
+      if (apiKey) {
+        // Each key is a connection of its own, for the stale-write guard
+        // (see lib/seen.js), and a tool of its own in the change log
+        return {
+          user: self.getApiKeyUser(apiKey),
+          connection: `api-key:${apiKey.username}`,
+          clientId: `api-key:${apiKey.username}`,
+          clientName: apiKey.username,
           clientHost: null,
           redirectTo: null,
           scopes: []
@@ -149,29 +195,6 @@ module.exports = (self) => {
       const header = req.headers.authorization;
       const matches = (typeof header === 'string') && header.match(/^Bearer +(\S+)$/i);
       return matches ? matches[1] : null;
-    },
-
-    matchesDevToken(token) {
-      if (!self.devToken) {
-        return false;
-      }
-      // Hashed to equal lengths for the constant-time comparison
-      const hash = (value) => crypto.createHash('sha256').update(value).digest();
-      return crypto.timingSafeEqual(hash(token), hash(self.devToken.token));
-    },
-
-    // Looked up per request: the user may be created, renamed or disabled
-    // after startup. Loaded the way a login session loads its user
-    async findDevUser() {
-      const { username } = self.devToken;
-      const found = await self.apos.user
-        .find(self.apos.task.getReq(), { username })
-        .toObject();
-      if (!found) {
-        self.logError('mcp-dev-token-user', `APOS_MCP_DEV_TOKEN names the user "${username}", who does not exist.`);
-        return null;
-      }
-      return self.apos.login.deserializeUser(found._id);
     }
   };
 };

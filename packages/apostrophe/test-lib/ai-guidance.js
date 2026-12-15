@@ -9,8 +9,8 @@ const mcp = require('../modules/@apostrophecms/mcp/lib/http.js');
 
 /**
  * Every text the model of `door` can read, each with where it comes from:
- * the instructions before the door's own sections, the MCP server's own
- * section, the assistant's localization section, each type's guidance as
+ * the instructions before the door's own sections, the MCP server's site
+ * section and own section, the assistant's localization section, each type's guidance as
  * the door gets it, each tool the door selects, the schema read of every
  * type, every field type's `aiHow`, the harness's hints and notices, the
  * notes and refusals of the localization tools.
@@ -33,6 +33,12 @@ async function getDoorTexts(apos, door) {
       where: 'the instructions',
       text: harness.getInstructions(req)
     },
+    ...((door === 'mcp') && apos.modules['@apostrophecms/mcp'])
+      ? [ {
+        where: 'the MCP server\'s site section',
+        text: apos.modules['@apostrophecms/mcp'].getSiteSection(req)
+      } ]
+      : [],
     ...(door === 'mcp')
       ? mcp.MODEL_TEXTS.map(text => ({
         where: 'the MCP server\'s own section',

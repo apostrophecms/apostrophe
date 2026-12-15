@@ -103,6 +103,34 @@ describe('Apostrophe cache implementation in Redis', function() {
     const value = await apos.cache.get('cache-one', 'timeout');
     assert(!value);
   });
+
+  it('can increment a counter', async function() {
+    await apos.cache.delete('counters', 'simple');
+    assert.strictEqual(await apos.cache.incr('counters', 'simple'), 1);
+    assert.strictEqual(await apos.cache.incr('counters', 'simple'), 2);
+    assert.strictEqual(await apos.cache.get('counters', 'simple'), 2);
+  });
+
+  it('counts every one of many simultaneous increments', async function() {
+    await apos.cache.delete('counters', 'simultaneous');
+    const results = await Promise.all(
+      range(0, 20).map(() => apos.cache.incr('counters', 'simultaneous', 60))
+    );
+    assert.strictEqual(Math.max(...results), 20);
+    assert.strictEqual(await apos.cache.get('counters', 'simultaneous'), 20);
+  });
+
+  it('sets the lifetime of a counter only when it starts', async function() {
+    this.timeout(5000);
+    await apos.cache.delete('counters', 'timeout');
+    assert.strictEqual(await apos.cache.incr('counters', 'timeout', 1), 1);
+    assert.strictEqual(await apos.cache.incr('counters', 'timeout', 60), 2);
+
+    await pause(2000);
+
+    assert.strictEqual(await apos.cache.get('counters', 'timeout'), undefined);
+    assert.strictEqual(await apos.cache.incr('counters', 'timeout', 60), 1);
+  });
 });
 
 async function pause (delay) {

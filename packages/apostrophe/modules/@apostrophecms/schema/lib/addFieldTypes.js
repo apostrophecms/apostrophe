@@ -363,7 +363,7 @@ module.exports = (self) => {
       // allow the save with empty values -Lars
       if (
         field.required &&
-        (_.isUndefined(data[field.name]) || !data[field.name].toString().length)
+        (data[field.name] == null || !data[field.name].toString().length)
       ) {
         throw self.apos.error('required');
       }
@@ -767,7 +767,7 @@ module.exports = (self) => {
       );
       if (
         field.required &&
-        (_.isUndefined(data[field.name]) || !data[field.name].toString().length)
+        (data[field.name] == null || !data[field.name].toString().length)
       ) {
         throw self.apos.error('required');
       }
@@ -1052,7 +1052,7 @@ module.exports = (self) => {
       );
       if (
         field.required &&
-        (_.isUndefined(data[field.name]) || !data[field.name].toString().length)
+        (data[field.name] == null || !data[field.name].toString().length)
       ) {
         throw self.apos.error('required');
       }

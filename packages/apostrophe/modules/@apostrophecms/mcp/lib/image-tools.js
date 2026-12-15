@@ -13,7 +13,9 @@ module.exports = (self) => {
         description: 'Add an image to the media library, from the file\'s bytes as ' +
           `base64, up to ${self.formatSize(self.maxImageSize)}. The image ` +
           'is live at once. The result gives its id, for image widgets and ' +
-          'relationships to images.',
+          'relationships to images. If you can run code, encode the file ' +
+          'with it (for example Python\'s base64 module) rather than writing ' +
+          'the base64 out yourself, which is slow and error-prone.',
         input: {
           type: 'object',
           properties: {
