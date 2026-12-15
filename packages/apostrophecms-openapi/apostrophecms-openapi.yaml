@@ -654,7 +654,8 @@ components:
             - type: array
               items:
                 type: string
-            description: Ignore some or all followed fields when generating values.
+            deprecated: true
+            description: Deprecated and unnecessary. Conditions never need `following`.
           if:
             $ref: '#/components/schemas/UiCondition'
           requiredIf:
@@ -996,7 +997,8 @@ components:
             - type: array
               items:
                 type: string
-            description: Ignore some or all followed fields when generating values.
+            deprecated: true
+            description: Deprecated and unnecessary. Conditions never need `following`.
           if:
             $ref: '#/components/schemas/UiCondition'
           requiredIf:
@@ -1226,7 +1228,8 @@ components:
             - type: array
               items:
                 type: string
-            description: Ignore some or all followed fields when generating values.
+            deprecated: true
+            description: Deprecated and unnecessary. Conditions never need `following`.
         required:
         - type
         - label
@@ -1303,7 +1306,7 @@ components:
             type: string
             description: |
               Name of the field this slug should follow (usually "title").
-              Works with `following`/`followingIgnore`.
+              Works with `following`.
           unique:
             type: boolean
             description: If true, ensures slug is unique across docs of this type.
@@ -1372,7 +1375,8 @@ components:
             - type: array
               items:
                 type: string
-            description: Controls which `following` values are ignored.
+            deprecated: true
+            description: Deprecated and unnecessary. Conditions never need `following`.
           sortify:
             type: boolean
             description: If true, creates a parallel “sortified” version of this field for case- and punctuation-insensitive sorting.
@@ -1391,9 +1395,6 @@ components:
           label: Meta Description
           following:
           - title
-          - featured
-          followingIgnore:
-          - featured
           if:
             featured: true
       title: StringField
