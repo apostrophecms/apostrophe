@@ -245,6 +245,7 @@ function onWidgetMarker({ graphKey, widgetId }) {
 // The list scrolls on its own, under the header
 .apos-see-changes :deep(.apos-modal__main) {
   overflow: hidden;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
 }
 

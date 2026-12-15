@@ -89,6 +89,16 @@ describe('Cache counters', function() {
     assert.strictEqual(await apos.cache.get('counters', 'simultaneous'), 20);
   });
 
+  it('gives each of many simultaneous increments its own count', async function() {
+    const results = await Promise.all(
+      Array.from({ length: 20 }, () => apos.cache.incr('counters', 'own', 60))
+    );
+    assert.deepStrictEqual(
+      results.sort((a, b) => a - b),
+      Array.from({ length: 20 }, (value, i) => i + 1)
+    );
+  });
+
   it('sets the lifetime only when the counter starts', async function() {
     await apos.cache.incr('counters', 'lifetime', 60);
     const { expires } = await apos.cache.cacheCollection.findOne({
@@ -116,5 +126,73 @@ describe('Cache counters', function() {
     });
     assert.strictEqual(await apos.cache.incr('counters', 'expired', 60), 1);
     assert.strictEqual(await apos.cache.get('counters', 'expired'), 1);
+  });
+});
+
+describe('Cache counters with an alternative cache that has no incr method', function() {
+  this.timeout(t.timeout);
+
+  let apos;
+
+  before(async function() {
+    apos = await t.create({
+      root: module,
+      modules: {
+        // An in-memory cache standing in for an alternative cache
+        // implementation written before the incr method existed
+        '@apostrophecms/cache': {
+          methods(self) {
+            const store = new Map();
+            return {
+              async enableCollection() {},
+              async get(namespace, key) {
+                const entry = store.get(`${namespace}:${key}`);
+                if (!entry || (entry.expires && (entry.expires < Date.now()))) {
+                  return undefined;
+                }
+                // Yield, as a remote cache would, so that simultaneous
+                // read-modify-write cycles would interleave without a lock
+                await new Promise(resolve => setImmediate(resolve));
+                return entry.value;
+              },
+              async set(namespace, key, value, lifetime) {
+                store.set(`${namespace}:${key}`, {
+                  value,
+                  expires: lifetime ? (Date.now() + lifetime * 1000) : null
+                });
+              },
+              async delete(namespace, key) {
+                store.delete(`${namespace}:${key}`);
+              },
+              async clear(namespace) {
+                for (const name of store.keys()) {
+                  if (name.startsWith(`${namespace}:`)) {
+                    store.delete(name);
+                  }
+                }
+              }
+            };
+          }
+        }
+      }
+    });
+  });
+
+  after(async function() {
+    return t.destroy(apos);
+  });
+
+  it('starts a counter at 1 and increments it', async function() {
+    assert.strictEqual(await apos.cache.incr('counters', 'simple'), 1);
+    assert.strictEqual(await apos.cache.incr('counters', 'simple'), 2);
+    assert.strictEqual(await apos.cache.get('counters', 'simple'), 2);
+  });
+
+  it('counts every one of many simultaneous increments', async function() {
+    const results = await Promise.all(
+      Array.from({ length: 20 }, () => apos.cache.incr('counters', 'simultaneous', 60))
+    );
+    assert.strictEqual(Math.max(...results), 20);
+    assert.strictEqual(await apos.cache.get('counters', 'simultaneous'), 20);
   });
 });
