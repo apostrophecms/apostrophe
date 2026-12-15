@@ -78,8 +78,8 @@ module.exports = {
       // or it has expired, it starts over at 1, expiring after `lifetime`
       // seconds if `lifetime` is given. Incrementing an existing number does
       // not change when it expires. Simultaneous calls each count, and each
-      // returns a number at least as high as the count including its own
-      // increment, so this is suitable for counting attempts against a limit.
+      // returns its own count, so this is suitable for counting attempts
+      // against a limit.
       //
       // Be sure to use `await`.
 
@@ -98,27 +98,31 @@ module.exports = {
           );
         }
         while (true) {
-          const { matchedCount } = await self.cacheCollection.updateOne({
+          const unexpired = {
             namespace,
             key,
             $or: [
               { expires: { $exists: false } },
               { expires: { $gt: new Date() } }
             ]
-          }, {
-            $inc: {
-              value: 1
-            }
-          });
-          if (matchedCount) {
-            const item = await self.cacheCollection.findOne({
-              namespace,
-              key
+          };
+          const item = await self.cacheCollection.findOne(unexpired);
+          if (item) {
+            // Increment only the value just read, a single statement on
+            // every database, so that the result is this call's own count.
+            // A simultaneous call that got there first makes it match
+            // nothing, and this call tries again
+            const { matchedCount } = await self.cacheCollection.updateOne({
+              ...unexpired,
+              value: item.value
+            }, {
+              $inc: {
+                value: 1
+              }
             });
-            if (item) {
-              return item.value;
+            if (matchedCount) {
+              return item.value + 1;
             }
-            // Deleted in the meantime, so the increment was lost with it
             continue;
           }
           // Make way for a new number in place of an expired one
@@ -141,7 +145,9 @@ module.exports = {
             if (!self.apos.doc.isUniqueError(e)) {
               throw e;
             }
-            // A simultaneous call started the number first, increment it
+            // A simultaneous call started the number first. Go around
+            // again, which finds and increments it
+            continue;
           }
         }
       },

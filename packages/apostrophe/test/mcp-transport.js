@@ -1,7 +1,8 @@
 const assert = require('assert').strict;
 const t = require('../test-lib/test.js');
 const {
-  PATH, TOKEN, createMcpApos, getUrl, initializeMessage, withClient, post, readJsonOrSse
+  PATH, createMcpApos, getToken, getUrl, initializeMessage, withClient, post,
+  readJsonOrSse
 } = require('./utils/mcp.js');
 const { MODEL_TEXTS } = require('../modules/@apostrophecms/mcp/lib/http.js');
 
@@ -129,7 +130,7 @@ describe('MCP: module and transport', function () {
     });
 
     // With no token: the express module's login-token check would refuse
-    // the development token first, with a 401
+    // the route's token first, with a 401
     it('keeps the CSRF check below the route\'s path', async function () {
       const response = await post(apos, { authorization: null }, initializeMessage(), `${PATH}/other`);
       assert.equal(response.status, 403);
@@ -138,7 +139,7 @@ describe('MCP: module and transport', function () {
 
     it('hands a GET to the SDK', async function () {
       const response = await fetch(getUrl(apos), {
-        headers: { authorization: `Bearer ${TOKEN}` }
+        headers: { authorization: `Bearer ${getToken(apos)}` }
       });
       assert.equal(response.status, 405);
     });
