@@ -1192,7 +1192,31 @@ describe('Harness: read tools and the schema read', function () {
         children: 1
       });
       assert.equal(page('/services/design/logos'), undefined);
-      assert.equal(result.truncated, true);
+      // The depth limit is not truncation: "children" says what lies below
+      assert.equal(result.truncated, undefined);
+      assert.equal(result.next, undefined);
+      assert.equal(result.reducedDepth, undefined);
+    });
+
+    it('should list every child of the start after one with children of its own', async function () {
+      const about = await apos.page.insert(userReq(), '_home', 'lastChild', {
+        title: 'About',
+        type: 'read-page',
+        slug: '/about'
+      });
+      try {
+        const result = await run('get_page_tree', { depth: 1 });
+        const home = result.pages[0];
+        const children = result.pages.filter(page => page.parentId === home._id);
+        const slugs = children.map(page => page.slug);
+
+        assert.equal(children.length, home.children);
+        assert(slugs.indexOf('/services') < slugs.indexOf('/about'));
+        assert.equal(result.pages.find(page => page.slug === '/services').children, 1);
+        assert.equal(result.truncated, undefined);
+      } finally {
+        await apos.page.delete(userReq(), about);
+      }
     });
 
     it('should start from a page named by slug or id', async function () {
@@ -1213,18 +1237,81 @@ describe('Harness: read tools and the schema read', function () {
       assert.deepEqual(byId.pages, bySlug.pages);
     });
 
-    it('should stop where its budget would, and say so', async function () {
+    it('should reduce the depth until every child of the start fits', async function () {
+      const shallow = await run('get_page_tree', { depth: 1 });
       const tool = apos.ai.getTool('get_page_tree');
       const { maxResultChars } = tool;
-      tool.maxResultChars = 700;
+      // Room for depth 1 and the "reducedDepth" field, not for any deeper page
+      tool.maxResultChars = JSON.stringify(shallow).length + 220;
       try {
         const result = await run('get_page_tree', { depth: 5 });
 
-        assert.equal(result.truncated, true);
-        assert(result.pages.length > 0);
-        assert(JSON.stringify(result).length <= 700);
+        assert.equal(result.reducedDepth, 1);
+        assert.equal(result.truncated, undefined);
+        assert.equal(result.next, undefined);
+        assert.deepEqual(result.pages, shallow.pages);
+        assert(JSON.stringify(result).length <= tool.maxResultChars);
       } finally {
         tool.maxResultChars = maxResultChars;
+      }
+    });
+
+    it('should list what fits at depth 1 and read on from "next"', async function () {
+      const extra = [];
+      for (let i = 1; i <= 6; i++) {
+        extra.push(await apos.page.insert(userReq(), '_home', 'lastChild', {
+          title: `Extra ${i}`,
+          type: 'read-page',
+          slug: `/extra-${i}`
+        }));
+      }
+      const tool = apos.ai.getTool('get_page_tree');
+      const { maxResultChars } = tool;
+      try {
+        const whole = await run('get_page_tree', { depth: 1 });
+        tool.maxResultChars = 800;
+        const children = [];
+        let offset = 0;
+        let reads = 0;
+        while (true) {
+          const result = await run('get_page_tree', {
+            depth: 1,
+            offset
+          });
+          reads++;
+          assert(JSON.stringify(result).length <= 800);
+          assert.equal(result.reducedDepth, undefined);
+          // The start page comes first in every read
+          assert.deepEqual(result.pages[0], whole.pages[0]);
+          const listed = result.pages.slice(1);
+          assert(listed.length > 0);
+          children.push(...listed);
+          if (!result.truncated) {
+            assert.equal(result.next, undefined);
+            break;
+          }
+          assert.equal(result.next, children.length);
+          offset = result.next;
+          assert(reads < 50);
+        }
+
+        assert(reads > 1);
+        assert.deepEqual(children, whole.pages.slice(1));
+        // Reading on only makes sense at depth 1
+        for (const args of [ { offset: 1 }, {
+          offset: 1,
+          depth: 2
+        } ]) {
+          await assert.rejects(
+            run('get_page_tree', args),
+            { message: /give "depth" 1/ }
+          );
+        }
+      } finally {
+        tool.maxResultChars = maxResultChars;
+        for (const page of extra) {
+          await apos.page.delete(userReq(), page);
+        }
       }
     });
   });

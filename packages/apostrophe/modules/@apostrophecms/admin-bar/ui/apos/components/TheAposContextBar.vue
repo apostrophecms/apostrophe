@@ -117,6 +117,10 @@ export default {
       // The entry the next edit may still be merged into, if it is part of
       // the same burst of typing
       mergeableEntryId: null,
+      // The draft's `updatedAt` when edit mode was left, to tell on the way
+      // back whether someone else saved it meanwhile (see
+      // `checkHistoryOnReturn`)
+      editLeftUpdatedAt: null,
       nextEntryId: 1,
       historyBusy: false,
       savePromise: null,
@@ -592,6 +596,14 @@ export default {
         }
         window.sessionStorage.setItem('aposStateChange', Date.now());
         window.sessionStorage.setItem('aposStateChangeSeen', '{}');
+        // Published mode ends edit mode, and another locale is another
+        // document, which edit mode locks below
+        if ((mode === 'published') || (locale !== apos.i18n.locale)) {
+          if ((mode === 'published') && this.editMode) {
+            await this.leaveEdit();
+          }
+          await this.unlock();
+        }
         if (mode === 'published') {
           this.editMode = false;
         }
@@ -1003,6 +1015,7 @@ export default {
     async switchEditMode(editing) {
       if (!editing) {
         await this.leaveSeeChanges({ refresh: false });
+        await this.leaveEdit();
       }
       this.editMode = editing;
       if (editing) {
@@ -1010,6 +1023,11 @@ export default {
           this.lockNotAvailable();
           return;
         }
+        await this.checkHistoryOnReturn();
+      } else {
+        // Preview frees the page for other tabs, users and AI tools at once,
+        // not when the lock expires
+        await this.unlock();
       }
       if (this.draftMode !== 'draft') {
         // Entering edit mode implies entering draft mode and
@@ -1018,6 +1036,55 @@ export default {
       } else {
         await this.refresh();
       }
+    },
+    // Edit mode ends, before the lock is released: what is still being typed
+    // or saved is saved while this tab holds the lock, so that nobody can
+    // take the page in between and have the save refused. A lock already
+    // lost would refuse it anyway. Remembers the draft as saved, for
+    // `checkHistoryOnReturn`
+    async leaveEdit() {
+      if (this.locked) {
+        await this.saveTyping();
+      }
+      this.editLeftUpdatedAt = this.context.updatedAt || null;
+    },
+    // Edit mode again, under the lock: the undo history and its baseline are
+    // of the draft as this tab left it. If anyone else saved the draft since,
+    // another editor or an AI tool, undoing would put back what this tab last
+    // saw over their changes, so the history starts over
+    async checkHistoryOnReturn() {
+      const left = this.editLeftUpdatedAt;
+      this.editLeftUpdatedAt = null;
+      if (!left) {
+        return;
+      }
+      let draft = null;
+      try {
+        draft = await apos.http.get(`${this.action}/${this.context._id}`, {
+          busy: true,
+          qs: {
+            aposMode: 'draft'
+          }
+        });
+      } catch (e) {
+        // Unknown, so treated as changed
+      }
+      if (draft && (draft.updatedAt === left)) {
+        return;
+      }
+      this.forgetHistory();
+      if (draft && (this.draftMode === 'draft')) {
+        this.context = draft;
+      }
+    },
+    // The undo history starts over; the next refresh in edit mode takes the
+    // page as it is as the new baseline
+    forgetHistory() {
+      this.original = null;
+      this.patchesSinceLoaded = [];
+      this.undone = [];
+      this.committedPatches = [];
+      this.mergeableEntryId = null;
     },
     // The See Changes item of the context menu, see `enterSeeChanges`
     async onSeeChanges({ checked }) {

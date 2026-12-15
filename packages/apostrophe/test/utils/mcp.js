@@ -1,16 +1,20 @@
 // Shared by the test/mcp-*.js files: a site with the MCP server on, and a
-// connected user "editor" through the development token.
+// user "editor" who connected a tool through OAuth, as a person would.
 
 const t = require('../../test-lib/test.js');
+const { connect } = require('./oauth.js');
 const {
   Client, StreamableHTTPClientTransport
 } = require('@modelcontextprotocol/client');
 
 const PATH = '/api/v1/@apostrophecms/mcp';
-const TOKEN = 'dev-token-0123456789abcdef';
 const USERNAME = 'editor';
 // localhost, so that a browser Origin on localhost is allowed by default
 const BASE_URL = 'http://localhost:3000';
+const REDIRECT_URI = 'https://tool.example.com/callback';
+
+// The access token of each site's connected tool
+const tokens = new WeakMap();
 
 // Both protocol versions a client may speak: the SDK client negotiates
 // 2026-07-28 with `auto`, and stays on the 2025 handshake with `legacy`
@@ -21,30 +25,53 @@ const MODES = [ 'auto', 'legacy' ];
 async function createMcpApos(root, {
   options = {}, modules = {}, role = 'admin'
 } = {}) {
-  process.env.APOS_MCP_DEV_TOKEN = `${TOKEN}:${USERNAME}`;
-  let apos;
-  try {
-    apos = await t.create({
-      root,
-      // Required while the OAuth server is on, which the MCP route turns on
-      baseUrl: BASE_URL,
-      modules: {
-        ...modules,
-        '@apostrophecms/mcp': {
-          ...modules['@apostrophecms/mcp'],
-          enabled: true,
-          options
-        }
+  const apos = await t.create({
+    root,
+    // Required while the OAuth server is on, which the MCP route turns on
+    baseUrl: BASE_URL,
+    modules: {
+      ...modules,
+      '@apostrophecms/mcp': {
+        ...modules['@apostrophecms/mcp'],
+        enabled: true,
+        options
       }
-    });
-  } finally {
-    delete process.env.APOS_MCP_DEV_TOKEN;
-  }
-  await t.createUser(apos, role, {
+    }
+  });
+  // A guest may not approve a tool: approved as a contributor, then made a
+  // guest, whose token the route refuses
+  await t.createUser(apos, (role === 'guest') ? 'contributor' : role, {
     username: USERNAME,
     title: 'Ed Itor'
   });
+  tokens.set(apos, (await connectTool(apos)).access_token);
+  if (role === 'guest') {
+    const req = apos.task.getReq();
+    const user = await apos.user.find(req, { username: USERNAME }).toObject();
+    user.role = 'guest';
+    await apos.user.update(req, user);
+  }
   return apos;
+}
+
+// Connects a new tool as `username` through OAuth: registration, the
+// approval page and the code exchange. Returns the token response
+async function connectTool(apos, username = USERNAME) {
+  const client = await apos.modules['@apostrophecms/oauth'].registerClient({
+    client_name: 'Test tool',
+    redirect_uris: [ REDIRECT_URI ]
+  });
+  const jar = await t.loginAs(apos, username);
+  return connect(apos, {
+    client,
+    cookie: jar.getCookieStringSync(apos.http.getBase()),
+    resource: `${BASE_URL}${PATH}`
+  });
+}
+
+// The access token of the tool `createMcpApos` connected as "editor"
+function getToken(apos) {
+  return tokens.get(apos);
 }
 
 function getUrl(apos, path = PATH) {
@@ -52,8 +79,9 @@ function getUrl(apos, path = PATH) {
   return `http://localhost:${port}${path}`;
 }
 
-// Runs `fn(client)` with an SDK client connected as "editor"
-async function withClient(apos, mode, fn, { token = TOKEN } = {}) {
+// Runs `fn(client)` with an SDK client connected as "editor", or with
+// `token`
+async function withClient(apos, mode, fn, { token = getToken(apos) } = {}) {
   const client = new Client(
     {
       name: 'apos-test',
@@ -89,14 +117,14 @@ function initializeMessage() {
   };
 }
 
-// A raw POST of an initialize request, with the development token unless
+// A raw POST of an initialize request, with "editor"'s token unless
 // `headers` says otherwise (`authorization: null` sends none), to the route
 // unless `path` says otherwise
 function post(apos, headers = {}, body = initializeMessage(), path = PATH) {
   const all = {
     'content-type': 'application/json',
     accept: 'application/json, text/event-stream',
-    authorization: `Bearer ${TOKEN}`,
+    authorization: `Bearer ${getToken(apos)}`,
     ...headers
   };
   return fetch(getUrl(apos, path), {
@@ -116,25 +144,6 @@ async function readJsonOrSse(response) {
   }
   const data = text.split('\n').find(line => line.startsWith('data:'));
   return JSON.parse(data.slice('data:'.length));
-}
-
-// Runs `fn` with environment variables set, restoring them after
-function withEnv(values, fn) {
-  const saved = Object.fromEntries(
-    Object.keys(values).map(name => [ name, process.env[name] ])
-  );
-  Object.assign(process.env, values);
-  try {
-    return fn();
-  } finally {
-    for (const [ name, value ] of Object.entries(saved)) {
-      if (value === undefined) {
-        delete process.env[name];
-      } else {
-        process.env[name] = value;
-      }
-    }
-  }
 }
 
 // The tool names the list-tools task prints for `door`, in its order
@@ -157,15 +166,15 @@ async function listToolsTask(apos, door = 'mcp') {
 module.exports = {
   BASE_URL,
   PATH,
-  TOKEN,
   USERNAME,
   MODES,
+  connectTool,
   createMcpApos,
+  getToken,
   getUrl,
   withClient,
   initializeMessage,
   listToolsTask,
   post,
-  readJsonOrSse,
-  withEnv
+  readJsonOrSse
 };

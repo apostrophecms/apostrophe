@@ -4,7 +4,7 @@
 
 const PREVIEW_CHARS = 80;
 // Characters of the page tree's result budget kept for the result's fields
-// other than `pages` (`locale`, `truncated`)
+// other than `pages` (`locale`, `reducedDepth`, `truncated`, `next`)
 const TREE_HEADROOM = 200;
 
 module.exports = (self) => {
@@ -435,8 +435,13 @@ module.exports = (self) => {
     },
 
     async getPageTree(req, {
-      root, depth, locale
+      root, depth, locale, offset = 0
     }) {
+      // Only a truncated depth 1 tree is read on
+      if (offset && (depth !== 1)) {
+        throw self.apos.error('aiToolError', '"offset" reads on from a truncated tree, ' +
+          'which is always depth 1: give "depth" 1 with it.');
+      }
       // A root named by id is read in its own locale
       const named = root && !root.startsWith('/') && await self.findReadable(req, root);
       const readReq = named
@@ -465,47 +470,82 @@ module.exports = (self) => {
           : `No home page the user can read in the locale ${readReq.locale}.`);
       }
       const allowed = self.getDocTypeNames();
-      // Pages are added while the result stays within the tool's budget
+      // A type AI may not read takes its branch with it
+      if (!allowed.includes(top.type)) {
+        return {
+          locale: readReq.locale,
+          pages: []
+        };
+      }
       const room = self.apos.ai.getTool('get_page_tree').maxResultChars - TREE_HEADROOM;
-      const pages = [];
-      let size = 0;
-      let truncated = false;
-      collect(top, null);
-      return {
-        locale: readReq.locale,
-        pages,
-        ...(truncated && { truncated })
-      };
+      // The requested depth, then one level less at a time, until every child
+      // of the start page fits with its descendants. At depth 1 the children
+      // that fit are listed, and `next` says where to read on
+      for (let tryDepth = depth; tryDepth >= 1; tryDepth--) {
+        const { pages, next } = list(tryDepth);
+        if ((next === null) || (tryDepth === 1)) {
+          return {
+            locale: readReq.locale,
+            pages,
+            ...((tryDepth < depth) && { reducedDepth: tryDepth }),
+            ...((next !== null) && {
+              truncated: true,
+              next
+            })
+          };
+        }
+      }
 
-      function collect(page, parentId) {
-        // A type AI may not read takes its branch with it
+      // The start page, then its children from `offset` with their
+      // descendants down to `levels` below it, while they fit. `next` is the
+      // index of the first child left out, or null
+      function list(levels) {
+        const first = row(top, null);
+        const pages = [ first ];
+        let size = getSize(first) + 1;
+        const children = top._children || [];
+        for (let i = offset; i < children.length; i++) {
+          const rows = [];
+          collect(children[i], top._id, levels, rows);
+          const rowsSize = rows.reduce((total, row) => total + getSize(row) + 1, 0);
+          if (size + rowsSize > room) {
+            return {
+              pages,
+              next: i
+            };
+          }
+          pages.push(...rows);
+          size += rowsSize;
+        }
+        return {
+          pages,
+          next: null
+        };
+      }
+
+      // `page` and its descendants, down to `levels` levels counting itself
+      function collect(page, parentId, levels, rows) {
         if (!allowed.includes(page.type)) {
           return;
         }
-        const children = page._children || [];
-        const row = {
+        rows.push(row(page, parentId));
+        if (levels > 1) {
+          for (const child of page._children || []) {
+            collect(child, page._id, levels - 1, rows);
+          }
+        }
+      }
+
+      function row(page, parentId) {
+        return {
           _id: page._id,
           title: page.title,
           slug: page.slug,
           type: page.type,
           level: page.level,
           parentId,
-          children: children.length
+          children: (page._children || []).length
         };
-        const rowSize = getSize(row) + 1;
-        if (truncated || (size + rowSize > room)) {
-          truncated = true;
-          return;
-        }
-        pages.push(row);
-        size += rowSize;
-        if (page.level - top.level >= depth) {
-          truncated = truncated || (children.length > 0);
-          return;
-        }
-        for (const child of children) {
-          collect(child, page._id);
-        }
       }
     },
 
