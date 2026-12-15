@@ -65,9 +65,6 @@ module.exports = (self) => {
         source: 1,
         approvedAt: 1
       });
-      // Registrations counted per address (see checkRegistrationRate)
-      self.registrations = self.apos.db.collection('aposOauthRegistrations');
-      await self.registrations.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
     },
 
     // What registrations are counted by, for `checkRegistrationRate`: an
@@ -136,7 +133,7 @@ module.exports = (self) => {
       if (!throttle) {
         return;
       }
-      const minutes = await self.countForAddress('', ip, {
+      const minutes = await self.countForAddress('@apostrophecms/oauth:registrations', ip, {
         allowed: throttle.allowedRegistrations,
         perMinutes: throttle.perMinutes
       });
@@ -151,49 +148,28 @@ module.exports = (self) => {
 
     // Counts one more of something an address may do `allowed` times per
     // window of `perMinutes`. Returns 0 when it was counted, or the minutes
-    // until the window ends when the address has used its allowance.
-    // `prefix` keeps what is counted apart: '' for registrations, as they
-    // were first stored, 'fetch|' for fetched client metadata documents
-    // (see lib/cimd.js). The address is counted as `getRegistrationAddress`
-    // gives it. The window is fixed, not sliding: it's cheap, and an
-    // address gets at most twice the allowance across a window's edge
-    async countForAddress(prefix, ip, { allowed, perMinutes }) {
+    // until the window ends when the address has used its allowance. Each
+    // kind of thing is counted in its own cache `namespace`:
+    // '@apostrophecms/oauth:registrations' for registrations,
+    // '@apostrophecms/oauth:documentFetches' for fetched client metadata
+    // documents (see lib/cimd.js). The address is counted as
+    // `getRegistrationAddress` gives it. The window is fixed, not sliding:
+    // it's cheap, and an address gets at most twice the allowance across a
+    // window's edge
+    async countForAddress(namespace, ip, { allowed, perMinutes }) {
       const windowMs = perMinutes * 60 * 1000;
       const windowStart = Math.floor(Date.now() / windowMs) * windowMs;
-      const _id = `${prefix}${self.getRegistrationAddress(ip)}|${windowStart}`;
-      // A conditional increment is one statement on every database, so two
-      // requests can't both take the last place. Not an upsert, which the
-      // Postgres and SQLite adapters do as a read, then a write
-      const counted = async () => {
-        const { matchedCount } = await self.registrations.updateOne({
-          _id,
-          count: { $lt: allowed }
-        }, {
-          $inc: { count: 1 }
-        });
-        return matchedCount === 1;
-      };
-      if (await counted()) {
+      const windowEnd = windowStart + windowMs;
+      // Atomic, so two requests can't both take the last place
+      const count = await self.apos.cache.incr(
+        namespace,
+        `${self.getRegistrationAddress(ip)}|${windowStart}`,
+        Math.ceil((windowEnd - Date.now()) / 1000)
+      );
+      if (count <= allowed) {
         return 0;
       }
-      try {
-        // The window's first
-        await self.registrations.insertOne({
-          _id,
-          count: 1,
-          expiresAt: new Date(windowStart + windowMs)
-        });
-        return 0;
-      } catch (e) {
-        if (e.code !== 11000) {
-          throw e;
-        }
-      }
-      // Another request started the window first
-      if (await counted()) {
-        return 0;
-      }
-      return Math.max(1, Math.ceil((windowStart + windowMs - Date.now()) / 60000));
+      return Math.max(1, Math.ceil((windowEnd - Date.now()) / 60000));
     },
 
     // Registers a client from DCR metadata. Returns the registration

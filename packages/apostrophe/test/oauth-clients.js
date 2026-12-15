@@ -48,7 +48,8 @@ describe('OAuth: clients', function () {
 
   // Every test here registers from the same address
   beforeEach(async function () {
-    await apos.modules['@apostrophecms/oauth'].registrations.deleteMany({});
+    await apos.cache.clear('@apostrophecms/oauth:registrations');
+    await apos.cache.clear('@apostrophecms/oauth:documentFetches');
   });
 
   describe('dynamic client registration', function () {
@@ -606,7 +607,7 @@ describe('OAuth: clients', function () {
       const oauth = () => apos.modules['@apostrophecms/oauth'];
 
       beforeEach(async function () {
-        await oauth().registrations.deleteMany({ _id: /^fetch\|/ });
+        await apos.cache.clear('@apostrophecms/oauth:documentFetches');
         answer = url => ({
           document: document({ client_id: url }),
           maxAge: 600

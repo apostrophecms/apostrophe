@@ -59,7 +59,7 @@ module.exports = (self) => {
       if (!throttle) {
         return;
       }
-      const minutes = await self.countForAddress('fetch|', ip, {
+      const minutes = await self.countForAddress('@apostrophecms/oauth:documentFetches', ip, {
         allowed: throttle.allowedFetches,
         perMinutes: throttle.perMinutes
       });
