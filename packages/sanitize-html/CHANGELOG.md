@@ -1,5 +1,46 @@
 # Changelog
 
+## 2.19.0 (2026-12-16)
+
+### Adds
+
+- Add an optional escapeHtml callback for applications that need to supply their own text and attribute escaping. Default escaping remains unchanged. Thanks to [Faheem Riaz](https://github.com/faheem-riaz).
+
+### Fixes
+
+- When `transformTags` renamed a tag to one that is not allowed, the discarded tag left its new name behind, and the next element closed at the same depth was written with that name. For example, a transform that turns links without an `href` into `span` produced `<a href="…">link</span>` for a following link. Each closing tag now uses only its own transformed name. Thanks to [Muhammad Shehryar](https://github.com/Shahryartariq).
+- Value rules in `allowedAttributes` (`{ name, values, multiple }`) listed under the `*` wildcard now apply to every tag. Before, such an attribute was always removed. When the tag and `*` both have a rule for the same attribute, a value that either rule allows is kept. Thanks to [bardrop](https://github.com/bardrop) for the fix.
+
+### Security
+
+- `launder.url()` and `launder.naughtyHref()` removed HTML comments embedded in URLs with a loop that copied the rest of the string once per comment, so a long URL containing many comments took quadratic time and could block the Node.js event loop. Apostrophe passes untrusted URLs through this code, including on the anonymous oEmbed query route, so a single request could stall the whole process. sanitize-html checks URL attributes such as `href` and `src` with the same code, even with its default options, so sanitizing untrusted HTML was affected too; this release of sanitize-html requires the fixed launder. Comment removal is now a single linear pass with exactly the same results, including comments that only form once inner comments are removed (CWE-407, GHSA-w6cg-jj4j-v96r).
+
+  Thanks to [Rex Liu](https://github.com/rexpository), [thientc](https://github.com/thientc), and [Rafael Furtado Victor dos Santos](https://github.com/Rafaelfurtadovs) for reporting the vulnerability.
+
+- Since 2.18.0 the fallback markup of a discarded `<iframe>` is re-sanitized by a nested call, and that call did not know whether the iframe was inside `svg` or `math`. Allowed `<style>` content in that fallback therefore skipped the escaping of `<` added for GHSA-6wrv-5cp6-h3c5, and once the discarded elements were removed a browser could read that content as markup, including tags and attributes the configuration does not allow. The nested call now inherits the enclosing svg/math context. Only configurations that allow `style` together with `svg` or `math` were affected (CWE-79, GHSA-6378-xpwf-68gg).
+
+  Thanks to [Shu Takahashi](https://github.com/kq5y) for reporting the vulnerability.
+
+- When the `parser` options preserved the case of names (`lowerCaseAttributeNames: false`, which the README recommends for SVG, or `lowerCaseTags: false`), several security checks compared names case-sensitively while browsers fold them to lower case. An attribute spelled `HREF`, `SRC` or `SRCSET` skipped the URL scheme check, an upper-case `src` skipped the `allowedIframeHostnames`/`allowedIframeDomains` and `allowedScriptHostnames`/`allowedScriptDomains` checks, `STYLE` and `CLASS` skipped `allowedStyles` and `allowedClasses` filtering, an `<SVG>` element did not trigger the escaping of `<` in style content added for GHSA-6wrv-5cp6-h3c5, and upper-case `nonTextTags` elements kept their content. These checks now compare lowercased names, while the output keeps the original spelling so SVG's camelCase names still work. The default parser options lowercase names and were not affected. With case preserved, an attribute also had to be admitted by `allowedAttributes` (an upper-case entry, a `*` glob, or `allowedAttributes: false`); the element checks also needed `lowerCaseTags: false` and the element admitted by `allowedTags` (an upper-case entry or `allowedTags: false`), except for the `nonTextTags` discard (CWE-178, CWE-79, GHSA-4m5f-qw5x-r9c8).
+
+  Thanks to [Shu Takahashi](https://github.com/kq5y) for reporting the vulnerability.
+
+- The fix for GHSA-x3q4-9hxx-gx8m kept discarding `<noscript>` content up to the end tag a browser would honor only when the `<noscript>` itself started the discard. A `<noscript>` opened inside another discarded `nonTextTags` element, such as `<option>`, did not, so when an ancestor's end tag closed the outer element early, the rest of the noscript's content was emitted as markup although a browser with scripting enabled keeps it as inert text. Such a `<noscript>` now extends the discard the same way. `disallowedTagsMode: 'recursiveEscape'` had the same gap: when an ancestor's end tag closed an escaped `<noscript>` early, the escaping ended there and the rest of its content was emitted as markup. That content is now escaped as text, up to the end tag a browser would honor. Only tags, attributes and URL schemes the allowlist permits were emitted; this matters where an application relies on `nonTextTags` discarding, or `recursiveEscape` escaping, that content (CWE-79, GHSA-8mgp-5mfc-m69w).
+
+  Thanks to [EZO Labs Security](https://github.com/superbot-helper) for reporting the vulnerability.
+
+- Markup nested hundreds of thousands of elements deep took time quadratic in its length to sanitize, so a request of a few megabytes could occupy the process for minutes. The cost came from the HTML parser's handling of open elements, not from the text inside them. sanitize-html now stops parsing when more than 1000 elements are open at once, discards the rest of the input and closes the open elements, which keeps the time proportional to the input's length. No real document nests this deeply (CWE-400, CWE-407, GHSA-c66r-83j7-mw2j).
+
+  Thanks to [glenaster](https://github.com/glenaster) for reporting the vulnerability.
+
+- `allowedIframeHostnames`, `allowedIframeDomains`, `allowedScriptHostnames` and `allowedScriptDomains` could be bypassed by a protocol-relative `src` with a backslash in the host part, because sanitize-html checked the host using different URL rules than browsers do; with `allowIframeRelativeUrls: true`, a leading control character could also make such a `src` count as relative. Host and relative-URL checks now follow browser rules for `http` and `https` pages. As a side effect, protocol-relative `src` values whose allowed host is written in uppercase or full-width characters are now kept, since browsers load the allowed host for them. Only applications that allow `iframe` or `script` tags with these options and leave `allowProtocolRelative` at its default (`true`) are affected; the default options allow neither tag (CWE-436, CWE-79, GHSA-2pw5-vc84-pwrf).
+
+  Thanks to [kian0417](https://github.com/kian0417), [thientc](https://github.com/thientc), and [F1Security Team HLML](https://github.com/HLMLSAMDO) for reporting the vulnerability.
+
+- An allowed `srcset` or `imagesrcset` value with a long run of commas could make sanitizing take quadratic time, blocking the Node.js process for seconds on a request of under 100 KB. The cause was a regular expression in the unmaintained `parse-srcset` dependency. sanitize-html now includes its own copy of that parser, with the trailing-comma removal done in linear time; parsing results are unchanged. Only applications that allow `img` tags (whose `srcset` attribute is allowed by default) or allow `imagesrcset` are affected; `img` is not in the default `allowedTags` (CWE-1333, CWE-407, GHSA-cf69-6xgm-vvhf).
+
+  Thanks to [thientc](https://github.com/thientc) for reporting the vulnerability.
+
 ## 2.18.2 (2026-11-11)
 
 ### Fixes

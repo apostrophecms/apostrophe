@@ -1,6 +1,6 @@
 {
   "name": "eslint-config-apostrophe",
-  "version": "6.1.0",
+  "version": "7.0.0",
   "description": "eslint configuration for apostrophe and related core modules",
   "main": "index.js",
   "exports": {
