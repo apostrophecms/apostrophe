@@ -1,7 +1,8 @@
-import config from 'virtual:apostrophe-config';
+import config from 'apostrophe-astro-config/config';
 import { request } from 'undici';
 import zlib from 'zlib';
 import { promisify } from 'util';
+import { logError, logWarn } from './log.js';
 
 // Promisify zlib functions
 const gunzipAsync = promisify(zlib.gunzip);
@@ -50,10 +51,17 @@ export default async function aposResponse(req) {
     const aposUrl = new URL(aposHost + pathname);
     aposUrl.search = url.search;
 
+    // Headers that undici rejects unconditionally — strip them before
+    // forwarding to the backend regardless of user configuration.
+    // `Connection: Upgrade` and a bare `Upgrade` header both trigger
+    // UND_ERR_INVALID_ARG in undici when passed through a proxy.
+    const undiciRejectedHeaders = new Set([ 'connection', 'upgrade' ]);
+
     // Prepare headers, excluding any specified in config
     const requestHeaders = {};
     for (const [name, value] of req.headers) {
-      if (!excludedHeadersLower.has(name.toLowerCase())) {
+      const lower = name.toLowerCase();
+      if (!excludedHeadersLower.has(lower) && !undiciRejectedHeaders.has(lower)) {
         requestHeaders[name] = value;
       }
     }
@@ -78,10 +86,9 @@ export default async function aposResponse(req) {
 
     // Statuses we forward with no body: 204/304 carry none, and for
     // redirects (301/302/307/308) Location + Set-Cookie are all the client
-    // needs. Dump the undici body so its socket returns to the pool instead
-    // of being held open until GC, and strip the entity headers that
-    // described it - a stale Content-Length would make the client wait for
-    // bytes that never arrive.
+    // needs. Dump the undici body so its socket returns to the pool, and
+    // strip the entity headers that described it - a stale Content-Length
+    // would make the client wait for bytes that never arrive.
     if ([204, 304, 301, 302, 307, 308].includes(statusCode)) {
       await res.body.dump().catch(() => {});
       responseHeaders.delete('content-length');
@@ -120,7 +127,7 @@ export default async function aposResponse(req) {
           }
           // Skip unknown encodings silently
         } catch (decompressError) {
-          console.error(decompressError);
+          logError(decompressError);
           // If decompression fails, return original response
           return new Response(new Uint8Array(bodyArrayBuffer), {
             ...rest,
@@ -131,7 +138,7 @@ export default async function aposResponse(req) {
       }
 
       if (looksLikeChunkedEncoding(buffer)) {
-        console.warn('⚠️ Warning: response appears to be chunked-encoded. undici may not have decoded it.');
+        logWarn('Response appears to be chunked-encoded. undici may not have decoded it.');
       }
 
       // Create response with decoded data and remove content-encoding header
@@ -143,12 +150,12 @@ export default async function aposResponse(req) {
         headers: responseHeaders
       });
     } catch (bodyError) {
-      console.error(bodyError);
+      logError(bodyError);
       // If we can't process the body, fall back to the original response
       return new Response(res.body, { ...rest, status: statusCode, headers: responseHeaders });
     }
   } catch (error) {
-    console.error(error);
+    logError(error);
     // Handle any unexpected errors
     return new Response(`Server error: ${error.message}`, { status: 500 });
   }
