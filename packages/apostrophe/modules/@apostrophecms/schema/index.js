@@ -764,10 +764,31 @@ module.exports = {
         }
       },
 
-      async isFieldRequired(req, field, destination) {
-        return field.requiredIf
-          ? await self.evaluateCondition(req, field, field.requiredIf, destination)
-          : field.required;
+      // `ancestors` are the objects containing `destination`, outermost
+      // first, as `convert` receives them. `requiredIf` reads their fields
+      // with `<` paths, one `<` per level
+
+      async isFieldRequired(req, field, destination, ancestors = []) {
+        if (!field.requiredIf) {
+          return field.required;
+        }
+        const followingValues = {};
+        forEachConditionKey(field.requiredIf, key => {
+          const climb = key.match(/^<*/)[0].length;
+          const ancestor = climb && ancestors[ancestors.length - climb];
+          if (ancestor) {
+            const name = key.substring(climb).split('.')[0];
+            followingValues[`${'<'.repeat(climb)}${name}`] = ancestor[name];
+          }
+        });
+        return self.evaluateCondition(
+          req,
+          field,
+          field.requiredIf,
+          destination,
+          null,
+          followingValues
+        );
       },
 
       // Convert submitted `data` object according to `schema`, sanitizing it
@@ -831,7 +852,12 @@ module.exports = {
           }
 
           try {
-            const isRequired = await self.isFieldRequired(req, field, destination);
+            const isRequired = await self.isFieldRequired(
+              req,
+              field,
+              destination,
+              ancestors
+            );
             await convert(
               req,
               {
