@@ -674,7 +674,7 @@ describe('OAuth: tokens', function () {
     });
 
     it('refuses lifetimes that are not a positive whole number of seconds', async function () {
-      for (const name of [ 'accessTokenLifetime', 'connectionLifetime' ]) {
+      for (const name of [ 'accessTokenLifetime', 'connectionLifetime', 'unapprovedClientLifetime' ]) {
         for (const value of [ 0, -1, 1.5, '3600', null ]) {
           await withOptions({ [name]: value }, () => {
             assert.throws(

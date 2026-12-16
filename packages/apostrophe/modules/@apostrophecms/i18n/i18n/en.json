@@ -606,6 +606,7 @@
   "oauthReturnToLocal": "{{ name }}, on this computer",
   "oauthServerError": "Something went wrong on this site.",
   "oauthSite": "Site",
+  "oauthTooManyRequests": "This site has checked too many tools for your network in a short time. Wait a while, then try again.",
   "oauthUnknownClient": "This site doesn't recognize the tool that sent you here.",
   "oauthUser": "As",
   "office": "Office",
