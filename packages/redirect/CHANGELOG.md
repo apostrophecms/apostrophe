@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.7.0 (2026-12-16)
+
+### Adds
+
+- New `caseInsensitive` option. When enabled, "Old URL" values are stored in lowercase and incoming request URLs are matched case-insensitively. A migration lowercases existing redirects when the option is enabled. See the README for details, including a note on the non-reversible nature of this change.
+
+### Changes
+
+- Corrected grammar, removed duplicated lines from the wildcard redirect examples, and dropped an off-topic section from the README documentation.
+- Corrected typos and grammar in the README documentation.
+
+### Security
+
+- Creating and publishing redirects now requires the `admin` role by default. A redirect can send any URL on the site elsewhere, which is admin-level power. Editors could abuse it, for example by redirecting the login page to an external site with "Forward query string" enabled, which forwarded password reset links and their reset token when `passwordReset` was enabled, or by redirecting a page an admin was editing so that the editing UI inserted unexpected content. Sites that want editors to manage redirects can set the `editRole` and `publishRole` options of `@apostrophecms/redirect` back to `editor` (CWE-269, GHSA-75jm-f628-p542).
+
+  Thanks to [Grape Albacore](https://github.com/grapealbacore) and [garnetarc](https://github.com/garnetarc) for reporting the vulnerability.
+
 ## 1.6.0 (2026-06-10)
 
 ### Fixes

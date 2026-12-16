@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.4 (2026-12-16)
+
+### Changes
+
+- Removed the README references to the deprecated `@apostrophecms-pro/palette` extension, pointing at the built-in global styles feature instead where an equivalent exists.
+
 ## 1.1.3 (2025-08-06)
 
 * Inject nodes rather than async Nunjucks components, to support external frontends.

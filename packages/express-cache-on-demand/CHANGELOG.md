@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.0 (2026-12-16)
+
+### Adds
+
+- The middleware accepts a console-shaped `logger` option; Apostrophe passes one so the unsupported-response error joins the log pipeline.
+
+### Fixes
+
+- A page request from an external front end, such as Astro, and an ordinary browser request for the same URL that arrive at the same time no longer share a single response through cache-on-demand. Previously the browser could receive the JSON meant for the external front end, or the external front end could receive HTML. `express-cache-on-demand` now exports its default hasher as `expressHasher`, so that a custom hasher can build on its rules.
+
 ## 1.0.4 (2025-12-01)
 
 * Default hash function now distinguishes requests by hostname, and respects `req.originalUrl` in preference to `req.url` if available (ApostropheCMS).

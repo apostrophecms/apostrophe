@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.7.0 (2026-12-16)
+
+### Adds
+
+- Documents translated during an import are recorded as AI-assisted versions in Document Versions.
+
+### Changes
+
+- Diagnostics are structured events rather than raw `console` calls; task listings and reports still print as program output.
+
+### Security
+
+- The CSV export wrote document text exactly as stored, so a contributor could save text starting with a spreadsheet formula character (for example a title such as `=HYPERLINK(...)`) and that formula would be evaluated when someone opened the export in a spreadsheet application, where it could send other exported values to an outside server. Exported CSV cells that a spreadsheet would read as a formula now start with an apostrophe and are displayed as literal text, and importing the CSV file removes that apostrophe again, so exporting and re-importing does not change the content. The XLSX export was not affected (CWE-1236, GHSA-rgw6-c9fj-xhm8).
+
+  Thanks to [tikisan\_](https://github.com/tikipiya) and [glacieraxiom](https://github.com/glacieraxiom) for reporting the vulnerability.
+
+- An imported archive could give a new attachment an id containing a hyphen. Because attachment files are stored under the id followed by a hyphen and the file name, such an id could point the new attachment's files at those of an existing attachment, letting a user with permission to import and upload files (contributor and above) replace the contents of any attachment whose name contains a hyphen, including media on pages they cannot edit. Import archives whose attachment ids are not in Apostrophe's id format (letters, digits and underscores) are now rejected. Archives exported by Apostrophe are not affected (CWE-639, GHSA-hw2h-qpvc-p38q).
+
+  Thanks to [Бат-Орших](https://github.com/orshih6) for reporting the vulnerability.
+
+- Moves to version 7 of the MongoDB Node.js driver, which fixes a critical vulnerability with `mongodb+srv://` connection strings ([CVE-2026-126837](https://github.com/advisories/GHSA-qmhq-mh7j-xr7c)). Project code that passes values from its own 6.x `mongodb` or `bson` installation to the database, such as an `ObjectId`, must move to the 7.x versions of those packages.
+
 ## 3.6.5 (2026-11-11)
 
 ### Fixes

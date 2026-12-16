@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.27.0 (2026-12-16)
+
+### Adds
+
+- uploadfs accepts a console-shaped `logger` option, documented in the README; Apostrophe passes one, so uploadfs diagnostics join its log pipeline.
+
+### Changes
+
+- Upgraded the optional `sharp` image-processing dependency from `^0.32.6` to `^0.35.2`. Since 0.33, sharp distributes its prebuilt binaries as platform-specific `@img/sharp-*` packages, and as of 0.35 it no longer runs an install script (the previous `node-gyp`/`prebuild-install` step). This removes a deprecation warning and prepares projects for npm v12, where dependency install scripts are disabled by default.
+
+### Fixes
+
+- Fixed a crash ("Callback was already called") and a file descriptor leak when the local backend copies a file into a folder that does not exist yet.
+
+### Security
+
+- The ImageMagick image backend read an image's format, dimensions and orientation from the verbose `identify` output, which also prints metadata the file controls, such as comments. A comment containing a line break could set the file extension recorded for the upload to arbitrary text, which an editor could use to inject markup where the image URL is output. The backend now asks `identify` for exactly the properties it needs. The default `sharp` backend is not affected; the ImageMagick backend is used only when configured with `image: 'imagemagick'` or when `sharp` cannot be loaded (CWE-79, CWE-20, GHSA-qvxp-grr8-882c).
+
+  Thanks to [glenaster](https://github.com/glenaster) for reporting the vulnerability.
+
 ## 1.26.4 (2026-11-11)
 
 ### Fixes

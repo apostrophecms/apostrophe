@@ -1,5 +1,11 @@
 # CHANGELOG
 
+## 1.2.0 (2026-12-16)
+
+### Changes
+
+- Diagnostics are structured events rather than raw `console` calls; task listings and reports still print as program output.
+
 ## 1.1.2 (2026-10-14)
 
 ### Fixes

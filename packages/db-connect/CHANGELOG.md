@@ -1,5 +1,17 @@
 # @apostrophecms/db-connect
 
+## 1.1.0 (2026-12-16)
+
+### Adds
+
+- Adds support for TTL indexes (`expireAfterSeconds`) to the PostgreSQL and SQLite adapters. As in MongoDB, a background task removes expired documents every 60 seconds.
+- Export the driver's `EJSON` (Extended JSON) so apostrophe modules can serialize documents without a direct driver dependency.
+
+### Fixes
+
+- On PostgreSQL and SQLite, `find()` and `findOne()` now accept `projection`, `sort`, `limit` and `skip` as options, as they always did on MongoDB. Previously only `projection` was honored and the rest were silently ignored, so for instance `findOne(query, { sort })` returned whichever match the database found first. Among other things, this made AI localization compare against the oldest localization of a document instead of the newest on those databases, so it brought over changes that had already been localized. `findOne()` is now simply `find()` limited to one result.
+- Fixes updates of nested fields on PostgreSQL when a parent object does not exist yet. For example, `$set: { 'a.b': 1 }` on a document without `a` reported success but changed nothing, where MongoDB creates `a`. This also affected `$inc`, `$currentDate`, `$push` and `$addToSet` on nested fields. Among other things, it kept `@apostrophecms/passport-bridge` connection requests from working on PostgreSQL. Missing parent objects are now created, as with MongoDB. PostgreSQL 15 or later is now required, the oldest release still supported by the PostgreSQL project.
+
 ## 1.0.3 (2026-09-30)
 
 ### Fixes

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1 (2026-12-16)
+
+### Changes
+
+- Corrected grammar, removed duplicated lines from the wildcard redirect examples, and dropped an off-topic section from the README documentation.
+
 ## 1.1.0 (2025-10-01)
 
 * Adds new `annotateWidgetForExternalFront()` method to both modules. This allows for options to be passed through to external frontends like Astro.
