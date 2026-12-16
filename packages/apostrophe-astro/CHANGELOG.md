@@ -1,5 +1,59 @@
 # Changelog
 
+## 1.14.0 (2026-12-16)
+
+### Adds
+
+- Added the `AposField` component, which displays one schema field of a document, widget, array item or object and lets the user edit it right where it appears on the page, the way `AposArea` does for areas:
+
+  ```jsx
+  <AposField doc={page} name="title" tag="h1" class="article__headline" />
+  ```
+
+  The value is rendered by Apostrophe, so rich text arrives with its permalinks resolved and a string arrives escaped, and a field type added by a module renders as that module says. A single line string is inline: `Name: <AposField doc={person} name="name" />.` keeps its place on the line, and its full stop, when the editor arrives.
+
+  `tag` overrides the tag the field type chose, `class` is added to the classes it asks for rather than replacing them, `style` and `attrs` are passed through, `edit={false}` never offers editing, and any other prop reaches the editor as its options.
+
+  Apostrophe only sends the information for fields that ask for it, with `wysiwyg: true` on the field or the `wysiwygFields` option of the module, since it cannot tell from the data which fields a template renders in place. While developing, `AposField` writes a note to the terminal when it displays a field that did not ask, naming the field and the option to set. A field that was not annotated is still displayed, just not editable, so a page never breaks over it.
+
+- In SSR mode, the integration now automatically serves _literal content_ files declared by Apostrophe modules - such as `robots.txt`, `sitemap.xml`, and `llms.txt` - by proxying them directly to Apostrophe instead of rendering them as pages. These files no longer need to be listed individually in the `proxyRoutes` option, which continues to work as before for any additional routes you wish to proxy.
+- Adds `Astro.locals.aposFetch`, a fetch scoped to the current request for calling Apostrophe's APIs from any component, including widgets. It forwards the request's `host` and cookies the same way page requests do, so it reaches the current site in a multisite project and respects the logged-in user's permissions. `createAposFetch(request)` creates one for a given request. The `aposFetch` helper is unchanged, and the README no longer calls it "authenticated".
+- Astro now routes literal content files such as `robots.txt` and `llms.txt` to the right site in multisite projects, using the new `literalRoutesScope` option of `@apostrophecms/url`.
+- `AposTemplate.astro` now forwards any additional props passed to it (beyond `aposData`) to the resolved page template component, matching the existing behavior of `AposArea` and `AposWidget`.
+
+### Changes
+
+- Console output carries a consistent `[apostrophe-astro]` prefix and honors `NO_COLOR`.
+- Upgraded the `undici` HTTP client from v6 to v8, which requires Node.js 22.19 or newer, and fixed a connection leak in the Astro proxy where responses that are not streamed on to the browser — redirects (301/302/307/308) and bodyless responses (204/304) — now release their backend response body immediately instead of leaving it for garbage collection, which under load could hold connections open and exhaust the connection pool.
+
+- Replace vite-plugin-apostrophe-config and vite-plugin-apostrophe-doctype with vite/vite-plugin-apostrophe-generated-config.js, which writes real files to node_modules/.apostrophe-astro-config/ (config.js, doctypes.js)
+
+  - Register Vite aliases for apostrophe-astro-config/config and /doctypes
+  - Update all internal virtual: imports to alias specifiers
+  - Rename static build cache dir to node_modules/.apostrophe-astro-static/
+  - Add helpers/server/ (aposFetch, getAposHost, isStaticBuild)
+  - Add helpers/universal/ (URL, slug, styles, attachment helpers)
+  - Keep lib/aposPageFetch.js as the internal implementation (starter kit entrypoint only)
+  - Reduce lib/util.js, lib/aposSetQueryParameter.js, lib/static.js to deprecated shims
+  - Add MIGRATION.md
+  - Bump `undici` to ^7.x for Node.js 24+ compatibility
+  - Add `peerDependencies` declaring Astro v5, v6, and v7 support.
+  - Fix `virtual:apostrophe-config` import in `aposLiteralContentMiddleware.js` to use the generated-file module path.
+  - Drop deprecated entryPoint shim from injectRoute calls.
+
+- Corrected typos and grammar in the README documentation.
+
+### Fixes
+
+- Fields rendered in place with `AposField` in a widget can be edited as soon as the widget is added or saved in Astro, rather than only after the page is refreshed. Rich text fields in such a widget no longer appear as escaped markup during live preview and inline editing. Empty fields of a widget that was just saved can be selected and edited on the page right away, as they can be in a Nunjucks or JSX project.
+- The development warning for an `<AposField />` with no editing information names an array item or object by its field id, as Apostrophe no longer sends `scopedArrayName` or `scopedObjectName`.
+- A request Apostrophe refuses, such as a logged-out visitor opening a page with `?aposMode=draft`, now renders a 403 page (the new `apos-forbidden` template, falling back to the not found template) instead of failing with a 500, any other error answer from Apostrophe now renders as a fetch error instead of an empty page, a project's `apos-fetch-error` template is now rendered as documented instead of being ignored, and an unreachable Apostrophe server is reported as such again instead of as a JSON parsing error.
+- The README no longer says that `APOS_HOST` and `APOS_PREFIX` override the `aposHost` and `aposPrefix` options "at runtime". Both variables are read once, when `astro build` runs, and the resolved values are written into the build output, so they must be set in the build environment and a change requires a rebuild. The README and the JSDoc for the integration options now say so. No code changes.
+
+### Security
+
+- When the Apostrophe server cannot be reached, proxied routes such as `/api/v1/...`, `/login` and literal content like `robots.txt` now answer a plain "Server error" instead of the underlying error message, which could reveal the backend's internal address. The details are still logged on the server.
+
 ## 1.13.2 (2026-08-13)
 
 ### Fixes

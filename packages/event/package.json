@@ -1,6 +1,6 @@
 {
   "name": "@apostrophecms/event",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Event management for Apostrophe 3 websites",
   "main": "index.js",
   "scripts": {

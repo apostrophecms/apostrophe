@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.5.0 (2026-12-16)
+
+### Adds
+
+- Removes unimplemented hreflang output; use @apostrophecms/sitemap for hreflang support
+- The generated `robots.txt` and `llms.txt` files are now declared as _literal content_ routes, so external front-end integrations (such as the Astro integration) serve them correctly in SSR mode automatically, with no per-route configuration. Requires a compatible version of Apostrophe core.
+
+### Changes
+
+- Diagnostics are structured events rather than raw `console` calls; task listings and reports still print as program output.
+- Removes the `seoSiteCanonicalUrl` field from global settings. The base URL is now derived automatically from `APOS_BASE_URL` or the `baseUrl` option. The value remains available at `req.data.global.seoSiteCanonicalUrl` for backwards compatibility.
+- Corrected typos and grammar in the README documentation.
+- Sets code-like or configuration-like fields to be non-translated by automatic-translations
+
+### Security
+
+- The Google Tag Manager container ID and Google Analytics tracking ID fields of the global document (`seoGoogleTagManager` and `seoGoogleTrackingId`, present only when enabled with the `seoGoogleTagManager` or `seoGoogleAnalytics` options) can now only be seen and changed by admins. These IDs choose which remote script runs on every page of the site, including the login page, which is admin-level power. A contributor could previously set them on the global draft and have that script run in the browser of an editor previewing the draft, and an editor could point them at an analytics property of their own, which then received the full address of the login page, including password reset links when `passwordReset` is enabled. Users who are not admins can still edit the other SEO fields, and the tracking code still runs for every visitor (CWE-863, CWE-598, GHSA-5rvg-vmhc-3w9w, GHSA-w5g4-jf94-76rw).
+
+  Thanks to [swinshu1](https://github.com/swinshu1) and [Rex Liu](https://github.com/rexpository) for reporting the vulnerability.
+
 ## 1.4.4 (2026-10-14)
 
 ### Fixes

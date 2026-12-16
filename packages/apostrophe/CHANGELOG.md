@@ -1,5 +1,336 @@
 # Changelog
 
+## 4.33.0 (2026-12-16)
+
+### Adds
+
+- Added `apos.ai`, a provider-agnostic AI API for text generation with tool calling, image generation and background jobs. Feature code is written once, against one normalized surface: switching between Anthropic, OpenAI, Google or any OpenAI-compatible service is a configuration change, not a rewrite. It is opt-in - no provider and no key are configured out of the box.
+
+  - `@apostrophecms/ai`: the engine - normalized request and result shapes, a tool registry, an agent loop, effort levels, retries, a permission seam and a mock mode for tests.
+  - `@apostrophecms/ai-adapter-anthropic`: Anthropic (Claude) support, via the Messages API. An entry may set `workspaceId` (or export `APOS_ANTHROPIC_WORKSPACE_ID`) to send the `anthropic-workspace-id` header, required with an identity-linked API key that is not scoped to a single workspace.
+  - `@apostrophecms/ai-adapter-openai`: OpenAI support, via the Responses and Images APIs.
+  - `@apostrophecms/ai-adapter-openai-compatible`: support for any Chat Completions service (Groq, Mistral, OpenRouter, Ollama, vLLM and friends) with no adapter code of your own.
+  - `@apostrophecms/ai-adapter-google`: Google (Gemini) support, text and images through one API.
+
+  AI actions check permissions through `apos.ai.can(req, ...)`, not `apos.permission.can()` directly - the same signature, plus AI policy on top: user accounts and permission groups are denied to the AI outright, for every action including reading, whatever the user's own permissions allow.
+
+  Supporting changes, useful on their own:
+
+  - Notifications: a notification sent with `bus: true` is a pure event carrier - it is never rendered, and its `event` is emitted on `apos.bus` in exactly one browser tab, then dismissed. The options object may be passed in place of the message.
+  - Jobs: cooperative cancellation (`reporting.isCanceling()`, a `cancel` route and a `canceled` status), an `expireAfter` option that expires job records from the database, `userId` ownership that restricts the status and cancel routes, a `notifications: false` option for callers with their own progress transport, and the error of a failed job recorded on its document.
+  - Schema: `apos.schema.extract()` returns the content of a doc or widget as a flat array of text and image items with dot paths, selected by the new `extractable` policy on field types and schema fields.
+  - Widgets: widget managers implement `extract()`, defaulting to a walk of their own schema; rich text and image widgets contribute their content directly, and `extractable` is accepted as a widget type option.
+
+- Added the `@apostrophecms/ai:usage` event: one record per provider response, with its own token counts, and the ability to add attribution via the new `usageMetadata` option. This may be helpful in pricing and billing AI use by your own customers. Please note that the billing policies of AI providers are subject to change.
+- Astro now routes literal content files such as `robots.txt` and `llms.txt` to the right site in multisite projects, using the new `literalRoutesScope` option of `@apostrophecms/url`.
+- Adds `apos.cache.incr(namespace, key, lifetime)`, which atomically adds 1 to a number in the cache and returns the result, starting over at 1 when there is no number or it has expired. Simultaneous calls are each counted, which makes it suitable for counting attempts against a limit. `@apostrophecms/cache-redis` implements it as well. Other alternative cache implementations should implement it too; until they do, Apostrophe falls back to their `get` and `set` methods under an Apostrophe lock.
+- Document Versions ships in core as `@apostrophecms/document-versions`, on for pages and pieces by default and set per type with the `versions` option: a history of drafts and publications with the editor who saved each one and whether AI was involved, a list of what every version changed field by field, those changes marked on the document where they render, restore from a version's own entry, and Undo Publish through the history. Existing version records are converted on upgrade.
+- The Google AI adapter now speaks the Gemini Interactions API and defaults to newer Gemini models; earlier Gemini transcripts lose their reasoning context. This also fixes Gemini rejecting conversations with tool calls made by another provider, and Gemini 3.1 Flash-Lite Image rejecting `high` quality requests.
+- Added the `direction` option to `@apostrophecms/login` (`ltr` or `rtl`) to force the text direction of the login page and the pages related to it (password reset, additional login requirements) regardless of the direction of the current locale; unset, the login page keeps following the locale. Projects that override `TheAposLogin.vue` keep the `<html dir>` fix but lose the root direction class; projects that override `login.html` without extending `data.outerLayout` must set the `dir` attribute themselves.
+
+- Added a `richText` schema field type, so rich text is no longer available only as a widget in an area. A `richText` field is edited with the same editor, sanitized with the same rules, and indexed for search the same way as the content of a rich text widget.
+
+  ```javascript
+  fields: {
+    add: {
+      body: {
+        label: 'Body',
+        type: 'richText',
+        // Exactly the options a rich text widget accepts in an area,
+        // merged over the `defaultOptions` of `@apostrophecms/rich-text-widget`
+        options: {
+          toolbar: [ 'styles', 'bold', 'italic', 'link' ],
+          styles: [
+            { tag: 'p', label: 'Paragraph' },
+            { tag: 'h3', label: 'Heading 3' }
+          ]
+        }
+      }
+    }
+  }
+  ```
+
+  The behavior of rich text is still configured in exactly one place, the `@apostrophecms/rich-text-widget` module: its `defaultOptions`, its `tools`, and its methods govern `richText` fields too, so an existing project that has customized rich text gets the same customizations in schema fields without doing anything. To support this, the editor itself was factored out of `AposRichTextWidgetEditor.vue` into a new, reusable `AposRichTextEditor.vue`, which both the widget editor and the new `AposInputRichText.vue` field instantiate. The widget editor keeps its name, its props, its events and its markup, and continues to accept per-area editor options, so nothing changes for existing rich text widgets or for projects that have overridden either component.
+
+  Permalinks are stored as placeholders in a `richText` field, just as they are in a rich text widget. Widgets replace them with real URLs when they are rendered; a schema field has no render-time hook of its own, unless you are using `{% field %}` (or `Field` in JSX, or `AposField` in Astro). If you want a `richText` field but don't want to place it on the page in a WYSIWYG way, call `apos.modules['@apostrophecms/rich-text-widget'].renderRichText(req, html)` on the markup.
+
+- Fields can now be edited in place from JSX templates and from external fronts such as Astro, not only from Nunjucks.
+
+  JSX templates get a `Field` helper alongside `Area`, which is the `{% field %}` tag with the same `with` clause:
+
+  ```jsx
+  export default function ({ page }, { Field, Area }) {
+    return (
+      <article>
+        <Field
+          doc={page}
+          name="headline"
+          with={{ tag: "h1", className: "article__headline" }}
+        />
+        <Area area={page.main} />
+      </article>
+    );
+  }
+  ```
+
+  `with` accepts either `className` or `class`, whichever you are used to. Either way the result is a `class` attribute.
+
+  External fronts are sent what it takes to display a field and edit it, under `_wysiwygFields` on the document, widget, array item or object the field belongs to. `@apostrophecms/apostrophe-astro` renders that with its own `AposField` component.
+
+  When using Astro, a non-area field must be explicitly declared as WYSIWYG. Do that by setting `wysiwyg: true` when declaring the field, or add it to the `wysiwygFields` array option of the relevant module, whichever is convenient. A name in `wysiwygFields` that is not in the schema throws at startup. Nunjucks and JSX need no such flag: they run inside Apostrophe and work everything out when the template reaches the field. An external front receives its data before its templates run, so it has to say in advance, and a page carries dozens of fields no template renders in place — every SEO field, every Open Graph field, every slug, on the page, its ancestors, its children and any pieces alongside them. On a demo site, annotating all of them added 70% to the response.
+
+  A visitor who cannot edit a field is sent only what it takes to display it, so a page served to the public carries no editors to mount, no icons and no patch keys.
+
+  A field rendered in place now names its definition with `data-field-id` instead of carrying a copy of it in `data-field`. Every doc type and widget type already ships its schema to the browser, so a page with fifty fields of one type no longer repeats that type's definition of them fifty times. The definition is looked up in that schema when the editor mounts; a field held back by `allowedSchema` is not there, so the value stays where it is, displayed and not editable, exactly as it is for a user who cannot edit it.
+
+  Supporting change, useful on its own: `apos.schema.wysiwygFieldData(req, object, field, with)` returns everything needed to render a field in place and edit it. `renderWysiwygField` renders from it, and the external front annotation is built from it, so the two cannot drift apart.
+
+- Added the `{% field %}` custom tag, which outputs one schema field of a document, widget, array item or object and lets the user edit it in place, right where it appears on the page:
+
+  ```njk
+  {% field data.page, 'headline' with { tag: 'h1', class: 'article__headline' } %}
+  {% field data.page, 'body' %}
+  {% for section in data.page.sections %}
+    {% field section, 'caption' with { tag: 'h2' } %}
+  {% endfor %}
+  ```
+
+  If the field is an area, `{% field %}` is exactly `{% area %}`: same markup, same editor, same `with` clause. Otherwise the field type must offer an on-page editor, which today means `richText` and `string`. Any other type throws an exception naming the field and its type, rather than displaying something the user cannot edit.
+
+  A single line string is rendered inline and edited inline. `Name: {% field data.page, 'name' %}` keeps its place on the line when the editor arrives, in a box no wider than the text, rather than becoming a block of its own and pushing the rest of the line down. The tag is chosen by the field type, which knows what shape its value is: a `string` is a `span`, a `string` with `textarea: true` is a `div`, and so is rich text. Nothing is printed after the closing tag either, not even a newline, so a field can be followed immediately by a full stop.
+
+  The editor asks the browser what the site's own CSS made of the tag rather than reading the tag name, so a `span` a stylesheet turned into a block is treated as one. A value too long for the room left on the line does begin on the next line, as any wide inline object does, since text cannot flow around the box you type in.
+
+  Outside of edit mode nothing but the value is rendered, so the tag is safe to use on any page: rich text renders as it does in a widget, permalinks and all, and a string is escaped as text, with the line breaks of a `textarea: true` string preserved. In edit mode the editor is mounted in place, styled to inherit the page's own typography so that editing feels like typing on the page rather than filling in a form, and taking up no more room than the markup it replaced, so that nothing on the page moves when editing begins. A `string` field grows as you type; a single line string refuses line breaks and collapses pasted ones. The editors save exactly as an area on the page does, patching one field at a time through the context bar, and they emit `update:modelValue` and `changed` when a component uses them elsewhere. Read only fields, and fields of a document other than the one the page is about, are displayed but not editable, again just like an area.
+
+  Coming near a field outlines it and raises the same breadcrumb trail a widget has, so the user can see what they are about to edit, and can find out that they can edit it at all. The trail is built the way a widget builds its own, by walking up the page, so a field of a widget is preceded by that widget and by whatever contains it, and clicking a crumb focuses that widget. It opens with an icon for the field type, which a field type sets with `wysiwygIcon` and an individual field can override with a `wysiwygIcon` property of its own.
+
+  Exactly one trail is ever on screen. A field takes the trail from the widget it belongs to, since its own trail already names that widget, and the field being edited keeps the trail while the mouse passes over anything else, which is how widgets have always behaved among themselves.
+
+  The `with` clause accepts `tag`, which overrides the tag the field type chose, plus `class` (or `className`, for those used to JSX; either way the result is a `class` attribute), `style`, `attrs`, and `edit: false` to render a field that is never editable in place. When the field is an area, `with` means what it means for `{% area %}`.
+
+  Field types opt in with a `wysiwyg` property, and can customize the rest:
+
+  - `wysiwyg: true` — this type can be edited in place.
+  - `wysiwygComponent` — the editor component, `AposWysiwygInput` plus the capitalized type name by convention.
+  - `wysiwygRender(req, field, value)` — the markup for the value; escaped text by default.
+  - `wysiwygTag(field)` — the tag the value is rendered as when the template does not say, `div` by default. Given the field, so that one type can answer differently depending on how it is configured, as `string` does.
+  - `wysiwygModifiers(field)` — extra `apos-wysiwyg-field--*` classes, so that one type can be styled differently depending on how it is configured.
+  - `wysiwygIcon` — the icon that opens the breadcrumb trail, `pencil-icon` by default.
+
+  A field of an array item or an object is patched by its own `@id.fieldName` key, so editing one caption of one item leaves the rest of the document alone, just as editing one field of a widget does.
+
+  Supporting changes, useful on their own: `apos.area.renderAreaTag()` and `apos.schema.renderFieldTag()` carry out the work of the two tags, so either can be invoked directly, and the `with` clause is now parsed by one shared implementation. The breadcrumb trail is now defined once, as a set of SCSS mixins in `@apostrophecms/ui`, and included by both the widget trail and the field trail, so the two cannot drift apart. Which trail is on screen is decided in one place as well: the widget store answers with `labeled`, and a widget asks it rather than working the question out for itself, which is what keeps two trails from ever appearing at once. `AposRichTextEditor` accepts an `inline` prop, which drops the padding, the empty-state block, the inter-block spacing, the size containment and the widget `className` that the editor wears in a widget or a modal, none of which belong on a field the editor is standing in for.
+
+- Apostrophe now warns at startup when a relationship field's slug query builder has the same name as another field of the same doc type. A relationship field such as `_author` gets query builders named `author` and `authorAnd`, which accept slugs of the related documents. If the same doc type also has a field named `author`, only one of the two fields gets the `author` query builder, so filtering by the other does not work as expected. Rename one of the two fields to resolve this.
+- Adds in-context video widget empty state you can paste a video url into
+
+### Changes
+
+- The Anthropic and OpenAI AI adapters now default to Claude Haiku 5.5, Sonnet 5.5 and Opus 5.5, and to GPT-6 Luna and GPT-6.1 Sol.
+
+- Undo and redo on the page now reverse the edit itself, rather than replaying every edit made since the page was loaded and then rendering the whole page again.
+
+  What that means while editing:
+
+  - **The page stays where it is.** Only the widget or field that changed is updated, so nothing else on the page is torn down and rebuilt around you. Undo no longer flashes, and the scroll position no longer has to be pinned to stop the page jumping.
+  - **Undo shows you what it did.** The change is scrolled into view if it is off screen, and briefly outlined. Until now there was nothing to go to: an undo could quietly change something you could not see.
+  - **Each press is one small save.** Undo used to send the whole history — the page as it was when you started, plus every edit since, which could be hundreds of patches — and the server had to re-check the entire document each time, so undo got slower the longer you worked. Now it sends a single change, which takes the server's fast path for a single widget.
+  - **Typing comes back a burst at a time**, and the same burst whether you undo inside a rich text editor or from the admin bar. It used to be taken back in arbitrary once-a-second slices when undone from outside the editor.
+  - **Rich text history survives the page being rendered again.** Editing a piece, or anything else that refreshes the main content area, used to destroy every editor on the page and the typing history with it. The history now holds the editing steps rather than the editor, so it also survives deleting a widget and undoing that deletion — which used to lose everything you had typed in it.
+  - **Undoing typing no longer throws away your redo.** A rich text editor kept a second history of its own, which could disagree with the page's: undoing typing in one widget wiped the redo of edits elsewhere, and undo appeared to do nothing at all once the editor's own history ran out.
+  - **An undo can no longer be quietly undone by an autosave** that was still in flight. History changes go through the same queue as every other edit, in order, so an undo made while offline still reaches the server when the connection is back.
+  - **The publish and discard controls tell the truth afterwards.** Undoing everything you did leaves nothing to publish and no draft to discard, where the admin bar used to go on offering both.
+  - **The history is bounded**, so a long editing session no longer accumulates without limit.
+
+  Two things are deliberately unchanged. A rich text editor in a modal keeps its own undo history, since there is no page history there to join. And code that reports edits the old way, with a bare patch, still works exactly as it did, undone by replaying the history and rendering the page again.
+
+  For developers: `context-edited` accepts `{ patch, inverse, target }`, where `inverse` is the patch that takes the edit back and `target` describes what was edited (`widgetId`, `anchorId` or `patchKey`). A bare patch, as emitted until now, is still accepted.
+
+- Logging is now fully structured. Every diagnostic Apostrophe emits - boot and cluster notices, fatal startup errors, deprecations, runtime error catches and long-running tasks, which report a start, periodic progress and a summary instead of a line per item - is a typed event rather than a raw `console` call. Program output such as task help, listings and reports is unchanged.
+
+  - The new top-level `log` option configures logging for the whole process from its first line, with `format`, a custom `logger`, `messageAs` and `filter`. When present it is the entire configuration and the legacy `@apostrophecms/log` and `@apostrophecms/util` options are ignored, with a startup warning listing them.
+  - `format` defaults to `auto`: colorized pretty output in development, one JSON object per line in production. `format: 'legacy'` pins the output shape of earlier releases. `APOS_LOG_FORMAT`, `APOS_FILTER_LOGS`, `NO_COLOR` and `FORCE_COLOR` set or override this per process.
+  - The moment the site starts listening is the `apos-listening` event, drawn as a startup banner in development and kept by the default filter in production.
+  - `require('apostrophe/logger')` is the same logger as a standalone factory, usable before or entirely without an `apos` object.
+  - Libraries that have no `apos` object, including uploadfs, express-cache-on-demand and sanitize-html, receive a logger from Apostrophe and join the pipeline. What they receive is the console's own surface, `log` included, so a library never has to know an event type.
+  - In a call to `apos.util.log` and friends, an object in final position is the event data whatever the number of arguments, so its keys are queryable fields instead of text inspected into the message. Previously only a call of exactly `(message, object)` was read that way.
+  - The logger's severities are `debug`, `info`, `warn` and `error`, and its first argument is always an event type. There is deliberately no `log` method: calling one throws an error naming the four severities, rather than filing a console-style message as an event type.
+  - For custom loggers, the message no longer carries the `'<module>: <event-type>'` prefix - read the `module` and `type` fields instead. `apos.util.warnDev` no longer prefixes a warning icon, since the renderer marks severity.
+  - An event's `stack` is the error's own stack string, no longer an array of trimmed lines with the first one dropped. The human formats indent it below the entry, and it stays a single escaped string in structured mode.
+
+- The Google AI adapter now offers Gemini Nano Banana 2.1 (`gemini-nano-banana-2.1`) in place of Gemini 3.1 Flash Image (`gemini-3.1-flash-image`), which Google has deprecated. Nano Banana 2.1 supports the same aspect ratios and costs about half as much per image. A site whose `image` setting still names `gemini-3.1-flash-image` keeps working until Google shuts that model down, but requested aspect ratios are no longer matched to the nearest ratio the model supports. Change the `model` to `gemini-nano-banana-2.1`.
+
+- The OpenAI and OpenAI-compatible AI adapters now offer GPT Image 2.6 Sunburst (`gpt-image-2.6-sunburst`), for detailed images and editing, and GPT Image 2.6 Flare (`gpt-image-2.6-flare`), for fast iteration. They replace GPT Image 2 (`gpt-image-2`), which OpenAI has deprecated and will shut down on February 10, 2027, and GPT Image 1 (`gpt-image-1`), which OpenAI shut down on October 23, 2026. Both new models support the same aspect ratios as GPT Image 2 and cost the same per token.
+
+  A site whose `image` setting names `gpt-image-2` keeps working until OpenAI shuts that model down, but requested aspect ratios are no longer matched to the nearest ratio the model supports. Change the `model` to `gpt-image-2.6-sunburst` before February 10, 2027. A site that names `gpt-image-1` already gets errors from OpenAI and should make the same change.
+
+- Page data sent to Astro and other external fronts no longer includes `bestPage`, which only serves to populate `page` and made the payload a third larger; use `page` instead. A project that still needs it can restore it by extending the `pruneDataForExternalFront(req, template, data, moduleName)` method of `@apostrophecms/template` and setting `data.bestPage = req.data.bestPage`.
+- Errors passed to `next(err)` by Express middleware are logged as structured `request-error` events by `@apostrophecms/express` and answered with JSON for the API, the external front and any client not preferring HTML, and plain text for browser navigations, instead of Express's raw stack on stderr and its HTML error page.
+- `followingIgnore` is deprecated and unnecessary, and Apostrophe now warns at startup in development when a field sets it. It existed so that a field could list another field in `following` only to use it in an `if` or `requiredIf` condition, without copying its value. Conditions never need `following`: they read sibling fields directly, and parent fields with `<` paths. Developers should remove `followingIgnore`, and remove `following` where it was used only to support `if` or `requiredIf`.
+
+- Reduced the size of the logged-in admin UI JavaScript bundle by roughly 200KB minified (about 90KB gzipped) with no change in behavior. Neither `lodash` nor `@paralleldrive/cuid2` is bundled into the admin UI any more; the few things the browser needed from them now come from small, dependency-free implementations in `apostrophe/lib/beneath.js`, which browser code imports explicitly.
+
+  - lodash (previously ~165KB, in part duplicated) is gone. `lodash` is CommonJS and not tree-shakeable, so a single `import { isEqual } from 'lodash'` pulled the whole library in for one function. The handful of methods the admin UI uses (`isEqual`, `get`, `merge`, `isPlainObject`, `deburr`, `debounce`, `throttle`) are now in `beneath.js`, fuzz-tested against the real lodash.
+  - `@paralleldrive/cuid2` (which drags in `@noble/hashes`, and under some dependency layouts `bignumber.js`) is gone from the bundle. `beneath.js` exports a `createId()` that produces the same 24-character id shape using the Web Crypto API, with uniform character distribution. Server-side id generation elsewhere (`apos.util.generateId`) still uses the real cuid2.
+  - Because these are ordinary module imports rather than build-time aliases, the change applies to any bundler (Vite and webpack), and the source honestly shows where these functions come from. `beneath.js` is an ES module; the one universal file that also uses it on the server (`schema/lib/newInstance.js`) `require()`s it, so **Apostrophe now requires Node 22.12 or newer** (for `require(esm)`). The package's `engines` field has been updated accordingly.
+
+- Fields rendered in place, by the `{% field %}` tag or for an external front such as Astro, now carry the editor only for the document the page is actually about — the piece of a show page, otherwise the page itself, which is the document the admin bar takes as its context. Everything else a page renders is there to be read and is edited on its own page: the fifty pieces of an index page, the home page and the ancestors and children behind the navigation, the global doc. Each of those was sent a document id, a patch key, a field id, the name of an editor component, its icon and a second copy of its own value, for an editor the browser then declined to mount, on every page, for every field. They are now emitted as the value in the tag and with the classes the field type asked for, and nothing else. A request that is about no page at all, as when the area editor asks for fresh markup for a single widget, rules out nothing.
+
+### Fixes
+
+- Accessibility fix. The "See Changes" buttons on document version change markers now include their visible change badges, such as "Modified" or "AI assisted", in their accessible name, so voice control users can activate them by the words they see.
+- The Anthropic AI adapter now sends an effort level, not a thinking-token budget, when a project routes to Claude Fable 5.2 (`claude-fable-5-2`) with a `reasoning` level. Fable 5.2 rejects a token budget, so these requests previously failed unless the project added the model to the adapter's `adaptiveModels` option itself.
+- Saving an array field with a `unique` subfield is much faster for large arrays. The check for duplicate values now takes linear time instead of quadratic time. Duplicates are still rejected with the same error.
+- Fields rendered in place with `AposField` in a widget can be edited as soon as the widget is added or saved in Astro, rather than only after the page is refreshed. Rich text fields in such a widget no longer appear as escaped markup during live preview and inline editing. Empty fields of a widget that was just saved can be selected and edited on the page right away, as they can be in a Nunjucks or JSX project.
+- Fixed the breadcrumb trail of a widget or of a field edited in place picking up the site's own list styling. The trail is an `<ol>` of `<li>` elements rendered inside the page, so a rule as ordinary as `.features li::before { content: '✓' }` put a checkmark on every crumb when the thing being edited was inside that list. Crumbs now refuse markers and generated content, while the site's own list items keep theirs.
+- Several large libraries are now loaded when first used rather than when their module loads: `googleapis` in `@apostrophecms/form-submission-google` (about 64MB of heap), `jsdom` in the attachment module (16MB), the xlsx library in `@apostrophecms/import-export-xlsx` (12MB) and the database drivers in the db module (9MB). Tasks that never use them, such as the asset build, no longer pay for them, so the asset build needs less memory.
+- `if` and `requiredIf` conditions in array and object subfields that read a containing field with a `<` path, such as `if: { '<projectType': 'client' }`, no longer need that field in the subfield's `following` setting. Before, without `following`, the editor ignored these conditions and the server did not enforce a required subfield shown by `if`. Adding `following` to work around this made string-based subfields, such as string, integer and float, copy the followed value into themselves. Now a subfield copies a value only when it lists that field in `following` itself.
+- The change navigator in the document versions dialog no longer scrolls the whole editor out of its frame. The visually hidden "See changes" label added to change markers for screen readers was positioned against an ancestor outside the editor's scrolling pane, which made the dialog itself scrollable.
+- A logged-out visitor opening a page with `?aposMode=draft` in the browser now gets a plain "Forbidden" 403 response instead of a raw JSON body. API and external front requests still get the JSON answer.
+- A page request from an external front end, such as Astro, and an ordinary browser request for the same URL that arrive at the same time no longer share a single response through cache-on-demand. Previously the browser could receive the JSON meant for the external front end, or the external front end could receive HTML. `express-cache-on-demand` now exports its default hasher as `expressHasher`, so that a custom hasher can build on its rules.
+- Fixed a field edited in place with the `{% field %}` tag leaving the browser's copy of the widget it belongs to out of date. The edit was patched to the document on the server and nothing else was told, so copying, cutting or duplicating that widget, or opening its editor, went on working from the value the page had been rendered with, and the user's typing was quietly undone. Every area editor holding the widget, at any depth, now hears about the edit and updates its own copy.
+- A request whose `aposLocale` query parameter is not a plain string, such as `?aposLocale[a]=1` or a repeated `aposLocale`, no longer fails with a 500 error. It is ignored, just as if the parameter were missing, and the locale is chosen from the hostname and path prefix as usual. Thanks to [Ofri Peretz](https://github.com/ofri-peretz) for the fix.
+- Switching to a locale served from another hostname now keeps the user logged in when the cache is provided by `@apostrophecms/cache-redis` or another alternative cache implementation. The token that carries the session to the other hostname is now removed with the public `apos.cache.delete` method, rather than by accessing the default cache's MongoDB collection directly. `apos.cache.delete` now resolves to the number of entries removed, as it already did in `@apostrophecms/cache-redis`.
+- When startup fails with something other than an `Error`, the log now says what went wrong. Schema validation throws an array of field errors, and some older code throws strings, so a migration refused by validation used to log a `startup-error` line with no message and no stack. The line now lists each failing field by path, carries them as `errors`, and includes the stack of the first one, which shows what was converting the document. The same applies to errors during `beforeExit`.
+- Fix `apos.util.onReady` not running again after an editor refresh in release builds, when the project `ui/src` bundle runs before the admin UI bundle creates `apos.bus`. Thanks to [Michael Lip](https://github.com/theluckystrike).
+- Faster page rendering, especially with an external front such as Astro. The ids that scope each widget's styles are now cheap random ids instead of `apos.util.generateId()` (cuid2), which cost about 120µs per widget on every render. When page data is sent to an external front, each object is now annotated once, even though `page` contains its own `_ancestors` and `_children` and, below the home page, `home` is `_ancestors[0]`; previously these were annotated two or three times. In production, when the release id comes from a `release-id` file, the project path or git rather than an environment variable, it is now worked out once rather than on every request, which previously ran `git rev-parse` several times per page when falling back to git.
+- A required `string`, `float` or `range` field sent to the server as `null` now gets a "required" error, as an `integer` field already did. Before, saving failed with a TypeError.
+- `requiredIf` conditions in array and object subfields can now read the fields that contain them via `<` paths, such as `requiredIf: { '<published': true }`, as `if` conditions already could. Previously the value a `<` path pointed to was always read as missing.
+
+- The rich text link dialog now respects a project-level `def` for the `updateTitle` field. Before this fix, the "Update Title" checkbox for links to pages and pieces was always checked by default. To make it unchecked by default, configure it in `modules/@apostrophecms/rich-text-widget/index.js`:
+
+  ```js
+  module.exports = {
+    linkFields(self) {
+      return {
+        add: {
+          updateTitle: {
+            ...self.linkFields.updateTitle,
+            def: false,
+          },
+        },
+      };
+    },
+  };
+  ```
+
+  Also, editing a link whose page or piece no longer exists now switches the dialog to "URL" as intended.
+
+  When "Update Title" is checked, the rendered link text is now fully replaced by the linked page or piece title even if the link text contains formatting such as bold or italic. Before, the title was inserted next to the formatted text.
+
+- Command line tasks that printed to the console before structured logging do so again, including in production.
+- Leftover documents of a page or piece type whose module was removed from the project no longer break the admin UI or the upgrade. Page and piece REST responses that include them, such as the page tree, no longer fail with a 500 error. The document versions upgrade migrations skip them with a warning instead of stopping, and their version history still loads. Copying a document that holds a widget of a removed type no longer fails: the copy drops that widget with a warning, as saving the document already did. Thanks to [Alt Studios](https://github.com/apostrophecms/apostrophe/issues/5705) for the report.
+- Undoing a widget edit or widget styles edit in the context bar now restores the widget to its state before the editor opened when live preview is enabled, rather than keeping the last previewed state. Thanks to [pnposch](https://github.com/pnposch) for reporting the issue.
+- Document versions no longer list a change between two empty values, such as a field missing from an older document and saved empty since; recorded change counts are updated on upgrade. A `range` field without a default saved with no value is now unset, as in the editor, instead of `0`.
+- The editor no longer applies `if` and `requiredIf` conditions in a widget that read fields outside the widget with a `<` path, such as `if: { '<title': 'Home' }`. The server never did, because widgets are independent of the document that contains them so that they can be copied and pasted into any document that allows their type. The editor showed or required such fields when the area field listed the outside field in `following`, while the server treated them as hidden or optional. Both now treat those keys as having no value, and Apostrophe warns about them at startup in development.
+- Fixes a `debounce:canceled` error when a widget with live preview failed validation on save and was then edited again.
+- Fixed fields rendered by the `{% field %}` tag becoming permanently uneditable for the life of a page load, while every area on the same page stayed editable. A field is not editable in place when it belongs to a document other than the one being edited, which the browser decides by comparing the element's document id against the admin bar's context id. That comparison was made once, and the element was struck off the list of candidates before the comparison was made, so a pass that ran while the two legitimately disagreed — as they do briefly when the context bar restores the draft mode it remembers for the tab after the page has already rendered in the other mode — left the field inert until the next full navigation. A field judged to belong to another document now stays a candidate, so a later pass reconsiders it once the context has settled, in the same spirit as an area recomputing whether it is foreign rather than settling the question once.
+
+### Security
+
+- The widget validation and rendering routes of `@apostrophecms/area`, which exist for the editing UI, were available to logged out visitors. Sanitizing a rich text widget's `import.html` downloads its images before checking upload permission, so on sites that configure a nonempty `imageImportAllowedHostnames` list, a logged out visitor could make the server download any number of files from the listed hosts. The response was not returned to the visitor. These routes now require a user who can view drafts (CWE-862, GHSA-vq82-pjqv-jgjm).
+
+  Thanks to [Shu Takahashi](https://github.com/kq5y) for reporting the vulnerability.
+
+- The attachment crop route only required permission to upload attachments, so a user with that permission who knew an attachment's id could create new crops of an archived attachment, which were not made inaccessible like the rest of the archived attachment on storage backends such as S3, or of an attachment held in a field hidden from them by `viewPermission`, and receive its URLs. The crop route now refuses archived attachments and requires that the attachment be either not yet used by any document or present in a live document the user can view, in a field they may view. Attachment ids are random and not guessable, which limited exposure (CWE-862, CWE-284, GHSA-hj66-cwv7-m9g2).
+
+  Thanks to [Rex Liu](https://github.com/rexpository) and [glyphanchor](https://github.com/glyphanchor) for reporting the vulnerability.
+
+- An image upload is stored with the type detected from its content, which can differ from its file extension, while SVG sanitization was chosen from the extension alone. With the non-default uploadfs option `orientOriginals: false`, a user with permission to upload attachments could upload unsanitized SVG content under a `.jpg`, `.png`, `.gif` or `.webp` name and have it stored and served as SVG. With the default settings such an upload failed with an error instead. Uploads with an image extension whose content is not a GIF, JPEG, PNG or WebP image are now rejected; JPEG, PNG, GIF and WebP files with the wrong one of those extensions are still corrected automatically, and SVG files must be uploaded with the `.svg` extension, which sanitizes them (CWE-79, CWE-434, GHSA-5247-wwgr-9x98).
+
+  Thanks to [Rex Liu](https://github.com/rexpository) for reporting the vulnerability.
+
+- The color field's shape check used a regular expression with quadratic backtracking on long runs of whitespace, so a user with permission to edit a document or widget containing a color field could submit a padded color value that blocked the Node.js event loop for minutes. The expression now runs in linear time and accepts exactly the same values as before. Exploitation required an authenticated user with edit access to a color field (CWE-1333, CWE-400, GHSA-gjf4-m5h9-f26j).
+
+  Thanks to [Ofri Peretz](https://github.com/ofri-peretz) for reporting the vulnerability.
+
+- A schema field with both an `editPermission` and a `viewPermission` could be written by a user who had only the `viewPermission`, so a permission meant only for reading the field also allowed changing it. On a localized `autopublish` type this let an editor without publish rights, for instance, make a login-required piece public. A field's `editPermission` is now always required to write it. A field the user may view but not edit is still shown in the editor, read-only. Fields with only a `viewPermission` are unchanged: users who may view them may still edit them (CWE-863, GHSA-v72h-jjxw-p6qh).
+
+  Thanks to [glacieraxiom](https://github.com/glacieraxiom) for reporting the vulnerability.
+
+- With `prettyUrls: true` on `@apostrophecms/file`, the pretty file URL route fetched local uploads from the site itself, resolving the upload's relative URL against `req.baseUrl`. When no `baseUrl` and no locale hostname are configured, `req.baseUrl` falls back to the request's `Host` header, so an unauthenticated request could make the server fetch from a server and path of the requester's choosing and return the response. The route now reads local uploads directly through uploadfs and no longer makes a request whose destination is derived from the incoming request. Sites that configure `baseUrl` (as recommended for production) or locale hostnames, or that do not enable `prettyUrls` for files, were not affected (CWE-918, GHSA-mc5w-wm6j-r8cx).
+
+  Thanks to [Rex Liu](https://github.com/rexpository), [EZO Labs Security](https://github.com/superbot-helper), and [Shu Takahashi](https://github.com/kq5y) for reporting the vulnerability.
+
+- Batch and long-running job routes accepted non-string values in the `messages` object of the request body and passed them on as notification options, so an authenticated user who can start a batch operation could deliver a notification carrying a browser event to another user, causing that user's admin UI to perform an action with their own permissions. Only string values are now accepted for the job notification messages, `icon` and `resultsEventName`; the notification recipient is always the user who started the job (CWE-862, CWE-915, GHSA-c338-pvqm-qf83).
+
+  Thanks to [glenaster](https://github.com/glenaster) for reporting the vulnerability.
+
+- Jobs started through `job.run` and `job.runBatch`, including core batch operations (publish, archive, unpublish, localize, image tagging) and `@apostrophecms/import-export` batch exports, did not record the user who started them, so any logged-in user with `view-draft` permission who knew a job's id could read its status and results, including the download URL of another user's export archive. These jobs are now owned by the user who made the request unless the caller passes its own `userId`, so only that user can read or cancel them. Jobs started without a logged-in user (command line tasks, API keys) keep the previous behavior. Job ids are random and not guessable, which limited exposure (CWE-639, CWE-862, GHSA-xh4g-qppx-w4x9).
+
+  Thanks to [Santh](https://github.com/santhreal) and [garnetarc](https://github.com/garnetarc) for reporting the vulnerability.
+
+- The `json` Nunjucks filter, and the `apos.template.jsonForHtml()` method behind it, escaped only the exact `</script>` spelling, so a script end tag with trailing whitespace such as `</script >` in editor-supplied content could close a `<script>` element in which a project template embedded that data, allowing stored cross-site scripting. No core template embeds data this way. Every `<` is now escaped as `<`, which keeps the JSON valid and neutralizes all script end tags and comment openers. The output is otherwise unchanged and `undefined` still renders as `null` (CWE-79, CWE-116, GHSA-cf4c-75pc-88hx).
+
+  Thanks to [Rex Liu](https://github.com/rexpository) for reporting the vulnerability.
+
+- The `striptags` Nunjucks filter used a regular expression that took quadratic time on input containing many unclosed `<` characters, so a project template that pipes visitor-supplied text through `| striptags` could be made to block the Node.js event loop. No core template uses this filter. The filter now runs in linear time and strips tags exactly as before (CWE-1333, GHSA-cxp8-r8mc-6crq).
+
+  Thanks to [Nishadhul Hasan](https://github.com/nishadhulhasan) for reporting the vulnerability.
+
+- The login route is exempt from CSRF protection, so a page on another site could submit a login form with the attacker's own credentials and `session: true`, replacing a visitor's session with one logged into the attacker's account and capturing whatever the visitor then entered there (login CSRF). Session logins are now refused when the browser reports, via the `Sec-Fetch-Site` header, that they come from another origin, other than an origin listed in the `allowedOrigins` subproperty of the `@apostrophecms/express` module's `csrf` option. Bearer token logins, which do not create a session, first-visit logins without the CSRF cookie, non-browser clients and external front ends such as `@apostrophecms/apostrophe-astro`, which proxy same-origin requests, are unaffected. The attacker needed an account on the site (CWE-352, GHSA-wfvq-8qrq-c9qx).
+
+  Thanks to [Santh](https://github.com/santhreal) for reporting the vulnerability.
+
+- The login attempt throttle (`throttle.allowedAttempts`) did not reliably limit password guesses per account. Attempts were counted under the name typed in, so the username and the email address of an account each had their own budget; attempts were counted only after the password was checked, so simultaneous requests could all slip under the limit; and with `@apostrophecms/cache-redis` the count stopped at 1 because the throttle wrote directly to the MongoDB cache collection. The same race affected late login requirements such as `@apostrophecms/login-totp`. Each attempt is now counted atomically before it is verified, under the account's username when the name typed in matches an account (otherwise under the name itself, as before), and a successful login still clears the count. A correct password or requirement value was still required in every case. Attempts are counted with `apos.cache.incr()`, which works with `@apostrophecms/cache-redis` and every other cache implementation (CWE-307, CWE-362, GHSA-qfxf-mvx7-pp4c).
+
+  Thanks to [Santh](https://github.com/santhreal), [iski01](https://github.com/iski01), [glenaster](https://github.com/glenaster), [Rex Liu](https://github.com/rexpository), and [F1Security Team HLML](https://github.com/HLMLSAMDO) for reporting the vulnerability.
+
+- Moves to version 7 of the MongoDB Node.js driver, which fixes a critical vulnerability with `mongodb+srv://` connection strings ([CVE-2026-126837](https://github.com/advisories/GHSA-qmhq-mh7j-xr7c)). Project code that passes values from its own 6.x `mongodb` or `bson` installation to the database, such as an `ObjectId`, must move to the 7.x versions of those packages.
+
+- Any logged-in user who can view drafts could see the status of, and cancel, a background job that has no owning user, such as one started by a command line task. Such jobs are now visible to and cancelable by admins only. Jobs with an owner remain limited to that user (CWE-862, GHSA-8546-fp82-4hxv).
+
+  Thanks to [Gelato Armada](https://github.com/gelatoarmada) for reporting the vulnerability.
+
+- A user can no longer change the type of a page to a type they are allowed to publish when they are not allowed to publish the page as its current type. Previously a user who could edit a page draft, but not publish it because its type has a stricter `publishRole`, could switch the draft to a compatible page type they are allowed to publish and then publish it, bypassing the original type's publication requirement. This applies to the page REST `PUT` and `PATCH` routes (including imports, which use them) and to localizing a page over an existing page of another type. Only sites with page types that set a stricter `publishRole` than other page types were exposed. Users who can publish neither type, such as contributors, can still change a page's type (CWE-863, GHSA-j233-vh8c-gvw2).
+
+  Thanks to [Rex Liu](https://github.com/rexpository) for reporting the vulnerability.
+
+- Locales configured with `private: true` were hidden from logged out visitors only when selected by URL. A logged out visitor could still read published documents in a private locale through the REST APIs by giving a document `_id` (or `_ids`) with that locale's suffix, could be redirected to a document's URL in a private locale through the `:_id/locale/:toLocale` route and the locale switching route, could list private locales through `GET /api/v1/@apostrophecms/i18n/locales`, and could download a private locale's global stylesheet through the `@apostrophecms/styles` `stylesheet/locale/:locale/:mode` route. These now treat private locales as unknown for logged out visitors, and an `aposLocale` query parameter naming a private locale now falls back to the default locale for them instead of causing a server error. Only sites with private locales were affected, and reading document content through the REST APIs required a `publicApiProjection` on the type (CWE-639, CWE-200, CWE-862, GHSA-xwxc-8rv8-frrj).
+
+  Thanks to [Rex Liu](https://github.com/rexpository), [iski01](https://github.com/iski01), [tikisan\_](https://github.com/tikipiya), and [glacieraxiom](https://github.com/glacieraxiom) for reporting the vulnerability.
+
+- A `project` query parameter that includes some fields and also excludes `_id`, such as `{ _id: 0, secret: 1 }`, was mistaken for an exclusion projection. As a result `type` and `metaType` were not fetched, and fields the user may not view according to their `viewPermission` were not removed from REST API responses. Such projections are now correctly treated as inclusion projections. Exploiting this required a logged-in user able to access the REST APIs, such as a contributor (CWE-862, GHSA-xv69-2mq2-qrx2).
+
+  Thanks to [glacieraxiom](https://github.com/glacieraxiom) for reporting the vulnerability.
+
+- The piece type REST API accepted any `perPage` value, so on a piece type with a `publicApiProjection` an anonymous caller could ask for very large pages and make the server load and send huge result sets. Requests limited to the `publicApiProjection` now have `perPage` reduced to the new `publicApiMaxPerPage` option of piece types, which defaults to `100`. Requests with full REST API access (users who can edit, or guests when `guestApiAccess` is enabled, including via API keys and bearer tokens) are not limited. Only piece types with a `publicApiProjection` were affected (CWE-770, GHSA-6c53-5v48-jp45).
+
+  Thanks to [garnetarc](https://github.com/garnetarc) for reporting the vulnerability.
+
+- Relationship fields accepted the same related document many times, and every repeat was loaded and returned in full wherever the relationship was output, including anonymous REST API responses and page renders. A user with permission to edit a document could store thousands of repeats so that each public request for it produced a very large response, consuming server memory and CPU. Relationship fields now keep each related document only once, at its first position. Exploitation required an authenticated user with edit permission; documents saved with repeated relationship entries before this release keep them until they are saved again (CWE-400, CWE-770, GHSA-p5wf-q4pj-fvv4).
+
+  Thanks to [Rex Liu](https://github.com/rexpository) for reporting the vulnerability.
+
+- The `render-widget` API route, which renders a widget preview and is reachable without logging in, rendered the widget with its related documents before removing the fields the user may not view according to their `viewPermission`. A widget template that displays such a field of a related document could therefore show it to any visitor. The related documents are now cleaned up before rendering, as is already done when rendering areas for the REST APIs. Only sites whose widget templates display `viewPermission`-protected fields of related documents were affected (CWE-200, CWE-863, GHSA-3h26-j5j5-wgww).
+
+  Thanks to [Rex Liu](https://github.com/rexpository) for reporting the vulnerability.
+
+- Query builders and sort keys supplied in request parameters (for instance to the REST APIs and to piece index and search pages) now ignore schema fields the current user may not view according to the field's `viewPermission`. Previously only fields excluded by `publicApiProjection` were ignored, so a logged-in user without permission to view such a field could still filter, count and sort by it and work out its values without ever receiving them. The `choices` and `counts` builders already enforced this rule (CWE-200, CWE-863, GHSA-8wp5-gpc5-r7f4).
+
+  Thanks to [Vinod Kumar Bontha](https://github.com/Zero2Root-VK) for reporting the vulnerability.
+
+- The schema routes used by the admin UI to fetch a field's dynamic choices (`/api/v1/@apostrophecms/schema/choices`) and to evaluate a field's external conditions (`/api/v1/@apostrophecms/schema/evaluate-external-condition`) did not check permissions. A visitor who was not logged in could invoke a field's dynamic `choices` method or its external condition methods, including for fields protected by `viewPermission`, and could have the `following` values sent to the choices route converted, which can be expensive for large arrays. Both routes now require a logged in user, and refuse fields whose `viewPermission` the user does not satisfy. Only projects with fields using dynamic `choices` methods or external conditions were affected (CWE-862, CWE-400, GHSA-73vv-w4cv-5frq).
+
+  Thanks to [EZO Labs Security](https://github.com/superbot-helper) and [Rex Liu](https://github.com/rexpository) for reporting the vulnerability.
+
+- When users changed their own password, for instance through the password subform of `@apostrophecms/settings`, their other login sessions and bearer tokens stayed valid, so anyone already holding one of them kept access to the account. Previously, other logins were only invalidated when someone else changed the password, or when it was reset by email. Now every password change logs out the account's other sessions and invalidates its other bearer tokens, while the session or bearer token used to make the change stays logged in. An attacker needed a session or bearer token for the account already (CWE-613, GHSA-fcf5-q8hx-h5mv).
+
+  Thanks to [Santh](https://github.com/santhreal) and [glyphanchor](https://github.com/glyphanchor) for reporting the vulnerability.
+
+- Sanitizing an uploaded SVG file could take gigabytes of memory or minutes of processing, even for a file of a few kilobytes, and could crash the process. Anyone allowed to upload SVG files could trigger this, including anonymous visitors when a public form has a file field that accepts SVG. SVG sanitization now runs in a worker thread, and the upload is rejected as invalid if it needs more than 512 MB of memory or 30 seconds. These limits can be changed with the `svgSanitizationLimits: { memory, time }` option of `@apostrophecms/attachment`, in megabytes and milliseconds (CWE-400, CWE-770, GHSA-gf24-m75m-823q).
+
+  Thanks to [Shu Takahashi](https://github.com/kq5y) for reporting the vulnerability.
+
+- The tooltip of a document version's author inserted the author's display name as HTML. Where users can change their own display name (the `displayName` subform of `@apostrophecms/settings`, not enabled by default), a user could run script in the browser of another user viewing the document's versions. Display names are now escaped in this tooltip (CWE-79, GHSA-xgc7-74v8-2jf2).
+
+  Thanks to [Shu Takahashi](https://github.com/kq5y) for reporting the vulnerability.
+
+- The built-in YouTube playlist support in `@apostrophecms/oembed` took the playlist id from the URL with a pattern that also captured the URL fragment, and copied it unescaped into the `src` attribute of the iframe it generated. A user able to edit a video widget could therefore add event handler attributes to the iframe, which the video widget inserts into the published page, resulting in stored cross-site scripting for visitors once the content is published. The playlist id is now read from the URL's query string, must consist only of the characters YouTube uses for playlist ids, and is encoded when building the iframe (CWE-79, GHSA-5h3p-33hw-4g26).
+
+  Thanks to [Rex Liu](https://github.com/rexpository) for reporting the vulnerability.
+
 ## 4.32.2 (2026-11-11)
 
 ### Fixes

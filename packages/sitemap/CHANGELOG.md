@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.0 (2026-12-16)
+
+### Adds
+
+- The generated `sitemap.xml` (or per-locale sitemaps) is now declared as a _literal content_ route, so external front-end integrations (such as the Astro integration) serve it correctly in SSR mode automatically, with no per-route configuration. Requires a compatible version of Apostrophe core.
+
+### Fixes
+
+- Per-locale sitemap generation (`perLocale: true`) now uses the scheme (`http`/`https`) of the site's configured `baseUrl` for locales with their own hostname (`separateHost: true` / a `hostname` locale option), instead of always defaulting to `http`. Previously, `<loc>` and `xhtml:link hreflang` URLs for such locales could be emitted as `http://` even when the site and that host are served exclusively over HTTPS.
+
 ## 1.4.0 (2026-04-15)
 
 ### Adds

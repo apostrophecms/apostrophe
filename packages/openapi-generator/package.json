@@ -1,6 +1,6 @@
 {
   "name": "@apostrophecms/openapi-generator",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Automatically generate comprehensive OpenAPI 3.0 specifications for your ApostropheCMS project. Discovers routes and schemas at runtime, and outputs clean YAML for Swagger UI, Redoc, or VS Code OpenAPI tools.",
   "scripts": {},
   "keywords": [

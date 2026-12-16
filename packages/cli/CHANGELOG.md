@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.7.0 (2026-12-16)
+
+### Adds
+
+- **Breaking:** `apos create` is now an interactive guided installer (it delegates to `create-apostrophe`). The `<shortname>` positional argument and the `--starter` and `--mongodb-uri` options have been removed - project name, starter kit, and database are now chosen through prompts. For scripted installs, use `npm create apostrophe@latest -- --unattended` instead.
+
+### Changes
+
+- Updates README for new create action
+
 ## 3.6.1
 
 ### Security

@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.5.7 (2026-12-16)
+
+### Changes
+
+- Removed the README references to the deprecated `@apostrophecms-pro/palette` extension, pointing at the built-in global styles feature instead where an equivalent exists.
+
+### Fixes
+
+- Fixed an error response for visitors who are not logged in when a form sends confirmation emails and the address they entered is not a valid email address. Their submission was saved, but the request failed while trying to show a notification meant for editors. The problem is now logged as a warning instead, and the submission completes normally. Logged-in users still see the notification.
+
+### Security
+
+- The CAPTCHA token submitted by the browser was inserted without encoding into the server-side verification request sent to reCAPTCHA (forms and login) or hCaptcha (login), so a crafted token could add or override parameters of that request. The verification parameters are now encoded with `URLSearchParams` and sent as a form-encoded POST body, and tokens that are not strings are rejected without being verified (CWE-88, GHSA-44qr-rrjg-2cqq).
+
+  Thanks to [Anisetti Chaitanya Eshwar Prasad](https://github.com/chaitanyaeshwarprasad) for reporting the vulnerability.
+
+- The confirmation email address entered by a form submitter could be accepted as a single address while the mailer read it as a list, so one submission could send the confirmation email to several arbitrary recipients. The confirmation address must now resolve to exactly one recipient; addresses that don't are rejected as before. The message body is the site's fixed confirmation template, and only forms with confirmation emails enabled were affected (CWE-88, CWE-93, GHSA-gm6p-g9rx-9v5j).
+
+  Thanks to [iski01](https://github.com/iski01) for reporting the vulnerability.
+
+- A form submission could store each uploaded file many times over. Any submitted value of `files-pending` was treated as a file field, and uploaded files were matched to fields by prefix, so extra keys such as `P` or `Ph` stored the files of the `Photo` field again as unreferenced attachments. Only forms with a file field were affected. Uploaded files are now stored only for the file fields of the form, and only when their name matches the field exactly (CWE-400, CWE-770, GHSA-p2x7-cj9h-3gc7).
+
+  Thanks to [Shu Takahashi](https://github.com/kq5y) for reporting the vulnerability.
+
+- A form file field accepted any existing attachment ID in the submission and turned it into that attachment's URL, which then appeared in the saved submission and in submission and confirmation emails, including a confirmation email sent to an address the submitter chooses. File fields now only accept files uploaded with the same submission. Exploiting this required already knowing the ID of the attachment, and attachment IDs are random and not guessable (CWE-200, CWE-639, GHSA-8x55-8674-v467).
+
+  Thanks to [glenaster](https://github.com/glenaster) for reporting the vulnerability.
+
+- ReCAPTCHA v3 verification only checked that Google accepted the token, which it does for any valid token, including those it scores as very likely a bot, so reCAPTCHA-protected forms and logins didn't block automated submissions from bots running the page in a browser. Submissions and login attempts are now rejected unless the token was issued for the `submit` action and scores at least the configured minimum: the new `recaptchaMinScore` option of `@apostrophecms/form`, or the new `recaptcha.minScore` option of `@apostrophecms/login` when using `@apostrophecms/login-recaptcha`. Both default to `0.5`, Google's recommended starting point. When the form module's reCAPTCHA keys are entered in global settings rather than in code, a matching "Minimum reCAPTCHA score" field appears there too. Legitimate visitors with an unusually low score may now be rejected; lower the minimum if that happens (CWE-345, CWE-804, GHSA-c4rw-44p2-p5h5).
+
+  Thanks to [Paul Reynolds](https://github.com/totallyspun) for reporting the vulnerability.
+
+- The public form submission route wrote every uploaded file to the system temporary directory with no size or count limits, before checking which form it was for or whether that form accepts files at all. Anonymous visitors could use this to fill the disk. Uploaded files are now only accepted after the form has been identified, and only for that form's file fields; anything else is rejected before it reaches the disk. Multipart submissions are also limited in file size, file count and field count, configurable with the new `uploadLimits` option. The file size limit defaults to the attachment module's `maxSize` option if set, otherwise 20MB. Upload errors and aborted requests now stop the submission instead of processing it with incomplete data. The form widget's browser code now sends the form data before the files, which the server requires (CWE-400, CWE-770, GHSA-89mh-mm8c-mv7f).
+
+  Thanks to [Anisetti Chaitanya Eshwar Prasad](https://github.com/chaitanyaeshwarprasad) for reporting the vulnerability.
+
 ## 1.5.6 (2026-11-11)
 
 ### Fixes
