@@ -234,7 +234,9 @@ module.exports = (self) => {
         _id: tokenHash,
         type: 'refresh'
       });
-      if (matchedCount !== 1) {
+      // Replaced by this request but gone already: a racing request used the
+      // same token and ended the connection, deleting its tokens
+      if (matchedCount !== 1 || !old) {
         if (old && old.replacedAt) {
           await self.revokeGrant(old.grantId);
           self.logWarn(req, 'refresh-token-reused', {
