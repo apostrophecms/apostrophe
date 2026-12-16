@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.2 (2026-12-16)
+
+### Fixes
+
+- Fixed an intermittent hang in the sitemap test suite when testing with PostgreSQL.
+
 ## 1.5.1 (2026-09-30)
 
 ### Fixes

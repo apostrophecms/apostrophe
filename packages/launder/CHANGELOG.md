@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.7.3 (2026-12-16)
+
+### Changes
+
+- Adds test coverage for noon (`12pm`, `12:30pm`) in `launder.time`'s 12-hour to 24-hour conversion. Thanks to [Saurabh Bhatt (SK)](https://github.com/Trenyx) for the contribution.
+
+### Fixes
+
+- `launder.url` now accepts the `mailto:`, `tel:` and `sms:` schemes in any letter case. Previously `MAILTO:someone@example.com` was mistaken for a domain name and returned as `http://MAILTO:someone@example.com`. Thanks to [Muhammad Shehryar](https://github.com/Shahryartariq) for this fix.
+
+### Security
+
+- `launder.url()` and `launder.naughtyHref()` removed HTML comments embedded in URLs with a loop that copied the rest of the string once per comment, so a long URL containing many comments took quadratic time and could block the Node.js event loop. Apostrophe passes untrusted URLs through this code, including on the anonymous oEmbed query route, so a single request could stall the whole process. sanitize-html checks URL attributes such as `href` and `src` with the same code, even with its default options, so sanitizing untrusted HTML was affected too; this release of sanitize-html requires the fixed launder. Comment removal is now a single linear pass with exactly the same results, including comments that only form once inner comments are removed (CWE-407, GHSA-w6cg-jj4j-v96r).
+
+  Thanks to [Rex Liu](https://github.com/rexpository), [thientc](https://github.com/thientc), and [Rafael Furtado Victor dos Santos](https://github.com/Rafaelfurtadovs) for reporting the vulnerability.
+
 ## 1.7.2 (2026-09-30)
 
 ### Fixes

@@ -1,6 +1,6 @@
 {
   "name": "@apostrophecms/import-export-xlsx",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "XLSX format for Import Export module",
   "main": "index.js",
   "scripts": {

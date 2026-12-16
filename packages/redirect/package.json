@@ -1,6 +1,6 @@
 {
   "name": "@apostrophecms/redirect",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "description": "Manage redirects for apostropheCMS",
   "main": "index.js",
   "scripts": {
