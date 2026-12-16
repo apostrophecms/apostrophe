@@ -495,6 +495,26 @@ describe('OAuth: tokens', function () {
       }
     });
 
+    it('refuses a refresh token whose connection a racing request ended in the meantime', async function () {
+      // The rival request found the token already replaced and ended the
+      // connection, deleting the token's record, between this request
+      // replacing the token and reading it
+      const oauth = apos.modules['@apostrophecms/oauth'];
+      const { refresh_token: refreshToken } = await getTokens();
+      const findOne = oauth.tokens.findOne;
+      oauth.tokens.findOne = async function (...args) {
+        oauth.tokens.findOne = findOne;
+        const old = await findOne.apply(this, args);
+        await oauth.revokeGrant(old.grantId);
+        return findOne.apply(this, args);
+      };
+      try {
+        await assertRejects(refresh(refreshToken), 'invalid_grant');
+      } finally {
+        oauth.tokens.findOne = findOne;
+      }
+    });
+
     it('leaves other connections alone', async function () {
       const mine = await getTokens();
       const another = await getTokens();
