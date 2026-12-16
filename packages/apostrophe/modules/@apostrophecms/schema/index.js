@@ -3041,6 +3041,20 @@ still output the value of this field with a regular template expression.`);
   }
 };
 
+// Calls `fn` with each field path an `if` or `requiredIf` condition object
+// tests, including those nested in `$or` and `$and`
+function forEachConditionKey(conditions, fn) {
+  for (const [ key, value ] of Object.entries(conditions || {})) {
+    if ((key === '$or') || (key === '$and')) {
+      for (const clause of value || []) {
+        forEachConditionKey(clause, fn);
+      }
+    } else {
+      fn(key);
+    }
+  }
+}
+
 function getFieldExternalConditionKeys(field) {
   const conditionTypes = [ 'if', 'requiredIf' ];
   const getConditionKeys = conditionType => getConditionTypeExternalConditionKeys(
