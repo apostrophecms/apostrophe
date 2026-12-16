@@ -74,6 +74,12 @@ module.exports = {
 
           // Are there strategies requiring no options? Probably not, but maybe...
           spec.options = spec.options || {};
+          // OAuth 2.0 strategies must verify the "state" parameter so that a
+          // callback is only accepted in the browser that started the login
+          // or connection. Developers may still explicitly set it to false
+          if (spec.options.state === undefined) {
+            spec.options.state = true;
+          }
           const scope = spec.options.scope || spec?.authenticate?.scope;
           spec.options.scope = spec?.authenticate?.scope;
           spec.authenticate = spec.authenticate || {};
@@ -108,6 +114,13 @@ module.exports = {
             spec.name = dummy.name;
           }
           spec.label = spec.label || spec.name;
+          if (!spec.match) {
+            self.logWarn(
+              'default-username-match',
+              `The "${spec.name}" strategy does not set the "match" option, so users are matched by username. Anyone who can claim the same username at the identity provider can log in as the Apostrophe user with that username. With public identity providers such as GitHub or GitLab, set "match" to "id", together with the "create" option or connection requests. Set "match" to "username" explicitly only if the identity provider controls who gets each username.`,
+              { strategyName: spec.name }
+            );
+          }
           spec.options.callbackURL = self.getCallbackUrl(spec, true);
           self.specs[spec.name] = spec;
           const strategy = await factory({
@@ -476,7 +489,14 @@ module.exports = {
       // profile, via profile.emails[n].value, profile.emails[n] (a string),
       // or profile.email. Passport strategies usually normalize
       // to the first of the three.
+      //
+      // Addresses the identity provider explicitly marks as unverified are
+      // left out: email objects with `verified: false`, and the address of
+      // an OIDC `email_verified: false` claim, found in `profile._json` or
+      // the profile itself. Addresses without any verification information
+      // are included, as many strategies supply plain strings.
       getRelevantEmailsFromProfile(spec, profile) {
+        const isFalse = value => (value === false) || (value === 'false');
         let emails = [];
         if (Array.isArray(profile.emails) && profile.emails.length) {
           (profile.emails || []).forEach(email => {
@@ -484,12 +504,20 @@ module.exports = {
               // maybe someone does this as simple strings...
               emails.push(email);
               // but google does it as objects with value properties
-            } else if (email && email.value) {
+            } else if (email && email.value && !isFalse(email.verified)) {
               emails.push(email.value);
             }
           });
         } else if (profile.email) {
           emails.push(profile.email);
+        }
+        const unverified = [ profile, profile._json ]
+          .filter(claims => claims && isFalse(claims.email_verified))
+          .flatMap(claims => [ claims.email, profile.email ])
+          .filter(email => typeof email === 'string')
+          .map(email => email.toLowerCase());
+        if (unverified.length) {
+          emails = emails.filter(email => !unverified.includes(email.toLowerCase()));
         }
         if (spec.emailDomain) {
           emails = emails.filter(email => {

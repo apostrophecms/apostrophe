@@ -6,6 +6,78 @@ describe('sanitizeHtml', function() {
   it('should be successfully initialized', function() {
     sanitizeHtml = require('../index.js');
   });
+  describe('custom escaping', function() {
+    function escapeForXml(text, quote) {
+      let escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+      if (quote) {
+        escaped = escaped.replace(/"/g, '&quot;');
+      }
+      return escaped;
+    }
+
+    it('should use a custom escaper for attribute values and text', function() {
+      const escapeHtml = sinon.spy(escapeForXml);
+      assert.equal(sanitizeHtml('<p title="a &amp; b &gt; c &quot;d&quot;">a &amp; b &gt; c</p>', {
+        allowedAttributes: { p: [ 'title' ] },
+        escapeHtml
+      }), '<p title="a &amp; b > c &quot;d&quot;">a &amp; b > c</p>');
+      sinon.assert.calledWithExactly(escapeHtml, 'a & b > c "d"', true);
+      assert.equal(escapeHtml.getCalls().filter(call => !call.args[1]).map(call => call.args[0]).join(''), 'a & b > c');
+    });
+
+    it('should use the custom escaper for escaped disallowed tags and preserved attributes', function() {
+      const escapeHtml = sinon.spy(escapeForXml);
+      sanitizeHtml('<widget title="a &gt; b">c &gt; d</widget>', {
+        allowedTags: [],
+        disallowedTagsMode: 'escape',
+        preserveEscapedAttributes: true,
+        escapeHtml
+      });
+      sinon.assert.calledWithExactly(escapeHtml, 'a > b', true);
+      sinon.assert.calledWithExactly(escapeHtml, '>', false);
+      assert(escapeHtml.getCalls().some(call => call.args[0].startsWith('<widget')));
+    });
+
+    it('should use the custom escaper before textFilter', function() {
+      const textFilter = sinon.spy(text => text);
+      assert.equal(sanitizeHtml('<p>a &gt; b</p>', {
+        escapeHtml: escapeForXml,
+        textFilter
+      }), '<p>a > b</p>');
+      assert.equal(textFilter.getCalls().map(call => call.args[0]).join(''), 'a > b');
+      assert(textFilter.getCalls().every(call => call.args[1] === 'p'));
+    });
+
+    it('should not change escaping for subsequent calls', function() {
+      sanitizeHtml('<p>a &gt; b</p>', { escapeHtml: escapeForXml });
+      assert.equal(sanitizeHtml('<p>a &gt; b</p>'), '<p>a &gt; b</p>');
+    });
+
+    it('should reject a non-function escaper', function() {
+      for (const escapeHtml of [ null, false, 'escape', {} ]) {
+        assert.throws(() => sanitizeHtml('<p>text</p>', { escapeHtml }), {
+          name: 'TypeError',
+          message: 'escapeHtml must be a function'
+        });
+      }
+    });
+
+    it('should reject a non-string result', function() {
+      assert.throws(() => sanitizeHtml('<p>text</p>', { escapeHtml: () => undefined }), {
+        name: 'TypeError',
+        message: 'escapeHtml must return a string'
+      });
+    });
+
+    it('should propagate errors from the custom escaper', function() {
+      const error = new Error('escaping failed');
+      assert.throws(() => sanitizeHtml('<p>text</p>', {
+        escapeHtml: () => {
+          throw error;
+        }
+      }), err => err === error);
+    });
+  });
   it('should escape self closing tags', () => {
     assert.equal(sanitizeHtml('before <img src="test.png" /> after', {
       disallowedTagsMode: 'escape',
@@ -1025,6 +1097,28 @@ describe('sanitizeHtml', function() {
       '<img src="fallback.jpg" srcset="/upload/f_auto,q_auto:eco,c_fit,w_1460,h_2191/abc.jpg 1460w, /upload/f_auto,q_auto:eco,c_fit,w_1360,h_2041/abc.jpg" />'
     );
   });
+  it('should parse a srcset with a long run of commas in linear time', function() {
+    this.timeout(30000);
+    const commas = ','.repeat(100000);
+    const options = {
+      allowedTags: [ 'img', 'link' ],
+      allowedAttributes: {
+        img: [ 'srcset' ],
+        link: [ 'imagesrcset' ]
+      }
+    };
+    [
+      [ `<img srcset="a${commas}x," />`, `<img srcset="a${commas}x" />` ],
+      [ `<link imagesrcset="a${commas}x, b.jpg 2x" />`, `<link imagesrcset="a${commas}x, b.jpg 2x" />` ]
+    ].forEach(([ input, expected ]) => {
+      const start = Date.now();
+      const output = sanitizeHtml(input, options);
+      const elapsed = Date.now() - start;
+      assert.strictEqual(output, expected);
+      // Quadratic parsing takes several seconds here, linear a few milliseconds
+      assert.ok(elapsed < 1000, `took ${elapsed}ms`);
+    });
+  });
   it('should apply allowedSchemesByTag restrictions to srcset URLs', function() {
     assert.equal(
       sanitizeHtml('<img src="https://example.com/fallback.jpg" srcset="https://example.com/foo.jpg 100w" />', {
@@ -1621,6 +1715,55 @@ describe('sanitizeHtml', function() {
       }), '<iframe sandbox></iframe><iframe sandbox="allow-popups"></iframe><iframe sandbox="allow-scripts"></iframe>');
   }
   );
+  it('Should apply value rules listed under the * wildcard to every tag', function() {
+    assert.equal(
+      sanitizeHtml('<p dir="rtl">a</p><p dir="evil">b</p><span dir="ltr">c</span>', {
+        allowedTags: [ 'p', 'span' ],
+        allowedAttributes: {
+          '*': [
+            {
+              name: 'dir',
+              values: [ 'ltr', 'rtl' ]
+            }
+          ]
+        }
+      }), '<p dir="rtl">a</p><p dir>b</p><span dir="ltr">c</span>');
+  });
+  it('Should apply * value rules when the tag has its own allowed attributes', function() {
+    assert.equal(
+      sanitizeHtml('<p class="x" dir="rtl">a</p><span dir="ltr">b</span>', {
+        allowedTags: [ 'p', 'span' ],
+        allowedAttributes: {
+          p: [ 'class' ],
+          '*': [
+            {
+              name: 'dir',
+              values: [ 'ltr', 'rtl' ]
+            }
+          ]
+        }
+      }), '<p class="x" dir="rtl">a</p><span dir="ltr">b</span>');
+  });
+  it('Should allow a value allowed by either the tag or the * value rule', function() {
+    assert.equal(
+      sanitizeHtml('<p dir="auto">a</p><p dir="rtl">b</p><span dir="auto">c</span>', {
+        allowedTags: [ 'p', 'span' ],
+        allowedAttributes: {
+          p: [
+            {
+              name: 'dir',
+              values: [ 'auto' ]
+            }
+          ],
+          '*': [
+            {
+              name: 'dir',
+              values: [ 'ltr', 'rtl' ]
+            }
+          ]
+        }
+      }), '<p dir="auto">a</p><p dir="rtl">b</p><span dir>c</span>');
+  });
   it('Should not allow cite urls that do not have an allowed scheme', function() {
     assert.equal(
       sanitizeHtml('<q cite="http://www.google.com">HTTP</q><q cite="https://www.google.com">HTTPS</q><q cite="mailto://www.google.com">MAILTO</q><q cite="tel://www.google.com">TEL</q><q cite="ms-calculator:">ms-calculator</q><q cite="ftp://www.google.com">FTP</q><q cite="data://www.google.com">DATA</q><q cite="ldap://www.google.com">LDAP</q><q cite="acrobat://www.google.com">ACROBAT</q><q cite="vbscript://www.google.com">VBSCRIPT</q><q cite="file://www.google.com">FILE</q><q cite="rlogin://www.google.com">RLOGIN</q><q cite="webcal://www.google.com">WEBCAL</q><q cite="javascript://www.google.com">JAVASCRIPT</q><q cite="mms://www.google.com">MMS</q>', {
@@ -2120,6 +2263,34 @@ describe('sanitizeHtml', function() {
       ), '!<xmp>&lt;/xmp&gt;&lt;svg/onload=prompt`xs`&gt;</xmp>!'
     );
   });
+  it('should not reuse a discarded tag\'s transformed name for a later closing tag', function() {
+    // A transform renames some links to a tag that is not allowed. The discarded
+    // tag must not leave its new name behind for the next tag closed at that depth.
+    const options = {
+      allowedTags: [ 'a', 'p' ],
+      allowedAttributes: { a: [ 'href' ] },
+      transformTags: {
+        a: (tagName, attribs) => (attribs.href
+          ? {
+            tagName,
+            attribs
+          }
+          : {
+            tagName: 'span',
+            attribs: {}
+          })
+      }
+    };
+    assert.equal(
+      sanitizeHtml('<p><a>no link</a> then <a href="https://example.com">link</a></p>', options),
+      '<p>no link then <a href="https://example.com">link</a></p>'
+    );
+    assert.equal(
+      sanitizeHtml('<p><a>one</a> <a>two</a> <a href="https://example.com">three</a></p>', options),
+      '<p>one two <a href="https://example.com">three</a></p>'
+    );
+  });
+
   it('should sanitize away disallowed iframe without escaping fallback html', function() {
     // Regression for #5550: htmlparser2 treats iframe as raw-text, so an
     // unclosed iframe's following markup arrives as text and must be
@@ -3170,6 +3341,377 @@ describe('sanitizeHtml', function() {
         sanitizeHtml('<svg><rect><animate attributeName="x:fill:y" values="red;blue"></animate></rect></svg>', permissive),
         '<svg><rect><animate attributename="x:fill:y" values="red;blue"></animate></rect></svg>'
       );
+    });
+  });
+
+  describe('GHSA-4m5f-qw5x-r9c8: case-preserved attribute and tag names', function() {
+    // With `lowerCaseAttributeNames: false` (or `lowerCaseTags: false`), names
+    // keep the spelling of the input, but browsers fold them to lower case, so
+    // `HREF` is `href` and `<IFRAME>` is `<iframe>`. The security checks must
+    // apply whatever the spelling, while the output keeps the original case.
+    const attributeParser = { lowerCaseAttributeNames: false };
+    const caseParser = {
+      lowerCaseTags: false,
+      lowerCaseAttributeNames: false
+    };
+
+    it('should scheme check an upper-case URL attribute', function() {
+      [
+        { a: [ 'HREF', 'href' ] },
+        { a: [ '*' ] },
+        false
+      ].forEach(function(allowedAttributes) {
+        assert.strictEqual(
+          sanitizeHtml('<a HREF="javascript:alert(1)">x</a><a HREF="https://ok.example/">y</a>', {
+            allowedTags: [ 'a' ],
+            allowedAttributes,
+            parser: attributeParser
+          }),
+          '<a>x</a><a HREF="https://ok.example/">y</a>'
+        );
+      });
+    });
+
+    it('should scheme check upper-case srcset and xlink:href', function() {
+      assert.strictEqual(
+        sanitizeHtml('<img SRCSET="javascript:alert(1) 1x"><svg><a XLINK:HREF="javascript:alert(1)">x</a></svg>', {
+          allowedTags: [ 'img', 'svg', 'a' ],
+          allowedAttributes: false,
+          parser: attributeParser
+        }),
+        '<img /><svg><a>x</a></svg>'
+      );
+    });
+
+    it('should apply the iframe host allowlist to an upper-case src', function() {
+      const options = {
+        allowedTags: [ 'iframe' ],
+        allowedAttributes: { iframe: [ 'SRC', 'src' ] },
+        allowedIframeHostnames: [ 'trusted.example' ],
+        parser: attributeParser
+      };
+      assert.strictEqual(
+        sanitizeHtml('<iframe SRC="javascript:alert(1)"></iframe><iframe SRC="https://attacker.example/x"></iframe><iframe SRC="/relative"></iframe>', options),
+        '<iframe></iframe><iframe></iframe><iframe></iframe>'
+      );
+      assert.strictEqual(
+        sanitizeHtml('<iframe SRC="https://trusted.example/x"></iframe>', options),
+        '<iframe SRC="https://trusted.example/x"></iframe>'
+      );
+    });
+
+    it('should apply the script host allowlist to an upper-case src', function() {
+      assert.strictEqual(
+        sanitizeHtml('<script SRC="https://attacker.example/x.js"></script>', {
+          allowedTags: [ 'script' ],
+          allowVulnerableTags: true,
+          allowedAttributes: { script: [ 'SRC' ] },
+          allowedScriptHostnames: [ 'trusted.example' ],
+          parser: attributeParser
+        }),
+        '<script></script>'
+      );
+    });
+
+    it('should filter upper-case style and class attributes', function() {
+      assert.strictEqual(
+        sanitizeHtml('<p STYLE="color:red;position:fixed" CLASS="ok evil">x</p>', {
+          allowedTags: [ 'p' ],
+          allowedAttributes: { p: [ 'STYLE', 'CLASS' ] },
+          allowedStyles: { p: { color: [ /^red$/ ] } },
+          allowedClasses: { p: [ 'ok' ] },
+          parser: attributeParser
+        }),
+        '<p STYLE="color:red" CLASS="ok">x</p>'
+      );
+    });
+
+    it('should apply the iframe host allowlist to an upper-case iframe tag', function() {
+      assert.strictEqual(
+        sanitizeHtml('<IFRAME src="https://attacker.example/x"></IFRAME>', {
+          allowedTags: false,
+          allowedAttributes: false,
+          allowedIframeHostnames: [ 'trusted.example' ],
+          parser: caseParser
+        }),
+        '<IFRAME></IFRAME>'
+      );
+    });
+
+    it('should not emit a tag from style content inside an upper-case svg', function() {
+      assert.strictEqual(
+        sanitizeHtml('<SVG><style><img src=x onerror=alert(1)></style></SVG>', {
+          allowedTags: false,
+          allowVulnerableTags: true,
+          parser: caseParser
+        }),
+        '<SVG><style>\\3c img src=x onerror=alert(1)></style></SVG>'
+      );
+    });
+
+    it('should discard the content of an upper-case nonTextTags element', function() {
+      assert.strictEqual(
+        sanitizeHtml('<p>a</p><NOSCRIPT><p>b</p></NOSCRIPT><SCRIPT>alert(1)</SCRIPT><p>c</p>', {
+          allowedTags: [ 'p' ],
+          nonTextTags: [ 'script', 'style', 'textarea', 'option', 'noscript' ],
+          parser: caseParser
+        }),
+        '<p>a</p><p>c</p>'
+      );
+    });
+
+    it('should keep the case of allowed SVG attribute names', function() {
+      assert.strictEqual(
+        sanitizeHtml('<svg viewBox="0 0 10 10"><linearGradient gradientTransform="rotate(90)"></linearGradient><a HREF="#x">x</a></svg>', {
+          allowedTags: [ 'svg', 'linearGradient', 'a' ],
+          allowedAttributes: false,
+          parser: caseParser
+        }),
+        '<svg viewBox="0 0 10 10"><linearGradient gradientTransform="rotate(90)"></linearGradient><a HREF="#x">x</a></svg>'
+      );
+    });
+  });
+
+  describe('GHSA-6378-xpwf-68gg: style content in discarded iframe fallback inside svg or math', function() {
+    // The fallback markup of a discarded <iframe> is re-sanitized by a nested
+    // call. Inside svg or math, style content in that fallback must be escaped
+    // just as it is in the enclosing document (GHSA-6wrv-5cp6-h3c5).
+    const img = '<img src=x onerror="alert(1)">';
+    const escapedImg = '\\3c img src=x onerror="alert(1)">';
+    const svgOptions = {
+      allowedTags: [ 'svg', 'style' ],
+      allowVulnerableTags: true
+    };
+
+    it('should escape style content in iframe fallback inside svg', function() {
+      assert.strictEqual(
+        sanitizeHtml('<svg><foreignObject><iframe><style>' + img + '</style></iframe></foreignObject></svg>', svgOptions),
+        '<svg><style>' + escapedImg + '</style></svg>'
+      );
+    });
+
+    it('should escape style content in iframe fallback inside math', function() {
+      assert.strictEqual(
+        sanitizeHtml('<math><mtext><iframe><style>' + img + '</style></iframe></mtext></math>', {
+          allowedTags: [ 'math', 'style' ],
+          allowVulnerableTags: true
+        }),
+        '<math><style>' + escapedImg + '</style></math>'
+      );
+    });
+
+    it('should escape style content in nested iframe fallback inside svg', function() {
+      assert.strictEqual(
+        sanitizeHtml('<svg><foreignObject><iframe><iframe><style>' + img + '</style></iframe></iframe></foreignObject></svg>', svgOptions),
+        '<svg><style>' + escapedImg + '</style></svg>'
+      );
+    });
+
+    it('should leave style content in iframe fallback outside svg and math unchanged', function() {
+      assert.strictEqual(
+        sanitizeHtml('<div><iframe><style>a > b::before { content: "<"; }</style></iframe></div>', {
+          allowedTags: [ 'div', 'style' ],
+          allowVulnerableTags: true
+        }),
+        '<div><style>a > b::before { content: "<"; }</style></div>'
+      );
+    });
+  });
+
+  describe('GHSA-8mgp-5mfc-m69w: noscript opened inside an already discarded element', function() {
+    // A <noscript> met while another nonTextTags element is being discarded
+    // must still keep the discard going to the browser's `</noscript`, even
+    // if htmlparser2 closes the outer element implicitly first.
+    const readmeOptions = () => ({
+      ...sanitizeHtml.defaults,
+      nonTextTags: [ 'style', 'script', 'textarea', 'option', 'xmp', 'noscript' ]
+    });
+    const imgOptions = {
+      allowedTags: [ 'div', 'img', 'p' ],
+      allowedAttributes: { img: [ 'src' ] },
+      nonTextTags: [ 'script', 'style', 'textarea', 'option', 'noscript' ]
+    };
+
+    it('should not emit noscript content after an implied close of a discarded option', function() {
+      assert.strictEqual(
+        sanitizeHtml('<div><option><noscript></div><a href="https://evil.test/">Reset your password</a></noscript></option>', readmeOptions()),
+        '<div></div>'
+      );
+      assert.strictEqual(
+        sanitizeHtml('<div><option><noscript></div><img src="https://evil.test/beacon.gif"></noscript></option>', imgOptions),
+        '<div></div>'
+      );
+    });
+
+    it('should resume normal output after the real noscript end tag', function() {
+      assert.strictEqual(
+        sanitizeHtml('<div><option><noscript></div><img src="https://evil.test/beacon.gif"></noscript><p>after</p>', imgOptions),
+        '<div></div><p>after</p>'
+      );
+    });
+
+    it('should keep content after a well-formed noscript inside a discarded option', function() {
+      assert.strictEqual(
+        sanitizeHtml('<div><option><noscript>x</noscript>y</option><p>after</p></div>', imgOptions),
+        '<div><p>after</p></div>'
+      );
+    });
+
+    describe('with disallowedTagsMode: recursiveEscape', function() {
+      const escapeOptions = {
+        allowedTags: [ 'div', 'img', 'p' ],
+        allowedAttributes: { img: [ 'src' ] },
+        disallowedTagsMode: 'recursiveEscape'
+      };
+
+      it('should escape noscript content after an implied close of the noscript', function() {
+        assert.strictEqual(
+          sanitizeHtml('<div><noscript></div><img src="http://example.invalid/x.png"></noscript>', escapeOptions),
+          '<div>&lt;noscript&gt;&lt;/div&gt;&lt;img src="http://example.invalid/x.png"&gt;</div>'
+        );
+      });
+
+      it('should escape noscript content when the noscript is inside another escaped element', function() {
+        assert.strictEqual(
+          sanitizeHtml('<div><span><noscript></div><img src="http://example.invalid/x.png"></noscript>', escapeOptions),
+          '<div>&lt;span&gt;&lt;noscript&gt;&lt;/div&gt;&lt;img src="http://example.invalid/x.png"&gt;</div>'
+        );
+      });
+
+      it('should resume normal output after the real noscript end tag', function() {
+        assert.strictEqual(
+          sanitizeHtml('<div><noscript></div><img src="x"></noscript><p>after</p>', escapeOptions),
+          '<div>&lt;noscript&gt;&lt;/div&gt;&lt;img src="x"&gt;</div><p>after</p>'
+        );
+      });
+
+      it('should still escape a well-formed noscript the usual way', function() {
+        assert.strictEqual(
+          sanitizeHtml('<div><noscript><img src="x"></noscript></div><p>after</p>', escapeOptions),
+          '<div>&lt;noscript&gt;&lt;img src="x" /&gt;&lt;/noscript&gt;</div><p>after</p>'
+        );
+      });
+    });
+  });
+
+  describe('deeply nested markup', function() {
+    it('should sanitize very deep nesting in time proportional to its length', function() {
+      this.timeout(120000);
+      const depth = 100000;
+      const html = '<div>'.repeat(depth) + 'x'.repeat(65536) + '</div>'.repeat(depth);
+      const start = Date.now();
+      sanitizeHtml(html, { allowedTags: [ 'div' ] });
+      const elapsed = Date.now() - start;
+      assert.ok(elapsed < 1000, `took ${elapsed}ms`);
+    });
+
+    it('should keep nesting up to 1000 elements deep', function() {
+      const html = '<div>'.repeat(1000) + 'x' + '</div>'.repeat(1000);
+      assert.strictEqual(sanitizeHtml(html, { allowedTags: [ 'div' ] }), html);
+    });
+
+    it('should stop at markup nested more than 1000 elements deep and close what is open', function() {
+      const html = '<p>a</p><div>' + '<span>'.repeat(1999) + 'x' + '</span>'.repeat(1999) + '</div><p>b</p>';
+      assert.strictEqual(
+        sanitizeHtml(html, { allowedTags: [ 'p', 'div', 'span' ] }),
+        '<p>a</p><div>' + '<span>'.repeat(999) + '</span>'.repeat(999) + '</div>'
+      );
+    });
+  });
+
+  describe('backslash and control characters in iframe and script src host checks', function() {
+    const bs = '\\';
+    const soh = String.fromCharCode(1);
+    const iframeOptions = {
+      allowedTags: [ 'iframe' ],
+      allowedAttributes: { iframe: [ 'src' ] },
+      allowedIframeHostnames: [ 'www.youtube.com', 'player.vimeo.com' ]
+    };
+    const iframeDomainOptions = {
+      allowedTags: [ 'iframe' ],
+      allowedAttributes: { iframe: [ 'src' ] },
+      allowedIframeDomains: [ 'zoom.us' ]
+    };
+    const relativeOptions = {
+      ...iframeOptions,
+      allowIframeRelativeUrls: true
+    };
+    const scriptHostnameOptions = {
+      allowedTags: [ 'script' ],
+      allowVulnerableTags: true,
+      allowedAttributes: { script: [ 'src' ] },
+      allowedScriptHostnames: [ 'www.authorized.com' ]
+    };
+    const scriptDomainOptions = {
+      allowedTags: [ 'script' ],
+      allowVulnerableTags: true,
+      allowedAttributes: { script: [ 'src' ] },
+      allowedScriptDomains: [ 'authorized.com' ]
+    };
+    const iframe = src => `<iframe src="${src}"></iframe>`;
+    const script = src => `<script src="${src}"></script>`;
+
+    it('should not let a backslash in the authority hide the real iframe host', function() {
+      [
+        [ `//evil.example${bs}@www.youtube.com/embed/x`, iframeOptions ],
+        [ `${bs}${bs}evil.example${bs}@player.vimeo.com/video/1`, iframeOptions ],
+        [ `/${bs}evil.example${bs}@www.youtube.com/embed/x`, iframeOptions ],
+        [ `//evil.example${bs}@www.youtube.com/embed/x`, relativeOptions ],
+        [ `//evil.example${bs}@us02web.zoom.us/embed/1`, iframeDomainOptions ],
+        [ `${bs}${bs}evil.example${bs}@x.zoom.us/`, iframeDomainOptions ]
+      ].forEach(([ src, options ]) => {
+        assert.strictEqual(sanitizeHtml(iframe(src), options), '<iframe></iframe>', src);
+      });
+    });
+
+    it('should not let a backslash in the authority hide the real script host', function() {
+      [
+        [ `//evil.example${bs}@www.authorized.com/lib.js`, scriptHostnameOptions ],
+        [ `${bs}${bs}evil.example${bs}@www.authorized.com/lib.js`, scriptHostnameOptions ],
+        [ `//evil.example${bs}@www.safe.authorized.com/lib.js`, scriptDomainOptions ]
+      ].forEach(([ src, options ]) => {
+        assert.strictEqual(sanitizeHtml(script(src), options), '<script></script>', src);
+      });
+    });
+
+    it('should not treat a control character followed by a protocol-relative src as relative', function() {
+      [
+        `${soh}/${bs}evil.example/`,
+        `${soh}${bs}${bs}evil.example/`,
+        `${soh}//evil.example/`
+      ].forEach(src => {
+        assert.strictEqual(sanitizeHtml(iframe(src), relativeOptions), '<iframe></iframe>', JSON.stringify(src));
+      });
+    });
+
+    it('should not treat a src with a scheme but no slashes as relative', function() {
+      [
+        'https:evil.example/x',
+        'https:/evil.example/x',
+        'HTTPS:evil.example/x',
+        'http:evil.example/x'
+      ].forEach(src => {
+        assert.strictEqual(sanitizeHtml(iframe(src), relativeOptions), '<iframe></iframe>', src);
+      });
+    });
+
+    it('should still keep allowed and relative src values', function() {
+      [
+        [ '//www.youtube.com/embed/x', iframeOptions ],
+        [ 'https://www.youtube.com/embed/x', iframeOptions ],
+        [ '//us02web.zoom.us/embed/1', iframeDomainOptions ],
+        [ '/embed/x', relativeOptions ],
+        [ 'embed/x?a=b#c', relativeOptions ],
+        [ '../embed/x', relativeOptions ]
+      ].forEach(([ src, options ]) => {
+        assert.strictEqual(sanitizeHtml(iframe(src), options), iframe(src), src);
+      });
+      [
+        [ '//www.authorized.com/lib.js', scriptHostnameOptions ],
+        [ 'https://www.safe.authorized.com/lib.js', scriptDomainOptions ]
+      ].forEach(([ src, options ]) => {
+        assert.strictEqual(sanitizeHtml(script(src), options), script(src), src);
+      });
     });
   });
 });

@@ -265,6 +265,20 @@ describe('launder', function() {
     it('should reject javascript: smuggled past simple checks with HTML comments', function() {
       assert(launder.url('java<!---->script:alert(1)', 'http://www.apostrophenow.org') === 'http://www.apostrophenow.org');
     });
+    it('should reject javascript: smuggled with comments that only appear once inner comments are removed', function() {
+      assert(launder.url('java<!<!---->---->script:alert(1)', 'http://www.apostrophenow.org') === 'http://www.apostrophenow.org');
+      assert(launder.url('java<!-<!---->--->script:alert(1)', 'http://www.apostrophenow.org') === 'http://www.apostrophenow.org');
+      assert(launder.url('java<<!---->!---->script:alert(1)', 'http://www.apostrophenow.org') === 'http://www.apostrophenow.org');
+    });
+    it('should remove a large number of HTML comments in linear time', function() {
+      this.timeout(30000);
+      const url = 'http://example.com/' + '<!--x-->'.repeat(128 * 1024);
+      const start = Date.now();
+      const result = launder.url(url, 'http://www.apostrophenow.org');
+      const elapsed = Date.now() - start;
+      assert.strictEqual(result, 'http://example.com/');
+      assert(elapsed < 1000, `took ${elapsed}ms`);
+    });
     it('should reject data: urls', function() {
       assert(launder.url('data:text/html,<script>alert(1)</script>', 'http://www.apostrophenow.org') === 'http://www.apostrophenow.org');
     });
@@ -273,6 +287,12 @@ describe('launder', function() {
     });
     it('should preserve protocol-relative urls', function() {
       assert(launder.url('//www.apostrophenow.org') === '//www.apostrophenow.org');
+    });
+    it('should accept schemes in any letter case', function() {
+      assert.strictEqual(launder.url('MAILTO:test@apostrophenow.org'), 'MAILTO:test@apostrophenow.org');
+      assert.strictEqual(launder.url('Mailto:test@apostrophenow.org', undefined, true), 'Mailto:test@apostrophenow.org');
+      assert.strictEqual(launder.url('Tel:+1.215.555.0100'), 'Tel:+1.215.555.0100');
+      assert.strictEqual(launder.url('HTTPS://www.apostrophenow.org'), 'HTTPS://www.apostrophenow.org');
     });
   });
 
@@ -291,6 +311,9 @@ describe('launder', function() {
     });
     it('should report HTML-comment-smuggled javascript: as naughty', function() {
       assert(launder.naughtyHref('java<!---->script:alert(1)') === true);
+    });
+    it('should report javascript: smuggled with nested HTML comments as naughty', function() {
+      assert(launder.naughtyHref('java<!<!---->---->script:alert(1)') === true);
     });
     it('should accept allowed schemes', function() {
       assert(launder.naughtyHref('https://example.com') === false);
@@ -611,6 +634,8 @@ describe('launder', function() {
     });
     it('should convert 12h to 24h', function() {
       assert(launder.time('4:30pm') === '16:30:00');
+      assert(launder.time('12pm') === '12:00:00');
+      assert(launder.time('12:30pm') === '12:30:00');
     });
     it('should not require the m in pm', function() {
       assert(launder.time('4:30p') === '16:30:00');

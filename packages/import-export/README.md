@@ -208,6 +208,12 @@ Please note that both the draft and the published versions will be updated, even
 
 If a row has no value for your `:key` column, it is treated as an insert, rather than an update.
 
+## Formulas in CSV files
+
+Spreadsheet applications treat a cell that starts with `=`, `+`, `-`, `@` (or their full-width forms), a tab or a carriage return as a formula. So that exported content is always displayed as text and never evaluated, the CSV export adds an apostrophe (`'`) to the start of any such cell. Spreadsheets display the apostrophe-prefixed cell as literal text.
+
+Importing a CSV file removes that one apostrophe again, so exporting and re-importing leaves the content unchanged. When you prepare a CSV file by hand, keep in mind that a cell starting with an apostrophe followed by one of those characters is imported without its first apostrophe: to import text that really starts with `'=`, write `''=`. The XLSX format stores text cells as text and needs none of this.
+
 ## Importing rich text (HTML) rather than plaintext
 
 By default, if you create a column in your CSV file for a field of type `area`, it will be imported as plaintext. Any special characters like `<` and `>` will be escaped so the user can see them. HTML is not supported.

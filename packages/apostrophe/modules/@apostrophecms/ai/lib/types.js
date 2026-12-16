@@ -40,6 +40,11 @@
  * @property {string} provider
  * @property {string} model What answered, when the provider reports it, else
  *   the model requested.
+ * @property {string} [wireModel] The model id actually sent, when the
+ *   provider's adapter rewrites the catalog id.
+ * @property {Object<string, string>} [settings] The provider entry's settings
+ *   that change the price of a request, those its adapter declares with
+ *   `usage: true`.
  * @property {number} step The model turn within the call, 1-based; 1 for an
  *   image call.
  * @property {number} attempt The retry attempt within the step, 1-based.
@@ -54,8 +59,9 @@
  * @property {string} [quality] The quality dial sent; image only.
  * @property {string} [aspect] The resolved aspect sent; image only.
  * @property {string} [size] The native pixel size, when reported; image only.
- * @property {object} metadata A copy of the `usageMetadata` option, `{}` by
- *   default; handlers may add to it.
+ * @property {object} metadata A copy of the `usageMetadata` option with the
+ *   call's own `usageMetadata` merged over it, `{}` by default; handlers may
+ *   add to it.
  * @property {true} [mock] Set under APOS_AI_MOCK: the counts are the mock's
  *   estimate and nothing was billed. `provider` is then whatever the call
  *   routed to, not necessarily 'mock'.
@@ -80,11 +86,23 @@
  */
 
 /**
- * An image in a message. Valid in user and assistant messages.
+ * An image in a message. Valid in user and assistant messages, on a provider
+ * declaring `imageInput`.
  *
  * @typedef {object} AiImagePart
  * @property {'image'} type
  * @property {AiImageSource} image
+ */
+
+/**
+ * A document in a message: inline base64 `data` with its media type. `name` is
+ * the file's name, shown to the model where the provider takes one. Valid in
+ * user messages only, on a provider declaring `documentInput`. The engine
+ * checks no media type: the provider refuses what it can't read.
+ *
+ * @typedef {object} AiDocumentPart
+ * @property {'document'} type
+ * @property {{ data: string, mediaType: string, name?: string }} document
  */
 
 /**
@@ -113,7 +131,8 @@
  */
 
 /**
- * @typedef {AiTextPart|AiImagePart|AiToolCallPart|AiToolResultPart} AiContentPart
+ * @typedef {AiTextPart|AiImagePart|AiDocumentPart|AiToolCallPart|
+ *   AiToolResultPart} AiContentPart
  */
 
 /**
@@ -298,11 +317,15 @@
  *   suspended the run, in model order; present only with finishReason
  *   'input'. The transcript already carries the executed outcomes as a
  *   partial tool message.
- * @property {'stop'|'length'|'cancel'|'maxSteps'|'input'} finishReason
+ * @property {'stop'|'length'|'cancel'|'maxSteps'|'input'|'paused'} finishReason
  *   'maxSteps' whenever the step budget cut the loop, the step budget's
  *   counterpart of 'length'; 'input' when a tool handler suspended the run
- *   for outside input.
- * @property {AiUsage} usage
+ *   for outside input; 'paused' when the `betweenSteps` hook stopped it,
+ *   the transcript ending in a complete tool message a later call continues.
+ * @property {AiUsage} usage The totals of every provider response.
+ * @property {AiUsage} [lastStepUsage] The last provider response's own
+ *   counts, which measure the transcript as the provider last saw it; absent
+ *   when the call made no model turn.
  * @property {string} model What actually answered.
  * @property {string} provider
  */
@@ -321,6 +344,11 @@
  * Informational: read back by modelCatalog, never enforced by the engine —
  * the adapter keeps its own rejections.
  * @property {string[]} [aspects] The image ratios the model supports, as 'W:H'.
+ * @property {number} [maxDocumentPages] The most document pages the model
+ * takes, as the provider documents it. Informational, never enforced by the
+ * engine.
+ * @property {number} [maxDocumentBytes] The largest document the model takes,
+ * in bytes; some providers count the whole request against it.
  */
 
 /**
@@ -333,6 +361,8 @@
  * @property {number|undefined} contextWindow Undefined for an unknown model,
  * which is not an error — the call would still work.
  * @property {number|undefined} maxOutputTokens
+ * @property {number} [maxDocumentPages] Present when the model declares it.
+ * @property {number} [maxDocumentBytes] Present when the model declares it.
  * @property {Object<string, boolean>} capabilities
  * @property {string[]} [aspects] Present for an image resolution.
  */
@@ -355,32 +385,45 @@
  * A provider adapter: the translation between the normalized protocol above and
  * one service's dialect. Registered with addAdapter and instantiated per
  * provider entry at startup, with `provider`, `apiKey` and `baseUrl` filled in
- * from the entry.
+ * from the entry. `apiKey` is a string whenever `chat` or `image` runs: an
+ * entry's key function is resolved before each request.
  *
  * @typedef {object} AiAdapter
  * @property {string} name The registry name. A provider entry names it with
  *   `adapter`, or shares its own key with it.
  * @property {string} label The service's human name ("Anthropic (Claude)").
+ * @property {'service'|'dialect'} [describes] What `models`, `effort` and
+ *   `envKey` describe. `'service'`, the default: the one service every entry
+ *   of the adapter reaches, whatever its name or `baseUrl`. `'dialect'`: the
+ *   native service of a wire dialect other services speak too. An aliased
+ *   entry of a dialect is another service and gets none of the three: it
+ *   declares its own models and key.
  * @property {string} [envKey] The environment variable the key is read from
  *   unless the entry names its own.
  * @property {string} [baseUrl]
- * @property {Object<string, { envKey?: string }>} [settings] The entry keys
- *   this adapter reads beyond the standard set, each resolved from the
- *   variable its `envKey` names or from the entry — the variable wins — and
- *   assigned onto the instance beside `apiKey`. The declaration doubles as
- *   the whitelist: a non-standard entry key no setting declares fails
- *   startup.
+ * @property {Object<string, { envKey?: string, usage?: boolean }>} [settings]
+ *   The entry keys this adapter reads beyond the standard set, each resolved
+ *   from the variable its `envKey` names or from the entry — the variable
+ *   wins — and assigned onto the instance beside `apiKey`. The declaration
+ *   doubles as the whitelist: a non-standard entry key no setting declares
+ *   fails startup. A setting that changes the price of a request declares
+ *   `usage: true`, and its value is reported on every usage record.
  * @property {Object<string, boolean>} capabilities What the service offers:
- *   'text', 'tools', 'structured', 'image'. A call needing one the routed
- *   provider lacks is a clear error, never a silent re-route.
+ *   'text', 'tools', 'structured', 'image', and 'imageInput' and
+ *   'documentInput' for image and document parts in a message. A call needing
+ *   one the routed provider lacks is a clear error, never a silent re-route.
  * @property {Object<string, AiModelMeta>} models
  * @property {Object<string, { model: string, reasoning?: string }>} effort The
  *   adapter's native routing rows, one per effort level. They do not apply to
- *   an aliased entry, which describes a different service.
+ *   an aliased entry, which declares its own.
  * @property {() => Promise<void>|void} validate Fail startup on a configuration
  *   this adapter cannot work with, a missing key above all. Required.
  * @property {(req: object, request: AiAdapterRequest) => Promise<AiTurn>} [chat]
  * @property {(req: object, request: AiImageRequest) => Promise<AiImageBatch>} [image]
+ * @property {(model: string) => string} [wireModel] The model id this entry
+ *   actually sends for a catalog id, for an adapter that rewrites ids. Pure
+ *   and derived from the entry's settings alone: it is reported beside the
+ *   catalog id on usage records and on retry and failure logs.
  * @property {(error: Error) => Error} normalizeError Map a provider or client
  *   failure onto an apos error code — the core reacts on codes alone, and only
  *   the transient one is retried. Hints may ride on `error.data`

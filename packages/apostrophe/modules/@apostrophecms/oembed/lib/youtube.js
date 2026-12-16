@@ -44,11 +44,16 @@ module.exports = function(self, oembetter) {
     if (!url.match(/youtube.*?playlist/)) {
       return setImmediate(cb);
     }
-    const matches = url.match(/list=([^&]+)/);
-    if (!matches) {
+    let id;
+    try {
+      id = new URL(url).searchParams.get('list');
+    } catch (e) {
       return setImmediate(cb);
     }
-    const id = matches[1];
+    // YouTube playlist ids consist of letters, digits, "-" and "_"
+    if (!id || !/^[\w-]+$/.test(id)) {
+      return setImmediate(cb);
+    }
     try {
       const body = await self.apos.http.get(url);
       const $ = cheerio.load(body);
@@ -68,7 +73,7 @@ module.exports = function(self, oembetter) {
       return cb(null, url, options, {
         type: 'video',
         html:
-        '<iframe width="560" height="315" src="//www.youtube.com/embed/videoseries?list=' + id + '" frameborder="0" allowfullscreen></iframe>',
+        '<iframe width="560" height="315" src="//www.youtube.com/embed/videoseries?' + new URLSearchParams({ list: id }) + '" frameborder="0" allowfullscreen></iframe>',
         title: title || 'YouTube Playlist',
         thumbnail_url: 'https://i.ytimg.com/vi/' + firstVideoId + '/hqdefault.jpg'
       });

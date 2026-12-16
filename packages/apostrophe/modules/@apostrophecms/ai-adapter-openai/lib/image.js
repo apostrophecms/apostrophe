@@ -8,9 +8,8 @@
 // The aspect the core resolved — always one the model declares — mapped
 // to the pixel-size string this API takes. An aspect with no mapping and
 // an omitted aspect both leave the size unset, so the service picks.
-// Every size satisfies gpt-image-2's constraints (dimensions divisible
-// by 16, ratio within 1:3 to 3:1); the first three are exactly
-// gpt-image-1's fixed sizes, the only ones it accepts.
+// Every size satisfies the GPT Image 2.6 constraints (dimensions
+// divisible by 16, ratio within 1:3 to 3:1).
 const SIZES = {
   '1:1': '1024x1024',
   '3:2': '1536x1024',
@@ -45,17 +44,17 @@ module.exports = async function image(deps, request) {
 
 // The image models both adapters declare, with the aspects the core
 // resolves against — derived from the size table, one source of truth,
-// so a resolved aspect is always mappable here. gpt-image-2 takes
-// near-arbitrary sizes and declares the whole table; gpt-image-1 is
-// fixed to its three.
+// so a resolved aspect is always mappable here. Both models take
+// near-arbitrary sizes and declare the whole table: Sunburst for
+// detailed work and editing, Flare for fast iteration.
 module.exports.models = {
-  'gpt-image-2': {
-    label: 'GPT Image 2',
+  'gpt-image-2.6-sunburst': {
+    label: 'GPT Image 2.6 Sunburst',
     aspects: Object.keys(SIZES)
   },
-  'gpt-image-1': {
-    label: 'GPT Image 1',
-    aspects: [ '1:1', '3:2', '2:3' ]
+  'gpt-image-2.6-flare': {
+    label: 'GPT Image 2.6 Flare',
+    aspects: Object.keys(SIZES)
   }
 };
 

@@ -13,12 +13,14 @@
         class="apos-input-wrapper"
         :class="!next.items?.length ? 'apos-is-empty' : null"
         data-apos-schema-area
+        :data-apos-read-only="field.readOnly || undefined"
       >
         <!-- We do not pass docId here because it is solely for
           contextual editing as far as the area editor is concerned. -Tom -->
         <Component
           :is="editorComponent"
           :id="next._id"
+          ref="editor"
           :options="field.options"
           :items="next.items"
           :meta="areaMeta"

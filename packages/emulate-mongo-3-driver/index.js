@@ -1,4 +1,4 @@
-const mongodb = require('mongodb-legacy');
+const mongodb = require('./legacy/index.js');
 const collection = require('./collection.js');
 const findCursor = require('./find-cursor.js');
 const db = require('./db.js');

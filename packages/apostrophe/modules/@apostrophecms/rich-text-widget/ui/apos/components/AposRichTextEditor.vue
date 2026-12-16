@@ -2,6 +2,7 @@
   <div
     class="apos-rich-text-editor"
     :class="{ 'apos-rich-text-editor--inline': inline }"
+    @keydown.capture="onKeydownCapture"
     @keyup="handleUIKeyup"
   >
     <!--
@@ -18,11 +19,13 @@
       class="apos-rich-text-editor__menus"
     >
       <bubble-menu
-        v-if="editor && !readOnly"
+        v-if="editor && !isReadOnly"
         plugin-key="richTextMenu"
         class="bubble-menu"
+        :class="{ 'apos-is-detached': aposMenusRoot }"
         :tippy-options="bubbleMenuTippyOptions"
         :editor="editor"
+        @keyup="onMenuKeyup"
       >
         <AposContextMenuDialog
           menu-placement="top"
@@ -32,6 +35,7 @@
           <div
             ref="toolbar"
             class="apos-rich-text-toolbar__inner"
+            data-apos-test="rich-text-toolbar"
           >
             <component
               :is="(tools[item] && tools[item].component) || 'AposTiptapUndefined'"
@@ -50,22 +54,18 @@
       </bubble-menu>
     </div>
     <floating-menu
-      v-if="editor && !readOnly"
+      v-if="editor && !isReadOnly"
       :id="`insert-menu-${editorId}`"
       ref="insertMenu"
       plugin-key="insertMenu"
       :class="insertMenuClasses"
-      :tippy-options="{
-        duration: 100,
-        zIndex: 999,
-        placement: 'bottom-start',
-        aria: { content: null, expanded: false }
-      }"
+      :tippy-options="insertMenuTippyOptions"
       :should-show="showFloatingMenu"
       :editor="editor"
       role="listbox"
       tabindex="0"
       @keydown="closeInsertMenu"
+      @keyup="onMenuKeyup"
     >
       <div class="apos-rich-text-insert-menu-heading">
         {{ $t('apostrophe:richTextInsertMenuHeading') }}
@@ -86,6 +86,16 @@
             :editor-options="getOptionsForInsertItem()"
             @done="doSuppressInsertMenu"
             @set-active-insert-menu="setActiveInsertMenu"
+          />
+        </li>
+        <li
+          v-for="choice in insertWidgetChoices"
+          :key="`widget-${choice.name}`"
+        >
+          <AposTiptapInsertBtn
+            :name="choice.name"
+            :menu-item="choice"
+            @click.stop="insertWidget(choice.name)"
           />
         </li>
       </ul>
@@ -126,7 +136,7 @@
       {{ $t(emptyLabel) }}
     </div>
     <floating-menu
-      v-if="editor && !readOnly"
+      v-if="editor && !isReadOnly"
       :should-show="showTableControls"
       :tippy-options="tableTippyOptions"
       :editor="editor"
@@ -156,6 +166,10 @@ import {
   FloatingMenu
 } from '@tiptap/vue-3';
 
+import { Extension, getHTMLFromFragment } from '@tiptap/core';
+import { Fragment } from '@tiptap/pm/model';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import AposTiptapTableControls from './AposTiptapTableControls.vue';
 // Starter Kit extensions
 import BlockQuote from '@tiptap/extension-blockquote';
@@ -190,8 +204,10 @@ import { useModalStore } from 'Modules/@apostrophecms/ui/stores/modal';
 import { useDocVersionMarkersStore } from 'Modules/@apostrophecms/document-versions/stores/docVersionMarkers.js';
 import removeSlash from 'Modules/@apostrophecms/rich-text-widget/lib/remove-slash.js';
 import { withoutHistory } from 'Modules/@apostrophecms/admin-bar/lib/history.js';
-import createContextHistory, { setContent } from 'Modules/@apostrophecms/rich-text-widget/lib/context-history.js';
+import createContextHistory, { setContent, HISTORY_META } from 'Modules/@apostrophecms/rich-text-widget/lib/context-history.js';
 import * as editorRegistry from 'Modules/@apostrophecms/rich-text-widget/lib/editor-registry.js';
+
+const insertQueryHighlightKey = new PluginKey('aposInsertQueryHighlight');
 
 export default {
   name: 'AposRichTextEditor',
@@ -204,6 +220,28 @@ export default {
   inject: {
     aposGraphKey: {
       from: 'aposGraphKey',
+      default: null
+    },
+    aposReadOnly: {
+      from: 'aposReadOnly',
+      default: false
+    },
+    // False where an editor of the page's document saves only when asked,
+    // so it never edits the page in context
+    aposInContext: {
+      from: 'aposInContext',
+      default: true
+    },
+    // Returns the element the bubble and insert menus attach to, provided
+    // where the editor sits in something that clips them, such as a
+    // scrolling window. By default they attach inside the editor
+    aposMenusRoot: {
+      from: 'aposMenusRoot',
+      default: null
+    },
+    // Provided by the area widget this editor sits in, if any
+    aposAreaInsert: {
+      from: 'aposAreaInsert',
       default: null
     }
   },
@@ -284,6 +322,12 @@ export default {
     historyTarget: {
       type: String,
       default: null
+    },
+    // Changes when the value changed for an outside reason, such as a value
+    // written from outside a modal: the editor shows it, whatever its history
+    generation: {
+      type: Number,
+      default: null
     }
   },
   emits: [ 'update:modelValue', 'focus', 'blur', 'interaction' ],
@@ -296,6 +340,14 @@ export default {
       showPlaceholder: null,
       activeInsertMenuComponent: false,
       suppressInsertMenu: false,
+      // Escape went down while the insert menu was open
+      escapingInsertMenu: false,
+      // What has been typed after the slash while the insert menu is open,
+      // or null when it is closed
+      insertQuery: null,
+      // Where the insert menu is anchored while it is open, see
+      // insertMenuAnchorRect
+      insertMenuAnchor: null,
       hasSelection: false,
       openedPopover: false,
       // Whether the context bar keeps our history, see the `history` prop
@@ -311,15 +363,28 @@ export default {
     isVersionView() {
       return useDocVersionMarkersStore().has(unref(this.aposGraphKey));
     },
+    // Read only on its own, or inside a read only view
+    isReadOnly() {
+      return this.readOnly || this.aposReadOnly;
+    },
     bubbleMenuTippyOptions() {
       return {
         // Keeps the menu inside the query container that gives `100cqw` the
         // width of the editor. Resolved when tippy mounts, not now, since
         // the ref does not exist while this is first computed
-        appendTo: () => this.$refs.menus,
+        appendTo: this.aposMenusRoot || (() => this.$refs.menus),
         maxWidth: 'none',
         duration: 100,
-        zIndex: 999,
+        zIndex: this.menusZIndex,
+        // Out of its query container, the menu is given the editor's width
+        ...this.aposMenusRoot && {
+          onShow: instance => {
+            instance.popper.style.setProperty(
+              '--apos-rich-text-menus-width',
+              `${this.$refs.menus.offsetWidth}px`
+            );
+          }
+        },
         animation: 'fade',
         inertia: true,
         placement: 'bottom',
@@ -342,6 +407,41 @@ export default {
         }
       };
     },
+    insertMenuTippyOptions() {
+      return {
+        ...this.aposMenusRoot && { appendTo: this.aposMenusRoot },
+        duration: 100,
+        zIndex: this.menusZIndex,
+        placement: 'bottom-start',
+        // Anchored to the slash, not the cursor, so that the menu holds
+        // still while a choice is typed after it
+        getReferenceClientRect: () => this.insertMenuAnchorRect(),
+        // On the page, the admin bar covers the top of the window, so the
+        // menu must not flip up under it
+        ...!this.aposMenusRoot && {
+          popperOptions: {
+            modifiers: [ 'flip', 'preventOverflow' ].map(name => ({
+              name,
+              options: {
+                padding: {
+                  top: window.apos.adminBar?.height || 0
+                }
+              }
+            }))
+          }
+        },
+        aria: {
+          content: null,
+          expanded: false
+        }
+      };
+    },
+    // Attached elsewhere, the menus share the modals' layer
+    // (`$z-index-modal`): above the window they are in, under any modal
+    // opened later
+    menusZIndex() {
+      return this.aposMenusRoot ? 2000 : 999;
+    },
     // Note that context menu class-list expects a string
     contextMenuClasses() {
       const directionClass = this.getAdminDirectionClass();
@@ -355,6 +455,7 @@ export default {
       const directionClass = this.getAdminDirectionClass();
       return {
         'apos-rich-text-insert-menu': true,
+        'apos-is-detached': !!this.aposMenusRoot,
         [directionClass]: !!directionClass
       };
     },
@@ -422,6 +523,35 @@ export default {
     insertMenu() {
       return this.moduleOptions.insertMenu;
     },
+    // The widgets the surrounding area accepts, offered after the insert
+    // menu's own items. Choosing one adds it to the area after this widget.
+    // None outside an area, such as in a rich text field
+    insertWidgetChoices() {
+      if (!this.aposAreaInsert) {
+        return [];
+      }
+      return this.aposAreaInsert.choices().map(choice => ({
+        name: choice.name,
+        icon: choice.icon,
+        label: choice.label,
+        // The widget's own description, as the expanded "add" menu shows it
+        description: apos.modules[`${choice.name}-widget`]?.description ||
+          'apostrophe:richTextInsertWidgetDescription'
+      }));
+    },
+    insertMenuOpen() {
+      return this.insertQuery !== null;
+    },
+    // Every choice in the insert menu, in the order it lists them
+    insertChoices() {
+      return [
+        ...this.insert.map(name => ({
+          name,
+          label: this.insertMenu?.[name]?.label
+        })),
+        ...this.insertWidgetChoices
+      ];
+    },
     isVisuallyEmpty() {
       const div = document.createElement('div');
       let hasSomeContent = false;
@@ -466,6 +596,10 @@ export default {
     }
   },
   watch: {
+    // Whether the slash and query are shaded, see `insertQueryHighlight`
+    insertMenuOpen() {
+      this.redrawInsertQuery();
+    },
     // Normally the value we are given is only the echo of what we reported.
     // On the page it can also be one the context bar put back, e.g. on undo,
     // and the editor has to show it. Not done for a local history, whose
@@ -478,6 +612,17 @@ export default {
         return;
       }
       setContent(this.editor, this.transformNamedAnchors(value || ''));
+      // What the editor now holds. Otherwise a redo back to what we last
+      // reported, as after an undo of a widget split by the insert menu,
+      // would look like an echo and be ignored
+      this.lastEmitted = value;
+    },
+    generation() {
+      if (!this.editor || (this.modelValue === this.editor.getHTML())) {
+        return;
+      }
+      setContent(this.editor, this.transformNamedAnchors(this.modelValue || ''));
+      this.lastEmitted = null;
     },
     isFocused(newVal) {
       if (!newVal) {
@@ -501,6 +646,7 @@ export default {
       return;
     }
     this.contextHistory = (this.history === 'context') &&
+      this.aposInContext &&
       !!this.docId &&
       (this.docId === window.apos.adminBar?.contextId) &&
       !this.$el.closest('[data-apos-modal]');
@@ -554,6 +700,7 @@ export default {
         TableCell,
         TableHeader,
         TableRow,
+        this.insertQueryHighlight(),
         CustomPlaceholder.configure({
           placeholder: () => {
             const text = this.$t(this.placeholderText);
@@ -570,7 +717,7 @@ export default {
       this.editor = new Editor({
         content: this.initialContent,
         autofocus: this.autofocus,
-        editable: !this.readOnly,
+        editable: !this.isReadOnly,
         onUpdate: this.editorUpdate,
         extensions,
         editorProps: {
@@ -696,18 +843,60 @@ export default {
     onBubbleHide() {
       apos.bus.$emit('close-context-menus', 'richText');
     },
+    // Captured, so this sees the insert menu as it was when Escape went down,
+    // before the menu's own handler moves focus back to the editor and the
+    // menu stops showing
+    onKeydownCapture(event) {
+      if (event.key === 'Escape') {
+        this.escapingInsertMenu = this.isShowingInsert;
+      }
+    },
     handleUIKeyup(event) {
       if (event.key === 'Escape') {
+        // Escape that closes the insert menu goes no further: the widget
+        // would take it as a request to leave, when the user only wants
+        // to keep typing after the slash
+        if (this.escapingInsertMenu) {
+          event.stopPropagation();
+          this.escapingInsertMenu = false;
+        }
         this.doSuppressInsertMenu();
       } else {
         this.suppressInsertMenu = false;
       }
       this.$emit('interaction');
     },
-    doSuppressInsertMenu() {
+    // A menu attached outside the editor sends its keys on from the editor,
+    // as if it were inside it, but for Escape: it closes what the menu has
+    // open and goes no further, the editor keeping focus
+    onMenuKeyup(event) {
+      if (!this.aposMenusRoot) {
+        return;
+      }
+      event.stopPropagation();
+      if (event.key === 'Escape') {
+        this.handleUIKeyup(event);
+        return;
+      }
+      this.$el.dispatchEvent(new KeyboardEvent('keyup', event));
+    },
+    // Pass `{ focus: false }` to leave focus where it is. Also the handler
+    // of an item's `done` event
+    doSuppressInsertMenu(options) {
       this.suppressInsertMenu = true;
+      this.insertQuery = null;
+      this.insertMenuAnchor = null;
       this.activeInsertMenuComponent = false;
-      this.editor.commands.focus();
+      // The menu reconsiders itself only when the editor's state changes or
+      // it regains focus. With focus already in the editor, as after a
+      // second slash, neither happens, so it is hidden here
+      this.$refs.insertMenu?.$el
+        .closest('[data-tippy-root]')
+        ?._tippy
+        ?.hide();
+      if (options?.focus !== false) {
+        this.editor.commands.focus();
+      }
     },
     onAposRefreshing(refreshOptions) {
       if (this.activeInsertMenuComponent) {
@@ -717,7 +906,7 @@ export default {
     async editorUpdate() {
       // Hint that we are typing, even though we're going to
       // debounce the actual updates for performance
-      if (this.docId === window.apos.adminBar.contextId) {
+      if (this.aposInContext && (this.docId === window.apos.adminBar.contextId)) {
         apos.bus.$emit('context-editing');
       }
       // Debounce updates. We have our own plumbing for
@@ -909,49 +1098,322 @@ export default {
         JSON.stringify(oldState?.doc.toJSON());
       const { $to } = state.selection;
 
+      const hide = () => {
+        this.isShowingInsert = false;
+        this.insertQuery = null;
+        this.insertMenuAnchor = null;
+        return false;
+      };
+
       if (
-        !this.insertMenu ||
-        !this.insert.length ||
+        !this.insertChoices.length ||
         !hasChanges ||
         ($to.nodeAfter && $to.nodeAfter.text) ||
-        this.suppressInsertMenu
+        this.suppressInsertMenu ||
+        !state.selection.empty ||
+        !$to.parent.isTextblock
       ) {
-        this.isShowingInsert = false;
-        return false;
+        return hide();
       }
 
-      if (state.selection.empty) {
-        if ($to.nodeBefore && $to.nodeBefore.text) {
-          const text = $to.nodeBefore.text;
-          if (text.slice(-1) === '/') {
-            this.isShowingInsert = true;
-            return true;
-          }
+      // The line is the slash and whatever has been typed after it, the
+      // query, with the cursor at its end
+      const text = $to.parent.textContent;
+      if (!text.startsWith('/') || ($to.parentOffset !== text.length)) {
+        return hide();
+      }
+
+      // Only typing a slash on a blank line opens the menu. A line that
+      // merely ends up as "/", say by backspacing "/foo" once the menu has
+      // closed, does not, and neither does a slash after other text. Once
+      // open, the menu stays open while the query is edited
+      if (this.insertQuery === null) {
+        // The same line before this change, found by position rather than
+        // through the old selection: a cursor moved and a slash typed in
+        // quick succession can leave the old selection behind on another
+        // line. Typing within this line moves nothing before it. The line
+        // may also be new, made by the slash itself, as when it is typed
+        // past a table that ends the text. Either way it held no text
+        const old = oldState?.doc.nodeAt($to.before());
+        const hadText = old?.isTextblock && (old.textContent !== '');
+        const opening = (text === '/') && !hadText;
+        if (!opening) {
+          return hide();
         }
+        // Where the slash is now, while it is all there is on the line
+        this.captureInsertMenuAnchor();
       }
 
-      this.isShowingInsert = false;
-      return false;
+      // A query that no choice starts with ends it, so it does not linger
+      // over ordinary text that happens to start with a slash
+      const query = text.slice(1);
+      if (!this.insertMatches(query).length) {
+        return hide();
+      }
+
+      this.insertQuery = query;
+      this.isShowingInsert = true;
+      this.$nextTick(this.selectInsertMatch);
+      return true;
+    },
+    // Where the slash that opened the insert menu sat when it opened. Held
+    // for as long as the menu stays open, since in centered or right
+    // aligned text the slash itself moves as the query grows. Kept relative
+    // to the editor, so that it follows the editor when the page scrolls
+    insertMenuAnchorRect() {
+      const editorRect = this.editor.view.dom.getBoundingClientRect();
+      if (!this.insertMenuAnchor) {
+        this.captureInsertMenuAnchor();
+      }
+      const left = editorRect.left + this.insertMenuAnchor.left;
+      const top = editorRect.top + this.insertMenuAnchor.top;
+      const bottom = editorRect.top + this.insertMenuAnchor.bottom;
+      return {
+        left,
+        right: left,
+        top,
+        bottom,
+        width: 0,
+        height: bottom - top,
+        x: left,
+        y: top
+      };
+    },
+    // Taken once, when the menu opens: any later, and a character already
+    // typed after the slash may have moved it
+    captureInsertMenuAnchor() {
+      const { view, state } = this.editor;
+      const editorRect = view.dom.getBoundingClientRect();
+      const coords = view.coordsAtPos(state.selection.$from.start());
+      this.insertMenuAnchor = {
+        left: coords.left - editorRect.left,
+        top: coords.top - editorRect.top,
+        bottom: coords.bottom - editorRect.top
+      };
+    },
+    // Shades the slash and the query typed after it while the insert menu
+    // is open, as text that may yet become a choice. A decoration, so it
+    // styles the text without becoming part of the content: nothing to
+    // save, undo or clean up
+    insertQueryHighlight() {
+      return Extension.create({
+        name: 'aposInsertQueryHighlight',
+        addProseMirrorPlugins: () => [
+          new Plugin({
+            key: insertQueryHighlightKey,
+            props: {
+              decorations: (state) => this.insertQueryDecorations(state)
+            }
+          })
+        ]
+      });
+    },
+    insertQueryDecorations(state) {
+      if (this.insertQuery === null) {
+        return null;
+      }
+      const { $from, empty } = state.selection;
+      if (!empty || !$from.parent.isTextblock) {
+        return null;
+      }
+      const text = $from.parent.textContent;
+      if (!text.startsWith('/') || ($from.parentOffset !== text.length)) {
+        return null;
+      }
+      const start = $from.start();
+      return DecorationSet.create(state.doc, [
+        Decoration.inline(start, start + text.length, {
+          class: 'apos-rich-text-insert-query'
+        })
+      ]);
+    },
+    // The editor draws decorations before the insert menu decides whether
+    // it is open, so when it opens or closes the editor draws them again.
+    // An empty transaction that is not history and changes nothing
+    redrawInsertQuery() {
+      this.$nextTick(() => {
+        const view = this.editor?.view;
+        if (!view || view.isDestroyed) {
+          return;
+        }
+        view.dispatch(
+          view.state.tr
+            .setMeta(insertQueryHighlightKey, true)
+            .setMeta(HISTORY_META, true)
+            .setMeta('addToHistory', false)
+        );
+      });
+    },
+    // The choices whose labels start with the query, ignoring case
+    insertMatches(query) {
+      const prefix = query.toLowerCase();
+      return this.insertChoices
+        .map(({ name, label }, index) => ({
+          name,
+          label,
+          index
+        }))
+        .filter(({ label }) => {
+          return label && this.$t(label).toLowerCase().startsWith(prefix);
+        });
+    },
+    // Adds a widget the area accepts where the slash is, splitting this
+    // widget around it: what precedes the slash line stays here, and what
+    // follows it moves to a copy of this widget after the new one. At the
+    // end of the text the new widget simply follows this one, and at the
+    // start it precedes it. The slash line itself goes away.
+    //
+    // Nothing changes until the new widget exists, as the user may cancel
+    // its editor
+    insertWidget(name) {
+      // The new widget takes focus, not this editor
+      this.doSuppressInsertMenu({ focus: false });
+      // Save what was typed, so that undo comes back to it
+      if (this.pending) {
+        this.emitUpdate();
+      }
+      this.aposAreaInsert.add(name, ({ canSplit }) => this.splitAtSlash(canSplit));
+    },
+    // See `insertWidget` and `addBeside` in the area editor
+    splitAtSlash(canSplit) {
+      const { state } = this.editor;
+      const { doc, schema } = state;
+      const { $from } = state.selection;
+      if ($from.depth !== 1) {
+        // Inside a list or a table, which cannot be split around a widget:
+        // the new widget follows all of it
+        removeSlash(this.editor);
+        const content = this.editor.getHTML();
+        setContent(this.editor, content);
+        this.lastEmitted = content;
+        return {
+          position: 'after',
+          update: { content }
+        };
+      }
+      const line = $from.index(0);
+      const before = [];
+      const after = [];
+      doc.forEach((node, offset, index) => {
+        if (index < line) {
+          before.push(node);
+        } else if (index > line) {
+          after.push(node);
+        }
+      });
+      const blank = (node) => node.isTextblock && !node.content.size;
+      const html = (nodes) => getHTMLFromFragment(Fragment.from(nodes), schema);
+      const keep = (nodes) => {
+        // Not the editor's empty line at either end
+        const kept = [ ...nodes ];
+        while (kept.length && blank(kept[0])) {
+          kept.shift();
+        }
+        while (kept.length && blank(kept[kept.length - 1])) {
+          kept.pop();
+        }
+        return kept;
+      };
+      const head = keep(before);
+      const tail = keep(after);
+      let result;
+      if (!tail.length) {
+        result = {
+          position: 'after',
+          content: head
+        };
+      } else if (!head.length) {
+        result = {
+          position: 'before',
+          content: tail
+        };
+      } else if (canSplit) {
+        result = {
+          position: 'after',
+          content: head,
+          tail
+        };
+      } else {
+        // No room for the rest in a widget of its own, so it stays here,
+        // and the new widget follows all of it
+        result = {
+          position: 'after',
+          content: [ ...head, ...tail ]
+        };
+      }
+      const content = html(result.content);
+      // As it will now be saved, with no edit of its own to undo: the area
+      // records the whole split as one
+      setContent(this.editor, content);
+      this.lastEmitted = this.editor.getHTML();
+      return {
+        position: result.position,
+        update: { content: this.lastEmitted },
+        tail: result.tail && { content: html(result.tail) }
+      };
+    },
+    // A query that only one choice starts with selects that choice, so that
+    // Enter inserts it. With no query, the first choice is selected, as when
+    // the menu opens. Otherwise nothing is selected, and the menu itself
+    // holds focus, so that typing still reaches the query
+    selectInsertMatch() {
+      if (!this.isShowingInsert) {
+        return;
+      }
+      const matches = this.insertMatches(this.insertQuery || '');
+      if (!this.insertQuery) {
+        this.focusInsertMenuItem(false, 0);
+      } else if (matches.length === 1) {
+        this.focusInsertMenuItem(false, matches[0].index);
+      } else {
+        this.$refs.insertMenu?.$el.focus();
+      }
     },
     closeInsertMenu(e) {
       if (
-        [ 'ArrowUp', 'ArrowDown', 'Enter', ' ' ].includes(e.key) ||
+        [ 'ArrowUp', 'ArrowDown', 'Enter' ].includes(e.key) ||
         this.activeInsertMenuComponent
       ) {
+        return;
+      }
+      // Space chooses the selected item until a query is typed, then it is
+      // part of the query, as labels have spaces in them
+      if ((e.key === ' ') && !this.insertQuery) {
+        return;
+      }
+      // Attached outside the editor, the menu keeps focus until Escape is
+      // released, so that the key ends in the menu
+      if ((e.key === 'Escape') && this.aposMenusRoot) {
         return;
       }
       if (e.key === 'Backspace') {
         // Don't let the global remove-widget shortcut see this key
         e.preventDefault();
         e.stopPropagation();
-        removeSlash(this.editor);
-        this.editor.commands.focus();
+        // Focus goes back to the editor at once, not on the next frame as
+        // the editor's own `focus` command does, so that the next key typed
+        // quickly lands in the editor rather than in the closing menu
+        this.editor.view.focus();
+        if (this.insertQuery || this.suppressInsertMenu) {
+          // Shorten the query, keeping the menu. Or, once Escape has
+          // dismissed it, delete a character as the editor would
+          const { from } = this.editor.state.selection;
+          this.editor.commands.deleteRange({
+            from: from - 1,
+            to: from
+          });
+        } else {
+          removeSlash(this.editor);
+        }
         return;
       }
-      this.editor.commands.focus();
+      // At once, as for Backspace above
+      this.editor.view.focus();
       this.activeInsertMenuComponent = false;
-      // Only insert character keys
+      // Only insert character keys. We insert them, so the browser must not
+      // as well, now that focus is back in the editor
       if (e.key.length === 1) {
+        e.preventDefault();
         this.editor.commands.insertContent(e.key);
       }
     },
@@ -968,7 +1430,7 @@ export default {
       if (targetIndex < 0) {
         targetIndex = buttons.length - 1;
       }
-      buttons[index || targetIndex]?.focus();
+      buttons[index ?? targetIndex]?.focus();
     },
     setActiveInsertMenu(isActive = true) {
       this.activeInsertMenuComponent = isActive;
@@ -1026,7 +1488,14 @@ function traverseNextNode(node) {
     pointer-events: auto;
     box-sizing: border-box;
     width: fit-content;
-    max-width: calc(100cqw - 16px);
+    max-width: calc(var(--apos-rich-text-menus-width, 100cqw) - 16px);
+  }
+
+  // Attached outside of what scrolls the editor, a menu whose text was
+  // scrolled out of view leaves with it, its open popovers included
+  [data-reference-hidden] .apos-is-detached {
+    opacity: 0;
+    pointer-events: none;
   }
 
   .apos-rich-text-toolbar.editor-menu-bubble {
@@ -1164,27 +1633,12 @@ function traverseNextNode(node) {
     }
   }
 
-  // The marks of a document version: removed text struck through in red,
-  // added text underlined in green. Long words wrap as in the editor
+  // The marks of a document version. Long words wrap as in the editor
   .apos-rich-text-editor__version {
-    overflow-wrap: break-word;
+    @include apos-version-change-marks;
 
-    :deep([data-apos-version-change]) {
-      padding: 0 2px;
-      border-radius: var(--a-border-radius);
-      text-decoration-thickness: 1px;
-    }
-
-    :deep(ins[data-apos-version-change]) {
-      color: var(--a-success-dark);
-      background-color: var(--a-success-fade);
-      text-decoration-line: underline;
-    }
-
-    :deep(del[data-apos-version-change]) {
-      color: var(--a-danger-button-hover);
-      background-color: var(--a-danger-fade);
-      text-decoration-line: line-through;
+    & {
+      overflow-wrap: break-word;
     }
   }
 
@@ -1229,7 +1683,18 @@ function traverseNextNode(node) {
     }
   }
 
-  .apos-rich-text-editor__editor :deep([data-tippy-root]) {
+  // The slash and the query typed after it, while the insert menu may still
+  // turn them into a choice. Shaded from the text's own color, so it reads
+  // on whatever background the site gives the text
+  .apos-rich-text-editor__editor :deep(.apos-rich-text-insert-query) {
+    border-radius: 3px;
+    background-color: color-mix(in srgb, currentcolor 12%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, currentcolor 12%, transparent);
+  }
+
+  // Menus that follow the selection glide after it. The insert menu does
+  // not: it is typed into, and any glide reads as jitter
+  .apos-rich-text-editor__editor :deep([data-tippy-root]:not(:has(.apos-rich-text-insert-menu))) {
     transition: transform 400ms var(--a-transition-timing-bounce) 100ms;
   }
 
@@ -1330,6 +1795,9 @@ function traverseNextNode(node) {
     color: var(--a-base-1);
     font-family: var(--a-family-default);
     font-size: var(--a-type-base);
+    // The menu renders inside the site's own markup, so it would otherwise
+    // inherit the alignment of whatever the rich text sits in
+    text-align: start;
   }
 
   .apos-rich-text-insert-menu-wrapper {
@@ -1338,6 +1806,10 @@ function traverseNextNode(node) {
     list-style: none;
     margin: 0;
     padding: 0;
+    // With the area's widgets offered too, the list can outgrow the window.
+    // Small enough to fit above or below the line in most windows
+    max-height: min(400px, 40vh);
+    overflow-y: auto;
   }
 
   .apos-rich-text-insert-menu-heading {

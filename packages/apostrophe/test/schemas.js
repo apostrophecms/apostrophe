@@ -5,6 +5,7 @@ const t = require('../test-lib/test.js');
 describe('Schemas', function() {
 
   let apos;
+  let adminJar;
 
   const simpleFields = [
     {
@@ -336,6 +337,27 @@ describe('Schemas', function() {
             };
           }
         },
+        'builder-conflict': {
+          extend: '@apostrophecms/piece-type',
+          fields: {
+            add: {
+              author: {
+                label: 'Author Name',
+                type: 'string'
+              },
+              _author: {
+                label: 'Author',
+                type: 'relationship',
+                withType: 'article'
+              },
+              _editor: {
+                label: 'Editor',
+                type: 'relationship',
+                withType: 'article'
+              }
+            }
+          }
+        },
         topic: {
           extend: '@apostrophecms/piece-type',
           options: {
@@ -395,6 +417,9 @@ describe('Schemas', function() {
         }
       }
     });
+    // The choices route is only available to logged in users
+    await t.createAdmin(apos, { username: 'choices-admin' });
+    adminJar = await t.loginAs(apos, 'choices-admin');
   });
 
   after(function() {
@@ -404,6 +429,15 @@ describe('Schemas', function() {
   /// ///
   // EXISTENCE
   /// ///
+
+  it('should warn at startup when a relationship\'s slug query builder name is taken by another field', function() {
+    const warnings = warnMessages.filter(message => (typeof message === 'string') &&
+      message.includes('query builder'));
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /"builder-conflict"/);
+    assert.match(warnings[0], /"_author"/);
+    assert.match(warnings[0], /"author"/);
+  });
 
   it('should be a property of the apos object', function() {
     assert(apos.schema);
@@ -1526,6 +1560,57 @@ describe('Schemas', function() {
     }
   });
 
+  it('should accept and reject the same whitespace variations of color values', async function() {
+    const schema = apos.schema.compose({
+      addFields: simpleFields
+    });
+    const req = apos.task.getReq();
+    const accepted = [
+      ' #ddeeff ',
+      'red  ',
+      '  rgb(1, 2, 3)',
+      'rgb(1, 2, 3)  ',
+      'rgb(1, 2, 3 )',
+      'rgb( 1 2 3 / 50% )\t',
+      'rgb(1, 2, 3',
+      'rgb(1, 2, 3   ',
+      'rgb 1 2 3',
+      'hsl(0 100% 50%)\n'
+    ];
+    for (const color of accepted) {
+      const result = {};
+      await apos.schema.convert(req, schema, { color }, result);
+      assert.strictEqual(result.color, color.trim(), `should accept ${JSON.stringify(color)}`);
+    }
+    const rejected = [
+      'rgb(1, 2, 3 )x',
+      'rgb(1, 2, 3)  x',
+      'rgb(1, 2, 3) )',
+      'red x',
+      '#ddeeff x'
+    ];
+    for (const color of rejected) {
+      const result = {};
+      await apos.schema.convert(req, schema, { color }, result);
+      assert.strictEqual(result.color, null, `should reject ${JSON.stringify(color)}`);
+    }
+  });
+
+  it('should reject a long whitespace-padded color value quickly', async function() {
+    this.timeout(60000);
+    const schema = apos.schema.compose({
+      addFields: simpleFields
+    });
+    const req = apos.task.getReq();
+    const color = 'rgb(1,2,3' + ' '.repeat(100000) + ')x';
+    const result = {};
+    const start = Date.now();
+    await apos.schema.convert(req, schema, { color }, result);
+    const elapsed = Date.now() - start;
+    assert.strictEqual(result.color, null);
+    assert(elapsed < 1000, `took ${elapsed}ms`);
+  });
+
   it('should update a password if provided', async function() {
     const schema = apos.schema.compose({
       addFields: [
@@ -1660,6 +1745,96 @@ describe('Schemas', function() {
       name: 'duplicate',
       message: 'Address in Addresses must be unique'
     });
+  });
+
+  it('should reject duplicate values of a unique array subfield', async function() {
+    const schema = apos.schema.compose({
+      addFields: [
+        {
+          type: 'array',
+          name: 'addresses',
+          label: 'Addresses',
+          schema: [
+            {
+              name: 'address',
+              type: 'string',
+              label: 'Address',
+              unique: true
+            }
+          ]
+        }
+      ]
+    });
+    const req = apos.task.getReq();
+    const input = {
+      addresses: [
+        { address: '500 test lane' },
+        { address: '602 test ave' },
+        { address: '500 test lane' }
+      ]
+    };
+    await testSchemaError(schema, input, 'addresses', 'duplicate');
+    await assert.rejects(
+      () => apos.schema.fieldTypes.array.convert(req, schema[0], input, {}),
+      {
+        name: 'duplicate',
+        message: 'Address in Addresses must be unique'
+      }
+    );
+    input.addresses.pop();
+    const result = {};
+    await apos.schema.convert(req, schema, input, result);
+    assert.strictEqual(result.addresses.length, 2);
+  });
+
+  it('should check a large array with a unique subfield in linear time', async function() {
+    this.timeout(20000);
+    const schema = apos.schema.compose({
+      addFields: [
+        {
+          type: 'array',
+          name: 'addresses',
+          label: 'Addresses',
+          schema: [
+            {
+              name: 'address',
+              type: 'string',
+              label: 'Address',
+              unique: true
+            }
+          ]
+        }
+      ]
+    });
+    const req = apos.task.getReq();
+    const field = schema[0];
+    const count = 50000;
+    const data = {
+      addresses: Array.from({ length: count }, (value, i) => ({
+        _id: `item${i}`,
+        address: `address ${i}`
+      }))
+    };
+    // Time the duplicate check alone by stubbing the per-item conversion
+    const convert = apos.schema.convert;
+    apos.schema.convert = async () => {};
+    let elapsed;
+    try {
+      const start = Date.now();
+      await apos.schema.fieldTypes.array.convert(req, field, data, {});
+      elapsed = Date.now() - start;
+      data.addresses.push({
+        _id: 'duplicate',
+        address: 'address 0'
+      });
+      await assert.rejects(
+        () => apos.schema.fieldTypes.array.convert(req, field, data, {}),
+        { name: 'duplicate' }
+      );
+    } finally {
+      apos.schema.convert = convert;
+    }
+    assert(elapsed < 1000, `Checking ${count} items took ${elapsed}ms`);
   });
 
   it('should convert string values to areas correctly', async function() {
@@ -1824,6 +1999,24 @@ describe('Schemas', function() {
     });
     await testSchemaError(schema, { age: '' }, 'age', 'required');
   });
+
+  for (const type of [ 'string', 'integer', 'float', 'range' ]) {
+    it(`reports a required ${type} field sent as null as required`, async function() {
+      const schema = apos.schema.compose({
+        addFields: [
+          {
+            name: 'age',
+            label: 'Age',
+            type,
+            required: true,
+            min: 0,
+            max: 10
+          }
+        ]
+      });
+      await testSchemaError(schema, { age: null }, 'age', 'required');
+    });
+  }
 
   it('ignores required property for hidden field', async function() {
     const req = apos.task.getReq();
@@ -2335,7 +2528,7 @@ describe('Schemas', function() {
       }
     };
 
-    const res = await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=externalCondition()', {});
+    const res = await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=externalCondition()', { jar: adminJar });
     assert(res.result === 'yes');
   });
 
@@ -2348,7 +2541,7 @@ describe('Schemas', function() {
       }
     };
 
-    const res = await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=externalCondition(letsNotArgue)', {});
+    const res = await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=externalCondition(letsNotArgue)', { jar: adminJar });
 
     assert(warnMessages.pop() === 'The method "externalCondition" defined in the "someField" field should be written without argument: "externalCondition()".');
     assert(res.result === 'yes');
@@ -2361,7 +2554,7 @@ describe('Schemas', function() {
     };
 
     try {
-      await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=externalCondition()', {});
+      await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=externalCondition()', { jar: adminJar });
     } catch (error) {
       assert(error.status = 400);
       assert.strictEqual(error.body.message, 'externalCondition() is not registered as an external condition.');
@@ -2377,7 +2570,7 @@ describe('Schemas', function() {
     };
 
     try {
-      await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=unknownMethod()', {});
+      await apos.http.get('/api/v1/@apostrophecms/schema/evaluate-external-condition?fieldId=some-field-id&docId=some-doc-id&conditionKey=unknownMethod()', { jar: adminJar });
     } catch (error) {
       assert(error.status = 400);
       assert.strictEqual(error.body.message, 'unknownMethod() is not registered as an external condition.');
@@ -2397,7 +2590,7 @@ describe('Schemas', function() {
       choices: 'getChoices'
     };
 
-    const res = await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', {});
+    const res = await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', { jar: adminJar });
     assert.deepEqual(res.choices, [
       {
         label: 'One',
@@ -2425,7 +2618,7 @@ describe('Schemas', function() {
       choices: 'choices:getChoices()'
     };
 
-    const res = await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', {});
+    const res = await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', { jar: adminJar });
 
     assert.deepEqual(res.choices, [
       {
@@ -2454,7 +2647,7 @@ describe('Schemas', function() {
       choices: 'choices:getChoices(letsNotArgue)'
     };
 
-    const res = await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', {});
+    const res = await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', { jar: adminJar });
 
     assert(warnMessages.pop() === 'The method "choices:getChoices" defined in the "someField" field should be written without argument: "choices:getChoices()".');
     assert.deepEqual(res.choices, [
@@ -2485,7 +2678,7 @@ describe('Schemas', function() {
     };
 
     try {
-      await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', {});
+      await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', { jar: adminJar });
     } catch (error) {
       assert(error.status = 400);
       assert(error.body.message === 'The "unknown-module" module defined in the "someField" field does not exist.');
@@ -2506,7 +2699,7 @@ describe('Schemas', function() {
     };
 
     try {
-      await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', {});
+      await apos.http.get('/api/v1/@apostrophecms/schema/choices?fieldId=some-field-id&docId=some-doc-id', { jar: adminJar });
     } catch (error) {
       assert(error.status = 400);
       assert(error.body.message === 'The "unknownMethod" method from "choices" module defined in the "someField" field does not exist.');

@@ -30,6 +30,19 @@ function asAttachmentDoc(version) {
   };
 }
 
+// Whether AI had a part in a version: saved with AI, or listing the fields
+// AI wrote in a person's save
+function isMadeWithAi(version) {
+  return Boolean(version.ai || version.aiFields?.length);
+}
+
+// A version or list item as the browser reads it: `ai` when AI had a part in
+// it, without the fields
+function setMadeWithAi(item) {
+  item.ai = isMadeWithAi(item);
+  delete item.aiFields;
+}
+
 // The versions `criteria` names that are older than `date`
 function olderThan(criteria, date) {
   return {
@@ -44,7 +57,8 @@ module.exports = {
     label: 'apostrophe:versionLabel',
     pluralLabel: 'apostrophe:versionPluralLabel',
     components: {
-      versions: 'AposDocVersions'
+      versions: 'AposDocVersions',
+      seeChanges: 'AposSeeChanges'
     },
     // Draft saves replace the newest draft version in place until this much
     // time, in milliseconds, has passed since that version was created. Then
@@ -88,6 +102,45 @@ module.exports = {
       '@apostrophecms/doc-type:afterSave': {
         async saveVersion(req, doc) {
           await self.saveFor(req, doc, await self.canHaveVersion(req, doc));
+        }
+      },
+      '@apostrophecms/page:beforeSend': {
+        // See Changes renders the page from the draft marked with its
+        // changes since the last publication, deleted widgets back in place.
+        // Every render passes here, an external front's included. Only the
+        // schema fields are swapped, so the rest of what was loaded for the
+        // page stays. The mode renders the page by refreshing it, so a full
+        // page load is never swapped: its editors would not be read only
+        async showDraftChanges(req) {
+          if (
+            (req.query.aposSeeChanges !== '1') ||
+            !req.query.aposEdit ||
+            (req.query.aposRefresh !== '1')
+          ) {
+            return;
+          }
+          const context = req.data.piece || req.data.page;
+          if (!context?._edit || (context.aposMode !== 'draft')) {
+            return;
+          }
+          let changes;
+          try {
+            changes = await self.getDraftChanges(req, context._id, { annotate: true });
+          } catch (e) {
+            if (e.name === 'notfound') {
+              return;
+            }
+            throw e;
+          }
+          const manager = self.getManager(context.type);
+          const query = manager.find(req);
+          await query.finalize();
+          await query.after([ changes.doc ]);
+          for (const field of manager.schema) {
+            if (Object.hasOwn(changes.doc, field.name)) {
+              context[field.name] = changes.doc[field.name];
+            }
+          }
         }
       },
       '@apostrophecms/doc:afterAllModesDeleted': {
@@ -170,12 +223,53 @@ module.exports = {
   apiRoutes(self) {
     return {
       get: {
+        // Every change of the draft of the document `docId` since its last
+        // publication (see `getDraftChanges`); `annotate=1` adds the draft
+        // marked with them
+        'draft-changes': (req) => {
+          return self.getDraftChanges(req, req.query.docId, {
+            annotate: self.apos.launder.boolean(req.query.annotate)
+          });
+        },
         // The change list of a version; with `consolidate=1`, of the consolidated
         // version it is the newest of
         ':versionId/changes': (req) => {
           return self.getVersionChanges(req, req.params.versionId, {
             consolidate: self.apos.launder.boolean(req.query.consolidate)
           });
+        }
+      },
+      post: {
+        // Whether the document `docId`, which the user may edit, holds every
+        // value `patches` set (see `isAsPatched`): `{ asPatched }`, `null`
+        // when the patches are not ones this can tell
+        'as-patched': async (req) => {
+          const docId = self.apos.launder.id(req.body.docId);
+          const { patches } = req.body;
+          if (!docId || !Array.isArray(patches) ||
+            !patches.every(patch => patch && (typeof patch === 'object'))) {
+            throw self.apos.error('invalid');
+          }
+          // Found in the locale and mode its `_id` names
+          const [ , locale, mode ] = docId.split(':');
+          const findReq = (locale && mode)
+            ? req.clone({
+              locale,
+              mode
+            })
+            : req;
+          const found = await self.apos.doc.find(findReq, { _id: docId })
+            .permission('edit')
+            .project({ _id: 1 })
+            .toObject();
+          // As stored, the form the diff engine reads
+          const doc = found && await self.apos.doc.db.findOne({ _id: found._id });
+          if (!doc || !self.getManager(doc.type)) {
+            throw self.apos.error('notfound');
+          }
+          return {
+            asPatched: self.isAsPatched(req, doc, patches)
+          };
         }
       }
     };
@@ -252,6 +346,25 @@ module.exports = {
   },
 
   methods(self) {
+    // `req` in the locale and mode of `doc`, whatever `req` is in
+    function getDocReq(req, doc) {
+      const [ locale, mode ] = (doc.aposLocale || '').split(':');
+      return locale
+        ? req.clone({
+          locale,
+          mode
+        })
+        : req;
+    }
+
+    // The `_id` a save finds a related document by: its version in the mode
+    // and locale of `req`, unless its type is not localized
+    function getRelatedId(req) {
+      return (field, id) => (self.getManager(field.withType)?.isLocalized()
+        ? `${id}:${req.locale}:${req.mode}`
+        : id);
+    }
+
     return {
       async enableCollection() {
         self.db = await self.apos.db.collection('aposDocsVersions');
@@ -282,6 +395,24 @@ module.exports = {
           },
           conditions: [ 'canEdit' ]
         });
+        // See Changes, which the context bar turns on and off: the page
+        // shows the changes of its draft since the last publication.
+        // Offered for types that record versions of their drafts (see
+        // `hasDraftVersions`)
+        self.apos.doc.addContextOperation({
+          moduleName: self.__meta.name,
+          context: 'update',
+          action: 'see-changes',
+          type: 'toggle',
+          label: 'apostrophe:seeChanges',
+          location: 'context-bar',
+          hasUrl: true,
+          manuallyPublished: true,
+          moduleIf: {
+            versions: true
+          },
+          conditions: [ 'canEdit' ]
+        });
       },
       addEditorModal() {
         self.apos.modal.add(
@@ -297,7 +428,8 @@ module.exports = {
           label: self.options.label,
           pluralLabel: self.options.pluralLabel,
           components: {
-            versions: 'AposDocVersions'
+            versions: 'AposDocVersions',
+            seeChanges: self.getComponentName('seeChanges', 'AposSeeChanges')
           },
           name: self.__meta.name
         };
@@ -336,6 +468,14 @@ module.exports = {
         }
 
         return true;
+      },
+      // Whether a doc type module records versions of its drafts: it has
+      // versions, and its documents have a draft that is not published at
+      // once on every save
+      hasDraftVersions(moduleOptions) {
+        return self.hasVersions(moduleOptions) &&
+          (moduleOptions.autopublish !== true) &&
+          (moduleOptions.localized !== false);
       },
       // Whether a doc type marked `versions: false` still records its
       // publication points. A localized type published by hand keeps
@@ -548,13 +688,23 @@ module.exports = {
         }
       },
       // Insert a new version of `doc` at the head of its timeline. A
-      // restore is a baseline and counts no changes
+      // restore is a baseline and counts no changes. The version lists the
+      // fields AI wrote in the save as `aiFields` (see `getVersionAiFields`)
       async insertVersion(req, doc) {
         const version = await self.newVersion(req, doc);
         const previous = !version.restoredFrom &&
           await self.findOne(req, self.getTimelineCriteria(doc));
+        const aiFields = version.restoredFrom
+          ? []
+          : await self.getVersionAiFields(
+            req,
+            doc,
+            previous?.doc,
+            self.apos.doc.getAiFields(req, doc)
+          );
         const instance = {
           ...version,
+          ...(aiFields.length && { aiFields }),
           changeCount: previous
             ? self.getChangeCount(req, doc, previous.doc)
             : 0
@@ -565,6 +715,8 @@ module.exports = {
       // Replace the content of the version `versionId` with `doc`; the record
       // keeps its `_id` and author. A draft that becomes a publication point
       // takes the publish time as `createdAt`. The change count is recomputed.
+      // The version's `aiFields` are carried: a field the save changed leaves
+      // them, being the user's from then on, the save's own join them.
       // Inserts a new version when that one is gone
       async replaceVersion(req, doc, versionId) {
         const version = await self.findOne(req, { _id: versionId }, { raw: true });
@@ -574,18 +726,62 @@ module.exports = {
         const before = await self.getPreviousVersion(req, version);
         const mode = self.getMode(doc);
         const promoted = mode !== version.mode;
+        const aiFields = await getCarriedAiFields();
+        const unset = {
+          ...(promoted && { updatedAt: 1 }),
+          ...(!aiFields.length && version.aiFields && { aiFields: 1 })
+        };
         await self.db.updateOne({ _id: version._id }, {
           $set: {
             doc: await self.pack(self.apos.util.clonePermanent(doc)),
             mode,
             ...(promoted ? { createdAt: new Date() } : { updatedAt: new Date() }),
+            ...(aiFields.length && { aiFields }),
             changeCount: before
               ? self.getChangeCount(req, doc, before.doc)
               : 0
           },
-          ...(promoted && { $unset: { updatedAt: 1 } })
+          ...(Object.keys(unset).length && { $unset: unset })
         });
         return self.updateReferencesFor(req, version._id);
+
+        async function getCarriedAiFields() {
+          const carried = version.aiFields || [];
+          const fields = self.apos.doc.getAiFields(req, doc) || [];
+          if (!carried.length && !fields.length) {
+            return [];
+          }
+          const replaced = carried.length
+            ? self.getChangeRows(
+              req,
+              await self.unpack(version.doc),
+              self.apos.util.clonePermanent(doc)
+            )
+            : [];
+          const kept = carried.filter(field => {
+            return !replaced.some(row => self.isWithinFields(row, [ field ]));
+          });
+          return self.getVersionAiFields(req, doc, before?.doc, [
+            ...new Set([ ...kept, ...fields ])
+          ]);
+        }
+      },
+      // The paths of the fields AI wrote that a version of `doc` lists (see
+      // `getAiFields` of the doc module): those of `fields` with a change
+      // from `older`, the version before it, or a new document of its type
+      // for a first version. A version lists them exactly when AI had a part
+      // in a save a person made. None for a save with `req.aposAi`, whose
+      // version is AI's whole
+      async getVersionAiFields(req, doc, older, fields) {
+        if (req.aposAi || !fields?.length) {
+          return [];
+        }
+        const rows = self.getChangeRows(
+          req,
+          older || await self.getEmptyDoc(req, doc.type),
+          self.apos.util.clonePermanent(doc)
+        );
+        return diff.getChangedFields(rows, fields);
       },
       // A new version record of `doc` as saved by `req`. `docId`, `mode`
       // and `locale` identify the document at top level, `author`,
@@ -849,7 +1045,10 @@ module.exports = {
         forbidden
       } = {}) {
         const limit = self.defaultLimit;
-        const project = self.getRestProjection();
+        const project = {
+          ...self.getRestProjection(),
+          aiFields: 1
+        };
         const found = await self.find(
           req,
           before ? olderThan(criteria, before) : criteria,
@@ -895,6 +1094,9 @@ module.exports = {
         }
         if (forbidden?.size) {
           await recountChanges(results.filter(item => !item.versionIds));
+        }
+        for (const item of results) {
+          setMadeWithAi(item);
         }
 
         return {
@@ -972,8 +1174,10 @@ module.exports = {
       // `annotate` marks the document with the changes of the version (see
       // `getAnnotatedDoc`); a first or restored version has none. `consolidate`
       // marks the changes of the whole consolidated version `versionId` is the
-      // newest of, AI involvement included. Changes to fields `req` may not
-      // view (`viewPermission`) are neither marked nor counted
+      // newest of, AI involvement included. With `annotate` the version also
+      // has `fields`, the changes of the fields a widget renders in place.
+      // Changes to fields `req` may not view (`viewPermission`) are neither
+      // marked nor counted
       async getOne(req, versionId, { annotate = false, consolidate = false } = {}) {
         const draftReq = req.clone({ mode: 'draft' });
         const version = await self.getEditableVersion(draftReq, versionId);
@@ -998,11 +1202,15 @@ module.exports = {
           const { pairs } = item;
           if (pairs.length) {
             const before = await self.getAiRowsBefore(draftReq, item);
-            version.doc = self.getAnnotatedDoc(req, pairs[0].older, version.doc, {
-              rows: self.getConsolidatedRows(req, pairs, { before })
-                .filter(row => !forbidden.has(row.path[0].name))
-            });
+            const rows = self.getConsolidatedRows(req, pairs, { before })
+              .filter(row => !forbidden.has(row.path[0].name));
+            const stored = version.doc;
+            version.doc = self.getAnnotatedDoc(req, pairs[0].older, stored, { rows });
+            version.fields = getFieldChanges(rows, stored);
           }
+        }
+        if (annotate) {
+          version.fields ||= [];
         }
 
         // We must load relationships and areas as if we had done a regular find
@@ -1016,8 +1224,23 @@ module.exports = {
 
         delete version.docId;
         delete version.locale;
+        setMadeWithAi(version);
 
         return version;
+
+        // The rows of the field types rendered in place, keyed into `doc` (see
+        // `addFieldData`), an array item's added whole among them; a string's
+        // with its word diff, a rich text field's with its marked markup
+        function getFieldChanges(rows, doc) {
+          const ctx = self.getDiffContext(req, doc);
+          diff.addFieldData(manager.schema, diff.addItemFields(rows, ctx), doc, ctx);
+          const fields = [ ...rows, ...rows.flatMap(row => row.fieldRows || []) ]
+            .filter(row => row.patchKey &&
+              self.apos.schema.fieldTypes[row.field?.type]?.wysiwyg);
+          const plain = fields.filter(row => row.kind !== 'richText');
+          text.addWordDiff(text.addText(plain, ctx), ctx);
+          return fields;
+        }
       },
       // The version record `versionId` with its stored document, `docId` and
       // `locale`, when `req` can edit the document. Throws `invalid` for a
@@ -1039,7 +1262,8 @@ module.exports = {
               ...self.getRestProjection(),
               docId: 1,
               locale: 1,
-              doc: 1
+              doc: 1,
+              aiFields: 1
             }
           }
         );
@@ -1109,7 +1333,8 @@ module.exports = {
           .map((version, i) => ({
             older: i ? versions[i - 1].doc : previous?.doc,
             newer: version.doc,
-            ai: version.ai
+            ai: version.ai,
+            aiFields: version.aiFields
           }))
           .filter(pair => pair.older);
         return {
@@ -1124,13 +1349,14 @@ module.exports = {
       // out. The list item before is read as the list shows it, consolidated,
       // whether `item` is a consolidated version or not. A first version
       // saved with AI changed every path it holds, and its change list is
-      // empty: those paths are its rows
+      // empty: those paths are its rows; those at or below its `aiFields`
+      // for one that lists the fields AI wrote
       async getAiRowsBefore(req, { versions, previous }) {
         if (!previous) {
           return getCreatedRows(versions[0]);
         }
         const item = await self.getVersionPairs(req, previous, { consolidate: true });
-        if (!item.versions.some(version => version.ai)) {
+        if (!item.versions.some(isMadeWithAi)) {
           return [];
         }
         const created = item.previous ? [] : await getCreatedRows(item.versions[0]);
@@ -1140,14 +1366,21 @@ module.exports = {
         return self.getConsolidatedRows(req, item.pairs, { before: created })
           .filter(row => row.ai);
 
-        // Every path of `version` when it was saved with AI: its changes
+        // The paths of `version` AI wrote when it was the first: its changes
         // from a new document of its type
         async function getCreatedRows(version) {
           const { type } = version.doc;
-          if (!version.ai || !self.getManager(type)) {
+          if (!isMadeWithAi(version) || !self.getManager(type)) {
             return [];
           }
-          return self.getChangeRows(req, await self.getEmptyDoc(req, type), version.doc);
+          const rows = self.getChangeRows(
+            req,
+            await self.getEmptyDoc(req, type),
+            version.doc
+          );
+          return version.ai
+            ? rows
+            : rows.filter(row => self.isWithinFields(row, version.aiFields));
         }
       },
       // The change list of a version (see `getChangeList`) and the versions it
@@ -1174,27 +1407,241 @@ module.exports = {
           compared: Boolean(compared.length)
         };
       },
+      // Every change of the draft of the document `docId` (its `_id` in any
+      // mode) since its last publication: `{ rows, counts, baseline, doc }`.
+      // The rows are the change list of the published document against the
+      // draft (see `getChangeList`), each changed path once, credited to the
+      // versions recorded since the publication (see `attribute` in
+      // `lib/diff.js`) and carrying what an editor of the value needs (see
+      // `addFieldData`), whether `req` may change it and the patch that
+      // restores it (see `addRestore`).
+      // A document never published is compared with a new document of its
+      // type as a save stores it; `baseline` says which, `{ kind:
+      // 'published', at }` or `{ kind: 'default' }`. `since`, the `_id` of a
+      // version of the document in its locale, compares with that version
+      // instead, crediting the versions recorded after it: `{ kind:
+      // 'version', versionId, at }`. `annotate` adds `doc`, the draft marked
+      // with the changes (see `getAnnotatedDoc`).
+      // Throws `invalid` for a malformed id, `notfound` when the draft does
+      // not exist, `req` cannot edit it, its type records no draft versions
+      // or `since` is no version of it
+      async getDraftChanges(req, docId, { annotate = false, since = null } = {}) {
+        const id = self.apos.launder.id(docId);
+        const versionId = since && self.apos.launder.id(since);
+        if (!id || (since && !versionId)) {
+          throw self.apos.error('invalid');
+        }
+        const draftReq = req.clone({ mode: 'draft' });
+        const found = await self.getRestDocQuery(draftReq)
+          .and({ _id: id.replace(/:\w+$/, ':draft') })
+          .toObject();
+        const manager = found && self.getManager(found.type);
+        if (!manager || !self.hasDraftVersions(manager.options)) {
+          throw self.apos.error('notfound');
+        }
+        const draft = self.apos.util.clonePermanent(found);
+        const criteria = self.getTimelineCriteria(draft);
+        const {
+          older, after, baseline
+        } = versionId
+          ? await getVersionBaseline()
+          : await getPublicationBaseline();
+        const { rows, counts } = await self.getChangesSince(draftReq, draft, older, {
+          after
+        });
+        const ctx = self.getDiffContext(draftReq, draft);
+        diff.addFieldData(manager.schema, rows, draft, ctx);
+        // The order of an area has no `patchKey` and can be restored
+        if (rows.some(row => row.patchKey || (row.kind === 'area'))) {
+          // Both sides: a widget modified whole keeps the draft's fields
+          const options = await self.getRestoreOptions(draftReq, found, relatedId => {
+            return new Set([ older, draft ].flatMap(doc => [
+              ...diff.getRelatedIds(manager.schema, doc, ctx, relatedId)
+            ]));
+          });
+          diff.addRestore(manager.schema, rows, {
+            older,
+            newer: draft,
+            ...options
+          }, ctx);
+        }
+
+        return {
+          rows,
+          counts,
+          baseline,
+          ...(annotate && {
+            doc: self.getAnnotatedDoc(draftReq, older, draft, { rows })
+          })
+        };
+
+        // The version `since` names, and the versions after it
+        async function getVersionBaseline() {
+          const version = await self.findOne(draftReq, {
+            ...criteria,
+            _id: versionId
+          });
+          if (!version) {
+            throw self.apos.error('notfound');
+          }
+          return {
+            older: version.doc,
+            after: version.createdAt,
+            baseline: {
+              kind: 'version',
+              versionId: version._id,
+              at: version.updatedAt || version.createdAt
+            }
+          };
+        }
+
+        // The published document, and the versions since it was published
+        async function getPublicationBaseline() {
+          const [ published, publication ] = await Promise.all([
+            self.apos.doc.db.findOne({ _id: draft._id.replace(/:draft$/, ':published') }),
+            self.findOne(draftReq, {
+              ...criteria,
+              mode: 'published'
+            }, {
+              project: { createdAt: 1 },
+              raw: true
+            })
+          ]);
+          // The later of the two: a publish that changed nothing records no
+          // version, and a promoted draft takes the time of the publish
+          const after = published
+            ? [ published.lastPublishedAt, publication?.createdAt ]
+              .filter(Boolean)
+              .sort((one, two) => two - one)[0]
+            : null;
+          return {
+            older: published || await self.getEmptyDoc(draftReq, found.type),
+            after,
+            baseline: published
+              ? {
+                kind: 'published',
+                at: published.lastPublishedAt ?? null
+              }
+              : { kind: 'default' }
+          };
+        }
+      },
+      // The change list from `older`, an earlier content of a document, to
+      // `draft`, its draft as stored now (see `getChangeList`), each changed
+      // path credited to the versions recorded in between (see `attribute`
+      // in `lib/diff.js`): `{ rows, counts }`. `after` is when the document
+      // held `older`, every version when not given; with `savedOver`, a
+      // version created by then and saved over since counts too, for an
+      // `after` that is no publication. Checks no permission
+      async getChangesSince(req, draft, older, { after = null, savedOver = false } = {}) {
+        const manager = self.getManager(draft.type);
+        const records = await self.find(req, {
+          ...self.getTimelineCriteria(draft),
+          ...(after && (savedOver
+            ? {
+              $or: [
+                { createdAt: { $gt: after } },
+                { updatedAt: { $gt: after } }
+              ]
+            }
+            : { createdAt: { $gt: after } }))
+        }, {
+          sort: { createdAt: 1 }
+        });
+        const contents = [
+          older,
+          ...records.map(record => record.doc),
+          draft
+        ];
+        // The last pair, the draft ahead of its newest version, has no
+        // version to credit
+        const pairs = contents.slice(1).map((newer, i) => {
+          const record = records[i];
+          return {
+            older: contents[i],
+            newer,
+            ai: Boolean(record?.ai),
+            aiFields: record?.aiFields,
+            ...(record && {
+              author: {
+                _id: record.authorId ?? null,
+                title: record.author
+              },
+              changedAt: record.updatedAt || record.createdAt
+            })
+          };
+        });
+        const { rows, counts } = await self.getChangeList(req, pairs);
+        diff.attribute(manager.schema, pairs, rows, self.getDiffContext(req, draft));
+        return {
+          rows,
+          counts
+        };
+      },
+      // What `addRestore` and `check` of `lib/diff.js` need to know of `req`
+      // for `doc`, a document as `req` finds it in its mode:
+      // `{ editable, canEdit, relatedId, loadable }`. `collect(relatedId)`
+      // returns the related `_id`s whose loading the restores depend on
+      async getRestoreOptions(req, doc, collect) {
+        const manager = self.getManager(doc.type);
+        const editable = manager.allowedSchema(req, doc, doc._ancestors?.at(-1))
+          .map(field => field.name);
+        const relatedId = getRelatedId(req);
+        const ids = collect(relatedId);
+        const loadable = ids.size
+          ? await self.apos.doc.find(req, { _id: { $in: [ ...ids ] } })
+            .project({ _id: 1 })
+            .relationships(false)
+            .areas(false)
+            .toArray()
+          : [];
+        return {
+          editable: new Set(editable),
+          canEdit,
+          relatedId,
+          loadable: new Set(loadable.map(related => related._id))
+        };
+
+        // A field's own permissions, as `allowedSchema` reads them at the top
+        // level and a widget's at its own
+        function canEdit(field) {
+          const can = ({ action, type }) => self.apos.permission.can(req, action, type);
+          return field.editPermission
+            ? can(field.editPermission)
+            : (!field.viewPermission || can(field.viewPermission));
+        }
+
+      },
       // The change list between contents of one document, as the modal shows
       // it: `{ rows, counts: { added, modified, deleted, ai } }`. `pairs` are
       // `{ older, newer, ai }`, oldest first; one pair compares two contents,
       // several read as one list (see `getConsolidatedRows`). Rows carry their
-      // text, word diff and formatting changes (see `lib/text.js`). `before`
-      // are the rows AI changed before the pairs (see `getAiRowsBefore`).
-      // Checks no permission on the contents, except that fields `req` may not
-      // view (`viewPermission`) are left out; related documents read as `req`
-      // sees them. Empty for no pairs and for a type whose module is gone
+      // text, word diff and formatting changes (see `lib/text.js`), an array
+      // item added or deleted whole its fields as rows of their own
+      // (`fieldRows`). `before` are the rows AI changed before the pairs (see
+      // `getAiRowsBefore`). Checks no permission on the contents, except that
+      // fields `req` may not view (`viewPermission`) are left out; related
+      // documents read as `req` sees them. Empty for no pairs and for a type
+      // whose module is gone
       async getChangeList(req, pairs, { before } = {}) {
         let rows = [];
         const manager = pairs.length && self.getManager(pairs.at(-1).newer.type);
         if (manager) {
           const ctx = self.getDiffContext(req, pairs.at(-1).newer);
           const forbidden = self.getForbiddenFieldNames(req, manager);
-          const visible = self.getConsolidatedRows(req, pairs, { before })
-            .filter(row => !forbidden.has(row.path[0].name));
-          rows = text.addWordDiff(await self.addChangeText(
-            req,
-            text.addFormat(visible, ctx)
-          ), ctx);
+          rows = diff.addItemFields(
+            self.getConsolidatedRows(req, pairs, { before })
+              .filter(row => !forbidden.has(row.path[0].name)),
+            ctx
+          );
+          const all = [ ...rows, ...rows.flatMap(row => row.fieldRows || []) ];
+          text.addWordDiff(await self.addChangeText(req, text.addFormat(all, ctx)), ctx);
+          // A field with nothing to read, an empty one or a widget without
+          // a title, is no row of the item
+          for (const row of rows.filter(row => row.fieldRows)) {
+            row.fieldRows = row.fieldRows
+              .filter(field => field.oldText || field.newText || field.images);
+          }
         }
         return {
           rows,
@@ -1320,6 +1767,90 @@ module.exports = {
         }
         return self.apos.util.clonePermanent(doc);
       },
+      // The rows between two stored states of one document, as a change log
+      // keeps them to check later (see `record` in `lib/diff.js`), `before`
+      // `null` when the document did not exist. A top-level field either
+      // side does not store, such as one added to the schema since, counts
+      // as its value in the empty document (see `getEmptyDoc`), so a save
+      // that stores its empty or default value lists no change
+      async getChangeRowsBetween(req, before, after) {
+        const docReq = getDocReq(req, after);
+        const empty = await self.getEmptyDoc(docReq, after.type);
+        const manager = self.getManager(after.type);
+        return diff.record(manager.schema, {
+          ...empty,
+          ...before
+        }, {
+          ...empty,
+          ...after
+        }, self.getDiffContext(docReq, after));
+      },
+      // Whether a change row is AI's in a save a person made: at or below one
+      // of `fields`, the paths AI wrote (see `isWithinFields` in
+      // `lib/diff.js`). The change log and a version's AI rows both decide by it
+      isWithinFields(row, fields) {
+        return diff.isWithinFields(row, fields);
+      },
+      // The parts of a document a change from `before` to `after`, two of its
+      // stored states, made, each to be written whole by a PATCH of the
+      // document in its locale and mode (see `parts` in `lib/diff.js`):
+      // `[{ key, before, after }]`, values in the form a save takes. `before`
+      // `null` when the document did not exist
+      async getChangeParts(req, before, after) {
+        const docReq = getDocReq(req, after);
+        const empty = await self.getEmptyDoc(docReq, after.type);
+        const manager = self.getManager(after.type);
+        const older = {
+          ...empty,
+          ...before
+        };
+        const newer = {
+          ...empty,
+          ...after
+        };
+        const ctx = self.getDiffContext(docReq, after);
+        const rows = diff.record(manager.schema, older, newer, ctx);
+        return diff.parts(manager.schema, older, newer, rows, ctx, getRelatedId(docReq))
+          .map(part => ({
+            key: part.key,
+            before: part.older,
+            after: part.newer
+          }));
+      },
+      // Whether `doc`, as stored now, holds every value `patches` set, so that
+      // writing them would change nothing; `null` when a patch is not one this
+      // can tell (see `isAsPatched` in `lib/diff.js`). In the locale and mode
+      // of `doc`
+      isAsPatched(req, doc, patches) {
+        const docReq = getDocReq(req, doc);
+        const manager = self.getManager(doc.type);
+        return diff.isAsPatched(
+          manager.schema,
+          doc,
+          patches,
+          self.getDiffContext(docReq, doc),
+          getRelatedId(docReq)
+        );
+      },
+      // Checks rows of `getChangeRowsBetween` against `doc`, the document as
+      // stored now, and makes the patch that puts each back for the user of
+      // `req`, in the locale and mode of `doc` whatever `req` is in:
+      // `{ outcome, reason?, restore? }` per row, `outcome` one of `clean`,
+      // `reverted`, `edited`, `gone` and `unrestorable` (see `check` in
+      // `lib/diff.js`). `doc` `null` when it no longer exists
+      async checkChangeRows(req, doc, rows) {
+        if (!doc || doc.archived) {
+          return rows.map(() => ({ outcome: 'gone' }));
+        }
+        const docReq = getDocReq(req, doc);
+        const manager = self.getManager(doc.type);
+        const ctx = self.getDiffContext(docReq, doc);
+        const options = await self.getRestoreOptions(docReq, doc, relatedId => new Set([
+          ...diff.getRelatedIds(manager.schema, doc, ctx, relatedId),
+          ...diff.getRowRelatedIds(manager.schema, rows, ctx, relatedId)
+        ]));
+        return diff.check(manager.schema, rows, doc, options, ctx);
+      },
       // What the diff engine needs from the rest of Apostrophe. `doc`, the
       // document compared, names it in the log when the engine recovers from
       // a failure: the change is still listed, in less detail
@@ -1345,7 +1876,8 @@ module.exports = {
             lng: self.apos.i18n.getAdminLocale(req)
           }),
           getRichTextStyles: () => self.apos.modules['@apostrophecms/rich-text-widget']
-            .options.defaultOptions.styles || []
+            .options.defaultOptions.styles || [],
+          getAreaWidgets: options => self.apos.area.getWidgets(options)
         };
       },
       // Recompute `changeCount` for every version, one timeline at a time.

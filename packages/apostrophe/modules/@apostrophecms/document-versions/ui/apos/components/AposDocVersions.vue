@@ -5,6 +5,7 @@
     :modal="modal"
     :modal-title="{ key: 'apostrophe:versionPluralLabel' }"
     :graph-key="graphKey"
+    :screen="screen"
     @inactive="modal.active = false"
     @show-modal="modal.showModal = true"
     @esc="close"
@@ -139,7 +140,7 @@
 
 <script setup>
 import {
-  computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch
+  computed, inject, nextTick, onBeforeUnmount, onMounted, provide, ref, watch
 } from 'vue';
 import { useInfiniteScroll } from 'Modules/@apostrophecms/ui/composables/useInfiniteScroll.js';
 import { useAdvisoryLock } from 'Modules/@apostrophecms/ui/composables/useAdvisoryLock.js';
@@ -165,7 +166,17 @@ const props = defineProps({
 
 defineEmits([ 'modal-result', 'safe-close' ]);
 
+const screen = computed(() => ({
+  kind: 'versions',
+  docId: props.doc._id,
+  docType: props.doc.type
+}));
+
 const $t = inject('i18n');
+
+// A version is shown, never edited: every editor below shows its value and
+// mounts nothing that changes it
+provide('aposReadOnly', true);
 
 const modal = ref({
   active: false,
@@ -185,6 +196,7 @@ const versionsAction = apos.modules[props.moduleName].action;
 const {
   docFields,
   widgetChanges,
+  fieldChanges,
   generation,
   show,
   fetchVersion
@@ -225,6 +237,7 @@ const {
 } = useDocVersionMarkers({
   docId,
   widgetChanges,
+  fieldChanges,
   docMeta,
   onReveal: revealChange
 });
@@ -548,9 +561,8 @@ onBeforeUnmount(() => {
   }
 
   &__body {
-    // For now. Later we may have better support for read-only areas
-    // and array fields that allows clicking in to see more information
-    // but carefully blocks editing
+    // The editors honour the read only scope, but what widgets render
+    // themselves, links, embeds and players, would still take a click
     pointer-events: none;
   }
 }

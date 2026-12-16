@@ -37,8 +37,9 @@
 // and receive a `token` as a response, which can then be presented as a
 // bearer token. If set to `false`, only session-based logins are possible.
 //
-// May be set to an object with a `lifetime` property, in milliseconds.
-// The default bearer token lifetime is 2 weeks.
+// May be set to an object with a `lifetime` property, in seconds
+// (e.g. `86400 * 7` for one week). The default bearer token lifetime
+// is 2 weeks.
 //
 // ## Notable properties of apos.modules['@apostrophecms/login']
 //
@@ -141,7 +142,7 @@ module.exports = {
         // Login page
         [self.login()]: async (req, res) => {
           if (req.user) {
-            return res.redirect('/');
+            return res.redirect(self.getReturnTo(req) || '/');
           }
           req.scene = 'apos';
           req.aposLoginPage = true;
@@ -162,33 +163,7 @@ module.exports = {
           if (!req.user) {
             throw self.apos.error('forbidden', req.t('apostrophe:logOutNotLoggedIn'));
           }
-          if (req.token) {
-            await self.bearerTokens.removeOne({
-              userId: req.user._id,
-              _id: req.token
-            });
-          }
-          if (req.session) {
-            const destroySession = () => {
-              return require('util').promisify(function (callback) {
-                // Be thorough, nothing in the session potentially
-                // related to the login should survive logout
-                return req.session.destroy(callback);
-              })();
-            };
-            const cookie = req.session.cookie;
-            await destroySession();
-            // Session cookie expiration isn't automatic with
-            // `req.session.destroy`. Fix that to reduce challenges for those
-            // attempting to implement custom caching strategies at the edge https://github.com/expressjs/session/issues/241
-            const expireCookie = new expressSession.Cookie(cookie);
-            expireCookie.expires = new Date(0);
-            const name = self.apos.modules['@apostrophecms/express'].sessionOptions.name;
-            req.res.header('set-cookie', expireCookie.serialize(name, 'deleted'));
-
-            // TODO: get cookie name from config
-            req.res.cookie(`${self.apos.shortName}.${loggedInCookieName}`, 'false');
-          }
+          return self.logOut(req);
         },
         async whoami(req) {
           return self.getWhoami(req);
@@ -213,6 +188,17 @@ module.exports = {
       post: {
         ...routes.post,
         async login(req) {
+          // This route is exempt from CSRF protection so that bearer token
+          // logins from other origins and first visits without the CSRF
+          // cookie work, but a page on another origin must not be able to
+          // log the browser into a session of its choosing
+          if (
+            self.apos.launder.boolean(req.body.session) &&
+            (self.apos.modules['@apostrophecms/express'].options.csrf !== false) &&
+            self.apos.modules['@apostrophecms/express'].isCrossOriginRequest(req)
+          ) {
+            throw self.apos.error('forbidden', 'CSRF exception');
+          }
           // Don't make verify functions worry about whether this object
           // is present, just the value of their own sub-property
           req.body.requirements = req.body.requirements || {};
@@ -266,8 +252,8 @@ module.exports = {
             throw self.apos.error('invalid', 'You must provide a verify method in your requirement');
           }
 
-          const { cachedAttempts, reached } = await self
-            .checkLoginAttempts(user.username, loginNamespace);
+          const { reached } = await self
+            .countLoginAttempt(user.username, loginNamespace);
 
           if (reached) {
             throw self.apos.error('invalid', req.t('apostrophe:loginMaxAttemptsReached', {
@@ -299,12 +285,6 @@ module.exports = {
 
             return {};
           } catch (err) {
-            await self.addLoginAttempt(
-              user.username,
-              cachedAttempts,
-              loginNamespace
-            );
-
             err.data = err.data || {};
             err.data.requirement = name;
             throw err;
@@ -457,10 +437,19 @@ module.exports = {
         }
 
         return {
-          env: process.env.APOS_ENV_LABEL || self.options.environmentLabel || process.env.NODE_ENV || 'development',
-          name: (process.env.npm_package_name && process.env.npm_package_name.replace(/-/g, ' ')) || 'Apostrophe',
-          version: aposPackage.version || '3',
+          ...self.getProjectHeader(),
+          version: aposPackage.version || '4',
           requirementProps
+        };
+      },
+
+      // The project's name and environment label, as the login page's
+      // header shows them: `{ env, name }`. Other pages a user reaches
+      // while logging in, such as OAuth's approval page, show the same
+      getProjectHeader() {
+        return {
+          env: process.env.APOS_ENV_LABEL || self.options.environmentLabel || process.env.NODE_ENV || 'development',
+          name: (process.env.npm_package_name && process.env.npm_package_name.replace(/-/g, ' ')) || 'Apostrophe'
         };
       },
 
@@ -492,6 +481,35 @@ module.exports = {
         return self.options.loginUrl ? self.options.loginUrl : '/login';
       },
 
+      // Where to send the user after logging in: the login page's
+      // `returnTo` query parameter, when it's a path on this site, or null.
+      // Only site-relative paths are taken, so the login page can't be used
+      // to send people to another site. The path is without the prefix, as
+      // `res.redirect` takes it
+      getReturnTo(req) {
+        const value = req.query && req.query.returnTo;
+        if (
+          (typeof value !== 'string') ||
+          (value.length > 2000) ||
+          !value.startsWith('/') ||
+          // "//host" and "/\host" are other sites to a browser
+          /^\/[/\\]/.test(value) ||
+          // Browsers drop tabs and newlines, and treat \ as /
+          [ ...value ].some(char => (char < ' ') || (char === '\u007f') || (char === '\\'))
+        ) {
+          return null;
+        }
+        const base = 'http://apos.invalid';
+        const url = URL.parse(value, base);
+        if (!url || (url.origin !== base)) {
+          return null;
+        }
+        const path = `${url.pathname}${url.search}${url.hash}`;
+        // Checked again as parsed: dot segments are gone by now, so
+        // "/.//host" has become "//host", another site
+        return /^\/[/\\]/.test(path) ? null : path;
+      },
+
       // The text direction of the login page for this request: the `direction`
       // option when set, otherwise the direction of the request locale.
       // Pages related to login (rendered with `sendPage` while
@@ -508,6 +526,40 @@ module.exports = {
       // Callers must treat the answer as best effort.
       getLoginUrl() {
         return self.options.localLogin ? self.login() : null;
+      },
+
+      // Ends the logged-in user's login: the bearer token the request came
+      // with, or the session, whose cookie is expired. The logout route,
+      // and anything else that must log the user out, such as the OAuth
+      // approval page's "Not you?"
+      async logOut(req) {
+        if (req.token) {
+          await self.bearerTokens.removeOne({
+            userId: req.user._id,
+            _id: req.token
+          });
+        }
+        if (req.session) {
+          const destroySession = () => {
+            return require('util').promisify(function (callback) {
+              // Be thorough, nothing in the session potentially
+              // related to the login should survive logout
+              return req.session.destroy(callback);
+            })();
+          };
+          const cookie = req.session.cookie;
+          await destroySession();
+          // Session cookie expiration isn't automatic with
+          // `req.session.destroy`. Fix that to reduce challenges for those
+          // attempting to implement custom caching strategies at the edge https://github.com/expressjs/session/issues/241
+          const expireCookie = new expressSession.Cookie(cookie);
+          expireCookie.expires = new Date(0);
+          const name = self.apos.modules['@apostrophecms/express'].sessionOptions.name;
+          req.res.header('set-cookie', expireCookie.serialize(name, 'deleted'));
+
+          // TODO: get cookie name from config
+          req.res.cookie(`${self.apos.shortName}.${loggedInCookieName}`, 'false');
+        }
       },
 
       // Set the `serializeUser` method of `passport` to serialize the
@@ -597,14 +649,7 @@ module.exports = {
       // needs. They won't be available with passport.
       async verifyLogin(username, password, attempts = 0, ip, requestId) {
         const req = self.apos.task.getReq();
-        const loginName = self.normalizeLoginName(username);
-        const user = await self.apos.user.find(req, {
-          $or: [
-            { username: loginName },
-            { email: loginName }
-          ],
-          disabled: { $ne: true }
-        }).toObject();
+        const user = await self.findLoginUser(req, username);
 
         if (!user) {
           self.logInfo('incorrect-username', {
@@ -656,6 +701,9 @@ module.exports = {
           action: self.action,
           passwordResetEnabled: self.isPasswordResetEnabled(),
           direction: self.getDirection(req),
+          ...(req.aposLoginPage && self.getReturnTo(req) && {
+            returnTo: self.getReturnTo(req)
+          }),
           ...(req.user
             ? {
               user: {
@@ -871,8 +919,13 @@ module.exports = {
           throw self.apos.error('invalid', req.t('apostrophe:loginPageBothRequired'));
         }
 
-        const { cachedAttempts, reached } = await self.checkLoginAttempts(username);
-        const logAttempts = cachedAttempts ?? 0;
+        // Count attempts per account, whether the username or the email
+        // address is given, or else per name given
+        const attemptsKey = (
+          await self.findLoginUser(self.apos.task.getReq(), username)
+        )?.username ?? username;
+        const { attempts, reached } = await self.countLoginAttempt(attemptsKey);
+        const logAttempts = attempts - 1;
 
         if (reached) {
           throw self.apos.error('invalid', req.t('apostrophe:loginMaxAttemptsReached', {
@@ -880,85 +933,79 @@ module.exports = {
           }));
         }
 
-        try {
-          // Initial login step
-          const {
-            earlyRequirements,
-            onTimeRequirements,
-            lateRequirements
-          } = self.filterRequirements();
-          await self.verifyRequirements(req, earlyRequirements);
-          await self.verifyRequirements(req, onTimeRequirements);
+        // Initial login step
+        const {
+          earlyRequirements,
+          onTimeRequirements,
+          lateRequirements
+        } = self.filterRequirements();
+        await self.verifyRequirements(req, earlyRequirements);
+        await self.verifyRequirements(req, onTimeRequirements);
 
-          // send log information
-          const user = await self.verifyLogin(
+        // send log information
+        const user = await self.verifyLogin(
+          username,
+          password,
+          logAttempts,
+          self.apos.structuredLog.getIp(req),
+          self.apos.structuredLog.getRequestId(req)
+        );
+        if (!user) {
+          // For security reasons we may not tell the user which case applies
+          throw self.apos.error('invalid', req.t('apostrophe:loginPageBadCredentials'));
+        }
+
+        const requirementsToVerify = Object.keys(lateRequirements);
+        if (requirementsToVerify.length) {
+          const token = createId();
+
+          await self.bearerTokens.insertOne({
+            _id: token,
+            userId: user._id,
+            requirementsToVerify,
+            // Default lifetime of 1 hour is generous to permit situations
+            // like installing a TOTP app for the first time
+            expires: new Date(
+              Date.now() + self.options.incompleteLifetime
+            )
+          });
+
+          await self.clearLoginAttempts(user.username);
+
+          return {
+            incompleteToken: token
+          };
+        }
+
+        const session = self.apos.launder.boolean(req.body.session);
+        if (session) {
+          await self.passportLogin(req, user);
+          await self.clearLoginAttempts(user.username);
+          self.logInfo(req, 'complete', {
             username,
-            password,
-            logAttempts,
-            self.apos.structuredLog.getIp(req),
-            self.apos.structuredLog.getRequestId(req)
-          );
-          if (!user) {
-            // For security reasons we may not tell the user which case applies
-            throw self.apos.error('invalid', req.t('apostrophe:loginPageBadCredentials'));
-          }
+            attempts: logAttempts
+          });
+          return {};
+        } else {
+          const token = createId();
+          await self.bearerTokens.insertOne({
+            _id: token,
+            userId: user._id,
+            expires: new Date(
+              Date.now() +
+              self.getBearerTokenLifetime()
+            )
+          });
 
-          const requirementsToVerify = Object.keys(lateRequirements);
-          if (requirementsToVerify.length) {
-            const token = createId();
+          await self.clearLoginAttempts(user.username);
+          self.logInfo(req, 'complete', {
+            username,
+            attempts: logAttempts
+          });
 
-            await self.bearerTokens.insertOne({
-              _id: token,
-              userId: user._id,
-              requirementsToVerify,
-              // Default lifetime of 1 hour is generous to permit situations
-              // like installing a TOTP app for the first time
-              expires: new Date(
-                Date.now() + self.options.incompleteLifetime
-              )
-            });
-
-            await self.clearLoginAttempts(user.username);
-
-            return {
-              incompleteToken: token
-            };
-          }
-
-          const session = self.apos.launder.boolean(req.body.session);
-          if (session) {
-            await self.passportLogin(req, user);
-            await self.clearLoginAttempts(user.username);
-            self.logInfo(req, 'complete', {
-              username,
-              attempts: logAttempts
-            });
-            return {};
-          } else {
-            const token = createId();
-            await self.bearerTokens.insertOne({
-              _id: token,
-              userId: user._id,
-              expires: new Date(
-                Date.now() +
-                self.getBearerTokenLifetime()
-              )
-            });
-
-            await self.clearLoginAttempts(user.username);
-            self.logInfo(req, 'complete', {
-              username,
-              attempts: logAttempts
-            });
-
-            return {
-              token
-            };
-          }
-        } catch (err) {
-          await self.addLoginAttempt(username, cachedAttempts);
-
-          throw err;
+          return {
+            token
+          };
         }
       },
 
@@ -987,30 +1034,65 @@ module.exports = {
         await passportLogin(user);
       },
 
+      // Find the user who may log in with `loginName`, which can be either
+      // the username or the email address (both are unique).
+      async findLoginUser(req, loginName) {
+        loginName = self.normalizeLoginName(loginName);
+        return self.apos.user.find(req, {
+          $or: [
+            { username: loginName },
+            { email: loginName }
+          ],
+          disabled: { $ne: true }
+        }).toObject();
+      },
+
+      // Count one attempt for `username` before it is verified, and report
+      // whether the limit set by the `throttle` option has been reached. The
+      // count is atomic, so that simultaneous attempts cannot all slip under
+      // the limit. Returns `{ attempts, reached }`, where `attempts` includes
+      // this one. Clear the count with `clearLoginAttempts` on success.
+      async countLoginAttempt(username, namespace = loginAttemptsNamespace) {
+        const {
+          allowedAttempts,
+          perMinutes,
+          lockoutMinutes
+        } = self.options.throttle;
+        const attempts = await self.apos.cache.incr(
+          namespace,
+          username,
+          perMinutes * 60
+        );
+        if (attempts <= allowedAttempts) {
+          return { attempts };
+        }
+        // When this is the first time we exceed the limit
+        // we set the lifetime only once with lockoutMinutes
+        if (attempts === allowedAttempts + 1) {
+          await self.apos.cache.set(namespace,
+            username,
+            attempts,
+            lockoutMinutes * 60
+          );
+        }
+        return {
+          attempts,
+          reached: true
+        };
+      },
+
+      // `attempts` is ignored and accepted only for backwards compatibility.
+      // See also `countLoginAttempt`, which also checks the limit.
       async addLoginAttempt(
         username,
         attempts,
         namespace = loginAttemptsNamespace
       ) {
-        if (typeof attempts !== 'number') {
-          await self.apos.cache.set(namespace,
-            username,
-            1,
-            self.options.throttle.perMinutes * 60
-          );
-        } else {
-          await self.apos.cache.cacheCollection.updateOne(
-            {
-              namespace,
-              key: username
-            },
-            {
-              $inc: {
-                value: 1
-              }
-            }
-          );
-        }
+        await self.apos.cache.incr(
+          namespace,
+          username,
+          self.options.throttle.perMinutes * 60
+        );
       },
 
       async checkLoginAttempts(username, namespace = loginAttemptsNamespace) {

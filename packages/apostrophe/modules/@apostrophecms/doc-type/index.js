@@ -613,29 +613,29 @@ module.exports = {
       decorateChange(doc, change) {
         change.text = doc.title;
       },
-      // Return a new schema containing only fields for which the
-      // current user has the permission specified by the `editPermission`
-      // property of the schema field, or there is no
-      // `editPermission`|`viewPermission` property for the field.
+      // Return a new schema containing only the fields the current user may
+      // edit or view. A field with an `editPermission` is editable only with
+      // that permission, otherwise a field with a `viewPermission` is
+      // editable with that permission. A field the user may view but not
+      // edit is included as a `readOnly` copy, so it is displayed but never
+      // written.
       allowedSchema(req) {
         let disabled;
         let type;
-        const schema = _.filter(self.schema, function (field) {
-          const canEdit = () => self.apos.permission.can(
-            req,
-            field.editPermission.action,
-            field.editPermission.type
-          );
-          const canView = () => self.apos.permission.can(
-            req,
-            field.viewPermission.action,
-            field.viewPermission.type
-          );
-          return (!field.editPermission && !field.viewPermission) ||
-            (field.editPermission && canEdit()) ||
-            (field.viewPermission && canView()) ||
-            false;
-        });
+        const can = ({ action, type }) => self.apos.permission.can(req, action, type);
+        const schema = [];
+        for (const field of self.schema) {
+          const canView = !field.viewPermission || can(field.viewPermission);
+          const canEdit = field.editPermission ? can(field.editPermission) : canView;
+          if (canEdit) {
+            schema.push(field);
+          } else if (field.viewPermission && canView) {
+            schema.push({
+              ...field,
+              readOnly: true
+            });
+          }
+        }
         const typeIndex = _.findIndex(schema, { name: 'type' });
         if (typeIndex !== -1) {
           // This option exists so that the
@@ -657,6 +657,11 @@ module.exports = {
           }
         }
         return schema;
+      },
+      // The schema AI tools read and write this type through. All fields by
+      // default; override to keep fields away from AI. Treat it as read-only
+      getAiSchema(req) {
+        return self.schema;
       },
       composeSchema() {
         self.schema = self.apos.schema.compose({
@@ -803,6 +808,9 @@ module.exports = {
       // in `input`. This overrides `presentFieldsOnly` as long as the fields
       // in question exist in the doc being copied. Also, the _id of the copied
       // doc is copied to the `copyOfId` property of doc.
+      //
+      // If `options.drops` is an array, what conversion leaves out of `input`
+      // is recorded in it (see the schema module's `convert`).
 
       async convert(req, input, doc, options = {
         presentFieldsOnly: false,
@@ -832,7 +840,8 @@ module.exports = {
           };
         }
         const convertOptions = {
-          fetchRelationships: options.fetchRelationships !== false
+          fetchRelationships: options.fetchRelationships !== false,
+          drops: options.drops
         };
         await self.apos.schema.convert(req, schema, input, doc, convertOptions);
 
@@ -1155,8 +1164,13 @@ module.exports = {
                     parentNotLocalized: true
                   });
                 } else {
+                  // The peer is a draft, so look in draft mode whatever mode
+                  // the request was made in
                   const originalTarget = await actionModule
-                    .findForEditing(req, self.apos.page.getIdCriteria(lastTargetId))
+                    .findForEditing(
+                      req.clone({ mode: 'draft' }),
+                      self.apos.page.getIdCriteria(lastTargetId)
+                    )
                     .permission('view')
                     .archived(null)
                     .areas(false)
@@ -1218,6 +1232,9 @@ module.exports = {
         } else {
           if (!options.update) {
             throw self.apos.error('conflict');
+          }
+          if (self.apos.page.isPage(existing)) {
+            self.apos.page.checkTypeChangePermission(toReq, existing, self);
           }
           const update = {
             ...existing,
@@ -1747,6 +1764,35 @@ module.exports = {
         );
       },
 
+      // Returns a copy of the laundered `sort` object without any keys that
+      // refer to fields the current user may not view according to their
+      // `viewPermission`, so that sorting cannot be used to learn the relative
+      // values of those fields. Returns `undefined` if no keys remain, so that
+      // the default sort applies. Non-object sorts (e.g. `'search'`) are
+      // returned unchanged. The type-agnostic managers find docs of every
+      // type, so for them the fields of every doc type are considered.
+      sortAllowedByViewPermission(req, sort) {
+        if (!sort || (typeof sort !== 'object')) {
+          return sort;
+        }
+        const managers = [
+          '@apostrophecms/any-doc-type',
+          '@apostrophecms/any-page-type'
+        ].includes(self.__meta.name)
+          ? Object.values(self.apos.doc.managers)
+          : [ self ];
+        const result = {};
+        for (const [ key, value ] of Object.entries(sort)) {
+          const name = key.replace(/Sortified$/, '');
+          if (managers.every(
+            manager => manager.choicesFieldAllowedByViewPermission(req, name)
+          )) {
+            result[key] = value;
+          }
+        }
+        return Object.keys(result).length ? result : undefined;
+      },
+
       composeFilters() {
         // TODO: keep in sync with page/index.js composeFilters
         self.filters = Object.entries(self.filters)
@@ -2052,21 +2098,22 @@ module.exports = {
             const add = [];
             const remove = [];
 
+            // MongoDB allows `_id: 0` in an inclusion projection, so it does
+            // not make the projection an exclusion projection
+            const entries = Object.entries(projection);
+            const isInclusion = entries.some(([ key, value ]) => value) &&
+              !entries.some(([ key, value ]) => !value && (key !== '_id'));
+
             // Add fundamentals by default to allow Apostrophe's core
             // operations to find what they expect (determining document type,
             // distinguishing documents from widgets)
-            const hasExclusion = Object.values(projection).some(value => !value);
-            if (!_.isEmpty(projection) && !hasExclusion) {
+            if (isInclusion) {
               add.push('type');
               add.push('metaType');
             }
 
             // Add relationships storage fields in projection
-            if (
-              Array.isArray(relationships) &&
-              Object.keys(projection).length &&
-              !Object.values(projection).some((val) => !val)
-            ) {
+            if (Array.isArray(relationships) && isInclusion) {
               // Didn't find any other way, should work
               const type = query.get('type');
               const manager = self.apos.doc.getManager(type);
@@ -3388,10 +3435,11 @@ module.exports = {
         // this is `req.query`), skipping all builders without a `launder`
         // method. Never trust a browser.
         //
-        // If `options.publicApiProjection` is set, builders that filter on
-        // schema fields excluded by that projection are skipped, and sort
-        // keys excluded by it are dropped, so that they cannot be used to
-        // learn the values of hidden fields.
+        // Builders that filter on schema fields the current user may not
+        // view (`viewPermission`) are skipped, and sort keys on such fields
+        // are dropped. If `options.publicApiProjection` is set, the same is
+        // done for fields excluded by that projection. This way they cannot
+        // be used to learn the values of hidden fields.
 
         applyBuildersSafely(params, { publicApiProjection } = {}) {
           for (let [ name, value ] of Object.entries(params)) {
@@ -3404,9 +3452,15 @@ module.exports = {
             if (!self.choicesFieldAllowedByProjection(name, publicApiProjection)) {
               continue;
             }
+            if (!self.choicesFieldAllowedByViewPermission(query.req, name)) {
+              continue;
+            }
             value = query.builders[name].launder(value);
-            if ((name === 'sort') && publicApiProjection) {
-              value = self.sortAllowedByProjection(value, publicApiProjection);
+            if (name === 'sort') {
+              if (publicApiProjection) {
+                value = self.sortAllowedByProjection(value, publicApiProjection);
+              }
+              value = self.sortAllowedByViewPermission(query.req, value);
             }
             query[name](value);
           }

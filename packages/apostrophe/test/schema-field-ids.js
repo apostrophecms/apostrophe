@@ -89,6 +89,7 @@ describe('Schema - field ids', function() {
   this.timeout(t.timeout);
 
   let apos;
+  let adminJar;
 
   after(async function() {
     return t.destroy(apos);
@@ -125,6 +126,9 @@ describe('Schema - field ids', function() {
         }
       }
     });
+    // The choices route is only available to logged in users
+    await t.createAdmin(apos, { username: 'choices-admin' });
+    adminJar = await t.loginAs(apos, 'choices-admin');
   });
 
   function fieldOf(schema, name) {
@@ -293,7 +297,7 @@ describe('Schema - field ids', function() {
       const topping = fieldOf(apos.modules.article.schema, 'topping');
       const res = await apos.http.get(
         `/api/v1/@apostrophecms/schema/choices?fieldId=${encodeURIComponent(topping._id)}&docId=some-doc-id`,
-        {}
+        { jar: adminJar }
       );
       assert.deepEqual(res.choices, [
         {
@@ -307,7 +311,7 @@ describe('Schema - field ids', function() {
       const topping = fieldOf(apos.modules.dessert.schema, 'topping');
       const res = await apos.http.get(
         `/api/v1/@apostrophecms/schema/choices?fieldId=${encodeURIComponent(topping._id)}&docId=some-doc-id`,
-        {}
+        { jar: adminJar }
       );
       assert.deepEqual(res.choices, [
         {

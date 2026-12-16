@@ -14,7 +14,11 @@ module.exports = self => {
       },
       'stylesheet/locale/:locale/:mode': async function(req) {
         const { locale, mode } = req.params;
-        if (!locale || !self.apos.i18n.isValidLocale(locale)) {
+        if (
+          !locale ||
+          !self.apos.i18n.isValidLocale(locale) ||
+          self.apos.i18n.isHiddenLocale(req, locale)
+        ) {
           throw self.apos.error('invalid');
         }
         const validModes = [ 'published', 'draft' ];
@@ -45,8 +49,6 @@ module.exports = self => {
         if (self.hasBackgroundFields) {
           self.apos.attachment.all([ piece ], { annotate: true });
         }
-
-        req.res.setHeader('Content-Type', 'text/css');
 
         return self.getStylesheet(piece);
       }

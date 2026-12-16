@@ -37,6 +37,14 @@ const { SemanticAttributes } = require('@opentelemetry/semantic-conventions');
 const voidElements = require('void-elements');
 const safeJsonForScript = require('../../../lib/safe-json-script');
 
+// Guidance for AI, on type modules and schema fields, is for the model
+// only: body data never carries it to the browser
+const AI_GUIDANCE_KEYS = [ 'aiWhen', 'aiHow', 'aiHowAssistant', 'aiHowMcp' ];
+
+function withoutAiGuidance(key, value) {
+  return AI_GUIDANCE_KEYS.includes(key) ? undefined : value;
+}
+
 module.exports = {
   options: { alias: 'template' },
   customTags(self) {
@@ -289,9 +297,9 @@ module.exports = {
           return 'null';
         }
         data = JSON.stringify(data);
-        // , null, '  ');
-        data = data.replace(/<!--/g, '<\\!--');
-        data = data.replace(/<\/script>/gi, '<\\/script>');
+        // Escaping every `<` neutralizes `<!--` and all spellings of
+        // the script end tag (e.g. `</script >`) while keeping valid JSON
+        data = data.replace(/</g, '\\u003c');
         // unicode line separator and paragraph separator break JavaScript
         // parsing
         data = data.replace(/\u2028/g, '\\u2028');
@@ -603,7 +611,13 @@ module.exports = {
         // the text. All lower case to match jinja2's naming.
 
         env.addFilter('striptags', function (data) {
-          return data.replace(/(<([^>]+)>)/ig, '');
+          // A tag is "<", at least one character other than ">", then ">".
+          // Matching an unclosed "<" through to the end of the string keeps
+          // this linear; it is then left in place
+          return data.replace(
+            /<([^>]*)(>|$)/g,
+            (match, inner, end) => ((inner && end) ? '' : match)
+          );
         });
 
         // Convert newlines to <br /> tags.
@@ -732,7 +746,9 @@ module.exports = {
           const aposBodyData = await self.getBodyData(req);
           span.setAttribute(telemetry.Attributes.SCENE, aposBodyData.scene);
 
-          self.addBodyDataAttribute(req, { apos: JSON.stringify(aposBodyData) });
+          self.addBodyDataAttribute(req, {
+            apos: JSON.stringify(aposBodyData, withoutAiGuidance)
+          });
 
           // Always the last call; signifies we're done initializing the
           // page as far as the core is concerned; a lovely time for other
@@ -827,17 +843,22 @@ module.exports = {
 
         function unrefreshed(url) {
           // Including aposRefresh=1 in data.url leads to busted pages in
-          // navigation links, so strip that out. However this is invoked on
-          // every page load so do it as quickly as we can to avoid the
-          // overhead of a full parse and rebuild
-          if (!url.includes('aposRefresh=1')) {
+          // navigation links, so strip that out, and aposSeeChanges=1, which
+          // only the See Changes mode of the versions module may ask for.
+          // However this is invoked on every page load so do it as quickly as
+          // we can to avoid the overhead of a full parse and rebuild
+          return without(without(url, 'aposRefresh=1'), 'aposSeeChanges=1');
+        }
+
+        function without(url, parameter) {
+          if (!url.includes(parameter)) {
             return url;
-          } else if (url.endsWith('?aposRefresh=1')) {
-            return url.replace('?aposRefresh=1', '');
-          } else if (url.includes('?aposRefresh=1')) {
-            return url.replace('?aposRefresh=1&', '?');
+          } else if (url.endsWith(`?${parameter}`)) {
+            return url.replace(`?${parameter}`, '');
+          } else if (url.includes(`?${parameter}`)) {
+            return url.replace(`?${parameter}&`, '?');
           } else {
-            return url.replace('&aposRefresh=1', '');
+            return url.replace(`&${parameter}`, '');
           }
         }
       },
@@ -1296,13 +1317,24 @@ module.exports = {
 
       async annotateDataForExternalFront(req, template, data, moduleName) {
         const docs = self.getDocsForExternalFront(req, template, data, moduleName);
+        // The docs overlap: `page` contains its own `_ancestors` and
+        // `_children`, which are also in the list, and below the home page
+        // `home` is the very same object as `_ancestors[0]`. Share one record
+        // of what was annotated so each object is annotated only once. (On
+        // the home page itself, `home` is a separate fetch with different
+        // builders, so it is a different object and is annotated on its own.)
+        const seen = self.newExternalFrontAnnotationState();
         for (const doc of docs) {
           await self.annotateDocForExternalFront(doc, {
             scene: req.scene,
-            req
+            req,
+            seen
           });
         }
-        data.aposBodyData = await self.getBodyData(req);
+        // A copy, since schemas in it are the live ones
+        data.aposBodyData = JSON.parse(
+          JSON.stringify(await self.getBodyData(req), withoutAiGuidance)
+        );
         // Already contains module name too
         data.template = template;
         // For simple cases (not piece pages and the like)
@@ -1352,8 +1384,23 @@ module.exports = {
         ].filter(doc => !!doc);
       },
 
-      async annotateDocForExternalFront(doc, { scene, req } = {}) {
-        const handled = new WeakSet();
+      // Records which objects have been annotated already, so that
+      // `annotateDocForExternalFront` can be called on several overlapping
+      // docs without annotating any object twice
+      newExternalFrontAnnotationState() {
+        return {
+          editable: new WeakSet(),
+          areas: new WeakSet(),
+          wysiwyg: new WeakSet()
+        };
+      },
+
+      // Pass the same `seen` (see `newExternalFrontAnnotationState`) when
+      // annotating docs that may share objects, to annotate each just once
+      async annotateDocForExternalFront(doc, {
+        scene, req, seen = self.newExternalFrontAnnotationState()
+      } = {}) {
+        const handled = seen.editable;
         const missingAreas = [];
         self.apos.doc.walk(doc, (o, k, v) => {
           if (o._edit === true && !handled.has(o)) {
@@ -1363,6 +1410,10 @@ module.exports = {
             }
           }
           if (v && v.metaType === 'area') {
+            if (seen.areas.has(v)) {
+              return;
+            }
+            seen.areas.add(v);
             // A missing manager here is expected (e.g. an area reached on a
             // container without a manager) and handled below, so suppress the
             // low-level per-call log and rely on the once-per-process warning.
@@ -1392,10 +1443,13 @@ module.exports = {
           const area = await self.apos.area.addMissingArea(o, field.name);
           area._edit = true;
           area._docId = o._docId ?? (o.metaType === 'doc' ? o._id : null);
+          seen.areas.add(area);
           self.annotateAreaForExternalFront(field, area, { scene });
         }
         if (req) {
-          await self.annotateWysiwygFieldsForExternalFront(req, doc);
+          await self.annotateWysiwygFieldsForExternalFront(req, doc, {
+            handled: seen.wysiwyg
+          });
         }
       },
 
@@ -1404,8 +1458,11 @@ module.exports = {
       // Used for whole docs, and by the `render-widget` route for a widget
       // that was just added or edited, which would otherwise come back with
       // nothing to edit in place until the page is refreshed.
-      async annotateWysiwygFieldsForExternalFront(req, root) {
-        const handled = new WeakSet();
+      //
+      // `handled` records the objects already done, for sharing across calls.
+      async annotateWysiwygFieldsForExternalFront(req, root, {
+        handled = new WeakSet()
+      } = {}) {
         const wysiwygFields = [];
         self.apos.doc.walk(root, (o) => {
           if (!handled.has(o)) {

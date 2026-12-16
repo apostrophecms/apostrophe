@@ -76,6 +76,8 @@
   "recaptchaConfigError": "Il sistema di verifica reCAPTCHA potrebbe essere inattivo o configurato in modo errato. Riprova o notificherai il proprietario del sito.",
   "recaptchaEnable": "Abilita reCAPTCHA sul modulo (prevenzione spam)",
   "recaptchaEnableHelp": "Per utilizzare reCAPTCHA, un ID sito e una chiave segreta devono essere configurati nel codice del sito web o nelle impostazioni globali del sito.",
+  "recaptchaMinScore": "Punteggio reCAPTCHA minimo",
+  "recaptchaMinScoreHelp": "Da 0 (molto probabilmente un bot) a 1 (molto probabilmente una persona). Gli invii con un punteggio inferiore vengono rifiutati. 0,5 è il valore iniziale consigliato da Google; la console di amministrazione di reCAPTCHA mostra i punteggi del tuo sito.",
   "recaptchaSecret": "Chiave segreta reCAPTCHA",
   "recaptchaSecretHelp": "Inserisci la chiave segreta da un account reCAPTCHA",
   "recaptchaSite": "Chiave del sito reCAPTCHA",

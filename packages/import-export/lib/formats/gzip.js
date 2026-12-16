@@ -80,6 +80,13 @@ module.exports = {
           throw new Error('Invalid attachment metadata in import archive: _id, name and extension must be strings');
         }
 
+        // An attachment's files are stored as `<_id>-<name>`, and names
+        // contain hyphens. Attachment ids never do, so an id containing one
+        // could only serve to land on the files of another attachment.
+        if (!/^[A-Za-z0-9_]+$/.test(attachment._id)) {
+          throw new Error(`Invalid attachment id in import archive: ${attachment._id}`);
+        }
+
         const filename = `${attachment._id}-${attachment.name}.${attachment.extension}`;
         const filePath = path.join(attachmentFilesPath, filename);
 

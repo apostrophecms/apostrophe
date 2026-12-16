@@ -276,6 +276,8 @@ allowedAttributes: {
 
 With `multiple: true`, several allowed values may appear in the same attribute, separated by spaces. Otherwise the attribute must exactly match one and only one of the allowed values.
 
+These rules can also be listed under `*` to apply them to every tag. If a tag and `*` both have a rule for the same attribute, a value allowed by either rule is kept.
+
 #### "What if I want to maintain the original case for SVG elements and attributes?"
 
 If you're incorporating SVG elements like `linearGradient` into your content and notice that they're not rendering as expected due to case sensitivity issues, it's essential to prevent `sanitize-html` from converting element and attribute names to lowercase. This situation often arises when SVGs fail to display correctly because their case-sensitive tags, such as `linearGradient` and attributes like `viewBox`, are inadvertently lowercased.
@@ -810,6 +812,8 @@ nestingLimit: 6
 
 This will prevent the user from nesting tags more than 6 levels deep. Tags deeper than that are stripped out exactly as if they were disallowed. Note that this means text is preserved in the usual ways where appropriate.
 
+Independently of `nestingLimit`, sanitize-html stops parsing when more than 1000 elements are open at once in the input, to keep the time spent on crafted markup proportional to its length. The rest of the input is discarded and the elements still open are closed.
+
 ### Routing warnings to your own logger
 
 sanitize-html writes its own diagnostics - the vulnerable tag notice above, and the style parsing notice in the browser - to the console. If your application has a logging pipeline of its own, pass any console-shaped object as the `logger` option and they are delivered to it instead:
@@ -823,6 +827,43 @@ sanitizeHtml(dirty, {
 Any of the four methods that your object does not provide falls back to the console, and without the option at all the console is still the destination, exactly as before.
 
 This matters for applications that write structured logs: a raw `console.warn` bypasses their filtering and formatting, and puts unparseable text on a stream that is expected to be one JSON object per line.
+
+### Custom escaping
+
+The optional `escapeHtml(text, isAttribute)` function replaces the built-in
+escaping implementation. It receives a string and a boolean indicating whether
+that string is being written inside a quoted attribute value. Return the escaped
+string. A non-function option or a non-string return value throws a `TypeError`;
+errors thrown by your function propagate to the caller.
+
+This is trusted configuration code. Your function takes full responsibility for
+escaping text, attribute values, and serialized disallowed tags. Its return value
+is written directly, without further escaping. Incorrect escaping can introduce
+XSS vulnerabilities. Keep the default for normal HTML sanitization; use this
+option only when you can supply and verify the escaping rules for your target
+format. The callback receives the parser's output, so consider your
+`parser.decodeEntities` setting when handling existing entity references.
+
+For example, a custom escaper can leave `>` literal while still
+escaping ampersands, less-than signs, and attribute quotation marks:
+
+```js
+const clean = sanitizeHtml('<p title="a &gt; b">a &gt; b</p>', {
+  allowedAttributes: { p: [ 'title' ] },
+  escapeHtml(text, isAttribute) {
+    let escaped = text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    if (isAttribute) {
+      escaped = escaped.replace(/"/g, '&quot;');
+    }
+    return escaped;
+  }
+});
+// <p title="a > b">a > b</p>
+```
+
+This example uses the default `parser.decodeEntities: true`. Text passed to
+`textFilter` has already gone through your escaper. Without `escapeHtml`, the
+existing built-in escaping behavior is unchanged.
 
 ### Advanced filtering
 
