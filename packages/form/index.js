@@ -14,6 +14,8 @@ module.exports = {
     quickCreate: true,
     seoFields: false,
     openGraph: false,
+    // Lowest reCAPTCHA v3 score accepted, from 0.0 (bot) to 1.0 (human)
+    recaptchaMinScore: 0.5,
     i18n: {
       ns: 'aposForm',
       browser: true
@@ -419,21 +421,34 @@ module.exports = {
             return;
           }
 
-          // Email validation (Regex reference: https://stackoverflow.com/questions/46155/how-to-validate-an-email-address-in-javascript)
-          const re = /^(([^<>()[\]\\.,;:\s@"]+(\.[^<>()[\]\\.,;:\s@"]+)*)|(".+"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$/;
+          // Email validation (Regex reference: https://stackoverflow.com/questions/46155/how-to-validate-an-email-address-in-javascript).
+          // A quoted local part may not contain quotes or backslashes, so the
+          // address can't be read as a list of several recipients
+          const re = /^(([^<>()[\]\\.,;:\s@"]+(\.[^<>()[\]\\.,;:\s@"]+)*)|("[^"\\\r\n]+"))@((\[[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}])|(([a-zA-Z\-0-9]+\.)+[a-zA-Z]{2,}))$/;
 
           if (
             data[form.emailConfirmationField] &&
             (typeof data[form.emailConfirmationField] !== 'string' ||
               !re.test(data[form.emailConfirmationField]))
           ) {
-            await self.apos.notify(req, 'aposForm:errorEmailConfirm', {
-              type: 'warning',
-              icon: 'alert-circle-icon',
-              interpolate: {
-                field: form.emailConfirmationField
-              }
-            });
+            if (req.user) {
+              await self.apos.notify(req, 'aposForm:errorEmailConfirm', {
+                type: 'warning',
+                icon: 'alert-circle-icon',
+                interpolate: {
+                  field: form.emailConfirmationField
+                }
+              });
+            } else {
+              self.logWarn(
+                req,
+                'confirmation-email-invalid',
+                req.t('aposForm:errorEmailConfirm', {
+                  field: form.emailConfirmationField
+                }),
+                { formId: form._id }
+              );
+            }
             return null;
           }
 

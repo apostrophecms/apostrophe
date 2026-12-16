@@ -81,14 +81,21 @@
 // unset is marked as modified as a whole. `@apostrophecms/rich-text-widget`
 // sets it: the text that changed is marked inside its `content`.
 //
+// ### `versionsStandalone`
+//
+// Defaults to true: a widget of this type stands alone in a document
+// version. Set it to `false` for a type whose widgets their parent lays out
+// together, where one of them shown or changed alone would overlap the
+// others. A deleted one is then not shown in place in the version: the
+// widget holding it is marked as modified instead, or, when there is none,
+// its top-level field. And one added, deleted or changed whole cannot be
+// restored on its own. `@apostrophecms/layout-column-widget` sets it to
+// `false`.
+//
 // ### `versionsRenderDeleted`
 //
-// Defaults to true: a widget of this type deleted in a document version is
-// shown in place in that version, marked as deleted. Set it to `false` for
-// a type whose widgets place themselves in their parent's layout, where a
-// deleted one shown in place would overlap the others. The widget holding
-// it is then marked as modified instead, or, when there is none, its
-// top-level field. `@apostrophecms/layout-column-widget` sets it to `false`.
+// Deprecated, the older name of `versionsStandalone`: `false` does the
+// same.
 //
 // ### `titleField`
 //
@@ -139,7 +146,9 @@
 // you to crop or resize the image.
 //
 // See the `widgetOperations` configuration of the image widget module
-// for an example use of widget operations with "standard" placement.
+// for an example use of widget operations with "standard" placement. A
+// module can add an operation to every widget type with
+// `apos.area.addWidgetOperation`.
 //
 // Widget operations can be restricted to users with a given permission,
 // and can be made to appear only when certain conditions are met,
@@ -178,11 +187,30 @@
 // - `rawEvents`: An array of raw DOM events to listen for and emit to the parent
 // component. In effect only if no type and an action is specified. See layout
 // widget for an example. This option works only for breadcrumb operations.
+// - `multiple`: If true, the operation is also offered when several widgets
+// are selected, as long as every one of them has it and passes its `if`.
+// Selected widgets are always siblings in one area. Not supported for
+// breadcrumb-only placement or the `menu` type.
+//
+// How an operation is invoked:
+// - With `modal`, for one widget, the modal receives `widget`, `widgetSchema`
+// and `widgetOptions`, and a truthy result replaces the widget unless
+// `ignoreResult` is set. With `multiple: true` it also receives `widgets`,
+// an array of `{ widget, widgetSchema, widgetOptions }`, so the same modal
+// can handle one widget or several. For a multiple selection it receives
+// only `widgets`, in document order, and a result (unless `ignoreResult`)
+// must be an array of widgets, each replacing the selected widget with the
+// same `_id`, as one undo step.
+// - With `action`, for one widget, the action is emitted on `apos.bus` with
+// `{ name, widgetId, index }`, plus `widgetIds: [ widgetId ]` when
+// `multiple` is true. For a multiple selection it is emitted once with
+// `{ name, widgetIds }`, in document order. `name` is the operation's, so
+// operations may share one action.
 
 const _ = require('lodash');
 
 module.exports = {
-  cascades: [ 'fields', 'styles', 'widgetOperations' ],
+  cascades: [ 'fields', 'shadowFields', 'styles', 'widgetOperations' ],
   options: {
     neverLoadSelf: true,
     initialModal: true,
@@ -261,6 +289,7 @@ module.exports = {
           icon: 'arrow-up-icon',
           tooltip: 'apostrophe:nudgeUp',
           nativeAction: 'up',
+          multiple: true,
           disabledIfProps: {
             first: true
           }
@@ -270,6 +299,7 @@ module.exports = {
           icon: 'arrow-down-icon',
           tooltip: 'apostrophe:nudgeDown',
           nativeAction: 'down',
+          multiple: true,
           disabledIfProps: {
             last: true
           }
@@ -292,12 +322,14 @@ module.exports = {
           label: 'apostrophe:remove',
           icon: 'trash-can-outline-icon',
           tooltip: 'apostrophe:delete',
-          nativeAction: 'remove'
+          nativeAction: 'remove',
+          multiple: true
         },
         cut: {
           label: 'apostrophe:cut',
           icon: 'content-cut-icon',
           nativeAction: 'cut',
+          multiple: true,
           secondaryLevel: true
 
         },
@@ -305,6 +337,7 @@ module.exports = {
           label: 'apostrophe:copy',
           icon: 'content-copy-icon',
           nativeAction: 'copy',
+          multiple: true,
           secondaryLevel: true
 
         },
@@ -312,6 +345,7 @@ module.exports = {
           label: 'apostrophe:duplicate',
           icon: 'content-duplicate-icon',
           nativeAction: 'clone',
+          multiple: true,
           disabledIfProps: {
             maxReached: true
           },
@@ -403,6 +437,21 @@ module.exports = {
             throw new Error('Widget type ' + self.name + ': the field name ' + field.name + ' is forbidden');
           }
         });
+        // The data the widget keeps outside its schema, described as fields
+        // for those who read widgets (see `getAiSchema`), each marked
+        // `_shadow`. Information only: nothing converts, sanitizes or saves
+        // through it, and data it doesn't describe stays the widget's own
+        self.shadowSchema = self.apos.schema.fieldsToArray(
+          `Module ${self.__meta.name} (shadowFields)`,
+          self.shadowFields
+        );
+        for (const field of self.shadowSchema) {
+          if (forbiddenFields.includes(field.name) ||
+            self.schema.some(({ name }) => name === field.name)) {
+            throw new Error(`Widget type ${self.name}: the shadow field name ${field.name} is forbidden or already a field`);
+          }
+          field._shadow = true;
+        }
       },
 
       composeWidgetOperations() {
@@ -609,6 +658,14 @@ module.exports = {
       // `options` will receive the widget-level options passed in
       // this area, including any `defaultOptions` for the widget type.
       //
+      // `drops` and `dropPath` record what conversion drops, as `convert`
+      // describes, `dropPath` being the dot path of the widget.
+      //
+      // `existing` is the widget as stored, if it is. Its fields are the
+      // starting point, so that a field the input can't set, read only or
+      // beyond this user's permissions, keeps its stored value. The input
+      // still decides every field it can set.
+      //
       // Returns a new, sanitized widget object.
       //
       // Intentionally does not accept `ancestors`, widgets must be independent
@@ -616,8 +673,22 @@ module.exports = {
       // between documents as long as they accept that widget type, so they
       // automatically establish a new context for `following`.
 
-      async sanitize(req, input, options, { fetchRelationships = true } = {}) {
-        const convertOptions = { fetchRelationships };
+      async sanitize(
+        req,
+        input,
+        options,
+        {
+          fetchRelationships = true,
+          drops,
+          dropPath,
+          existing
+        } = {}
+      ) {
+        const convertOptions = {
+          fetchRelationships,
+          drops,
+          dropPath
+        };
         if (!input || typeof input !== 'object') {
           // Do not crash
           input = {};
@@ -630,6 +701,13 @@ module.exports = {
         output.type = self.name;
         output.aposPlaceholder = self.apos.launder.boolean(input.aposPlaceholder);
         if (!output.aposPlaceholder) {
+          if (existing) {
+            for (const field of self.schema) {
+              if (_.has(existing, field.name)) {
+                output[field.name] = existing[field.name];
+              }
+            }
+          }
           const schema = self.allowedSchema(req);
           await self.apos.schema.convert(req, schema, input, output, convertOptions);
         }
@@ -658,6 +736,14 @@ module.exports = {
             (field.viewPermission && canView()) ||
             false;
         });
+      },
+
+      // The schema AI tools read and write this widget type through: its
+      // shadow fields (`_shadow: true`), then its fields. Extend it and
+      // filter `_super(req)` to keep fields away from AI. Treat it as
+      // read-only
+      getAiSchema(req) {
+        return [ ...self.shadowSchema, ...self.schema ];
       },
 
       addSearchTexts(widget, texts) {
@@ -747,6 +833,16 @@ module.exports = {
             `widgetOperation "${name}" of type "menu" requires a modal property.`
           );
         }
+        if (operation.multiple !== undefined && typeof operation.multiple !== 'boolean') {
+          throw self.apos.error('invalid',
+            `widgetOperation "${name}" multiple property must be a boolean if specified.`
+          );
+        }
+        if (operation.multiple && (operation.placement === 'breadcrumb' || operation.type === 'menu')) {
+          throw self.apos.error('invalid',
+            `widgetOperation "${name}" cannot be multiple with breadcrumb placement or the menu type.`
+          );
+        }
 
         if (operation.placement === 'breadcrumb') {
           return;
@@ -789,8 +885,12 @@ module.exports = {
         }
       },
 
+      // The type's own operations, then those added to every widget type
+      // (`apos.area.addWidgetOperation`) that the type doesn't override
       getAllowedWidgetOperations(req) {
-        return self.widgetOperations.filter(({ permission }) => {
+        const shared = self.apos.area.widgetOperations
+          .filter(({ name }) => !self.widgetOperations.some(own => own.name === name));
+        return [ ...self.widgetOperations, ...shared ].filter(({ permission }) => {
           if (permission?.action && permission?.type) {
             return self.apos.permission.can(req, permission.action, permission.type);
           }

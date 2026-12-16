@@ -9,6 +9,8 @@ import {
 const DRAG_THRESHOLD = 5; // pixels
 const RESIZE_THRESHOLD = 5; // pixels
 const VALID_EDGES = [ 'n', 's', 'e', 'w', 'se', 'sw', 'ne', 'nw' ];
+// Between a window and one stacked above every modal that it moves aside for
+const WINDOW_GAP = 30; // pixels
 
 // Edge configuration for resize calculations
 // Each edge defines multipliers for how deltaX and deltaY affect
@@ -70,11 +72,18 @@ const EDGE_DELTAS = {
  * body class while dragging. Supports an optional corner resize handle with
  * developer-set min/max width and height. Use startResizing(e, edge) with
  * edge 'n'|'s'|'e'|'w'|'se'|'sw'|'ne'|'nw' for top, right, bottom, left handles.
+ * With `storageKey`, the position is stored after a drag, and the size too
+ * once the window has been resized. The page is blurred while dragging unless
+ * `blurPage` is false. A window placed under one stacked above every modal,
+ * such as the assistant's panel, moves beside it, unless `avoidWindowsOnTop`
+ * is false, as it is for those windows themselves.
  *
  * @param {{
  *   size: import('vue').Ref<{ width: number; height: number }>
  *   | { width: number; height: number };
  *   storageKey?: string;
+ *   blurPage?: boolean | import('vue').Ref<boolean>;
+ *   avoidWindowsOnTop?: boolean | import('vue').Ref<boolean>;
  *   getDefaultPosition?: () => { left: number; top: number };
  *   minWidth?: number;
  *   maxWidth?: number;
@@ -95,12 +104,15 @@ const EDGE_DELTAS = {
  *   resetPosition: () => void;
  *   constrainPosition: () => void;
  *   constrainSize: () => void;
+ *   widen: (width: number) => void;
  *   cleanup: () => void;
  * }}
  */
 export function useDraggableWindow({
   size,
   storageKey = null,
+  blurPage = true,
+  avoidWindowsOnTop = true,
   getDefaultPosition = null,
   minWidth = null,
   maxWidth = null,
@@ -116,6 +128,7 @@ export function useDraggableWindow({
   const dragClassApplied = ref(false);
   const resizeClassApplied = ref(false);
   const bodyDragClass = 'apos-window-is-dragging';
+  const bodyPageVisibleClass = 'apos-window-is-dragging--page-visible';
   const bodyResizeClass = 'apos-window-is-resizing';
   const offset = {
     x: 0,
@@ -152,8 +165,9 @@ export function useDraggableWindow({
     const containerSize = axis === 'x' ? window.innerWidth : window.innerHeight;
     const elSize = axis === 'x' ? s.width : s.height;
 
+    // A window larger than the viewport keeps its top left corner in view
     if (value + elSize > containerSize) {
-      return containerSize - elSize;
+      return Math.max(containerSize - elSize, 0);
     }
     return value;
   }
@@ -192,6 +206,9 @@ export function useDraggableWindow({
         DRAG_THRESHOLD
       )) {
         document.body.classList.add(bodyDragClass);
+        if (!unref(blurPage)) {
+          document.body.classList.add(bodyPageVisibleClass);
+        }
         dragClassApplied.value = true;
       }
     }
@@ -227,20 +244,29 @@ export function useDraggableWindow({
     window.removeEventListener('mousemove', drag);
     window.removeEventListener('mouseup', stopDragging);
     dragging.value = false;
-    document.body.classList.remove(bodyDragClass);
+    document.body.classList.remove(bodyDragClass, bodyPageVisibleClass);
     dragClassApplied.value = false;
     document.getSelection().removeAllRanges();
   }
 
   function stopDragging() {
     cleanupDragging();
+    store(position.value);
+  }
 
-    if (storageKey) {
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(position.value));
-      } catch (err) {
-        // Ignore storage errors (e.g. private mode)
-      }
+  // Merges into what is stored, so a drag keeps a stored size
+  function store(values) {
+    if (!storageKey) {
+      return;
+    }
+    try {
+      const stored = JSON.parse(localStorage.getItem(storageKey) || '{}');
+      localStorage.setItem(storageKey, JSON.stringify({
+        ...stored,
+        ...values
+      }));
+    } catch (err) {
+      // Ignore storage errors (e.g. private mode)
     }
   }
 
@@ -420,6 +446,10 @@ export function useDraggableWindow({
 
   function stopResizing() {
     cleanupResizing();
+    store({
+      ...position.value,
+      ...unref(size)
+    });
   }
 
   function setPosition() {
@@ -427,12 +457,22 @@ export function useDraggableWindow({
       try {
         const stored = localStorage.getItem(storageKey);
         if (stored) {
-          const { left, top } = JSON.parse(stored);
+          const {
+            left, top, width, height
+          } = JSON.parse(stored);
+          if (isRef(size) && typeof width === 'number' && typeof height === 'number') {
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            size.value = {
+              width: clampDimension(Math.min(width, vw), minWidth, maxWidth),
+              height: clampDimension(Math.min(height, vh), minHeight, maxHeight)
+            };
+          }
           if (typeof left === 'number' && typeof top === 'number') {
-            position.value = {
+            position.value = clearOfWindowsOnTop({
               left: getAxisPos('x', left),
               top: getAxisPos('y', top)
-            };
+            });
             return;
           }
         }
@@ -454,11 +494,67 @@ export function useDraggableWindow({
     }
     if (getDefaultPosition) {
       const { left, top } = getDefaultPosition();
-      position.value = {
+      position.value = clearOfWindowsOnTop({
         left: getAxisPos('x', left),
         top: getAxisPos('y', top)
-      };
+      });
     }
+  }
+
+  // A window placed under one stacked above every modal, such as the
+  // assistant's panel, can't be seen. Where it is, beside that window or
+  // below it, it goes where most of it shows, the nearest such spot first:
+  // all of it where there is room, else as much as there is room for.
+  function clearOfWindowsOnTop(placed) {
+    const s = unref(size);
+    if (!s || !unref(avoidWindowsOnTop)) {
+      return placed;
+    }
+    const covering = [
+      ...document.querySelectorAll(
+        '[data-apos-modal][data-apos-stacking="top"] [data-apos-modal-inner]'
+      )
+    ]
+      .map(el => el.getBoundingClientRect())
+      .filter(rect => rect.width && rect.height);
+    if (!covering.length) {
+      return placed;
+    }
+    const overlap = (a1, a2, b1, b2) => Math.max(0, Math.min(a2, b2) - Math.max(a1, b1));
+    // Windows on top hardly ever overlap one another: what each hides adds up
+    const shown = ({ left, top }) => {
+      const right = Math.min(left + s.width, window.innerWidth);
+      const bottom = Math.min(top + s.height, window.innerHeight);
+      const hidden = covering.reduce((sum, rect) => sum +
+        overlap(left, right, rect.left, rect.right) *
+        overlap(top, bottom, rect.top, rect.bottom), 0);
+      return (right - left) * (bottom - top) - hidden;
+    };
+    const distance = ({ left, top }) => Math.abs(left - placed.left) +
+      Math.abs(top - placed.top);
+    const spots = [
+      placed,
+      ...covering.flatMap(rect => [
+        {
+          left: rect.left - WINDOW_GAP - s.width,
+          top: placed.top
+        },
+        {
+          left: rect.right + WINDOW_GAP,
+          top: placed.top
+        },
+        {
+          left: placed.left,
+          top: rect.bottom + WINDOW_GAP
+        }
+      ]).map(({ left, top }) => ({
+        left: getAxisPos('x', left),
+        top: getAxisPos('y', top)
+      }))
+    ];
+    const [ best ] = spots.sort((a, b) => (shown(b) - shown(a)) ||
+      (distance(a) - distance(b)));
+    return best;
   }
 
   function constrainPosition() {
@@ -495,6 +591,29 @@ export function useDraggableWindow({
         height
       };
     }
+  }
+
+  // Grows the window to `width` when it is narrower, within its maximum and
+  // the viewport, its right edge kept where it is as far as the viewport
+  // allows. Not stored: the size the user chose comes back next time
+  function widen(width) {
+    if (!isRef(size)) {
+      return;
+    }
+    const s = unref(size);
+    const target = Math.min(clampDimension(width, minWidth, maxWidth), window.innerWidth);
+    if (!s || (s.width >= target)) {
+      return;
+    }
+    const right = position.value.left + s.width;
+    size.value = {
+      ...s,
+      width: target
+    };
+    position.value = {
+      ...position.value,
+      left: getAxisPos('x', right - target)
+    };
   }
 
   const style = computed(() => {
@@ -541,6 +660,7 @@ export function useDraggableWindow({
     resetPosition,
     constrainPosition,
     constrainSize,
+    widen,
     cleanup
   };
 }

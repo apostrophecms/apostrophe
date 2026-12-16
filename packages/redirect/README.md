@@ -105,6 +105,20 @@ When this option is enabled:
 
 ⚠️ **This option does not support "mixing" case-sensitive and case-insensitive redirects.** Enabling it lowercases all existing "Old URL" values, and this migration is **not reversible**. If you later disable `caseInsensitive`, your pre-existing redirects will only match lowercase request URLs, since their stored "Old URL" values remain lowercase. If this matters to you, you would need to manually recreate the affected redirects with their original mixed-case "Old URL" values.
 
+### `editRole` and `publishRole`
+*Default to `admin`*
+
+Only admins can create and publish redirects by default. A redirect can send any URL on the site elsewhere, including the login page and the password reset links emailed to users, so it is admin-level power. To let editors manage redirects, lower both options:
+
+```javascript
+'@apostrophecms/redirect': {
+  options: {
+    editRole: 'editor',
+    publishRole: 'editor'
+  }
+}
+```
+
 ## Usage
 
 While logged in as an admin, click the "Redirects" button. A list of redirects appears, initially empty. Add as many redirects as you like. The "from" URL must begin with a `/`. The "to" URL may be anything and need not be on your site. The "description" field is for your own convenience.

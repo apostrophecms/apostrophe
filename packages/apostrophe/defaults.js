@@ -25,6 +25,7 @@ module.exports = {
     '@apostrophecms/admin-bar': {},
     '@apostrophecms/notification': {},
     '@apostrophecms/login': {},
+    '@apostrophecms/oauth': {},
     '@apostrophecms/doc': {},
     '@apostrophecms/job': {},
     '@apostrophecms/ai': {},
@@ -32,6 +33,8 @@ module.exports = {
     '@apostrophecms/ai-adapter-openai': {},
     '@apostrophecms/ai-adapter-openai-compatible': {},
     '@apostrophecms/ai-adapter-google': {},
+    // Composes the vendor adapters above, so it registers after them
+    '@apostrophecms/ai-adapter-bedrock': {},
     '@apostrophecms/modal': {},
     '@apostrophecms/oembed': {},
     '@apostrophecms/pager': {},
@@ -69,6 +72,11 @@ module.exports = {
     '@apostrophecms/recently-edited': {},
     '@apostrophecms/command-menu': {},
     '@apostrophecms/translation': {},
-    '@apostrophecms/document-versions': {}
+    '@apostrophecms/document-versions': {},
+    '@apostrophecms/harness': {},
+    '@apostrophecms/assistant': {},
+    // Builds on @apostrophecms/ai, document-versions and the harness
+    '@apostrophecms/ai-localize': {},
+    '@apostrophecms/mcp': {}
   }
 };

@@ -1,4 +1,5 @@
 const { strict: assert } = require('node:assert');
+const { mock } = require('node:test');
 const t = require('../test-lib/test.js');
 
 const testDbProtocol = process.env.APOS_TEST_DB_PROTOCOL || 'mongodb';
@@ -433,14 +434,40 @@ describe('Job module', function() {
       );
     });
 
-    it('getOne: a job without userId keeps the legacy access rule', async function() {
+    it('getOne: a job without userId is visible to admins only', async function() {
       const job = await jobModule.start({});
+      const route = `${jobModule.action}/${job._id}`;
 
-      const fetched = await apos.http.get(`${jobModule.action}/${job._id}`, {
-        jar: editorJar
-      });
-
+      const fetched = await apos.http.get(route, { jar });
       assert.equal(fetched._id, job._id);
+
+      await assert.rejects(
+        apos.http.get(route, { jar: editorJar }),
+        { status: 404 }
+      );
+    });
+
+    it('cancel route: a job without userId can be canceled by admins only', async function() {
+      const job = await jobModule.start({});
+      const route = `${jobModule.action}/${job._id}/cancel`;
+
+      await assert.rejects(
+        apos.http.post(route, {
+          jar: editorJar,
+          body: {}
+        }),
+        { status: 404 }
+      );
+      const untouched = await jobModule.db.findOne({ _id: job._id });
+      assert.equal(untouched.cancelRequested, false);
+
+      await apos.http.post(route, {
+        jar,
+        body: {}
+      });
+      const found = await jobModule.db.findOne({ _id: job._id });
+
+      assert.equal(found.cancelRequested, true);
     });
 
     it('cancel route: the owner can request cancellation, others cannot', async function() {
@@ -588,6 +615,43 @@ describe('Job module', function() {
       }
     });
 
+    it('run: results the database refuses end the job as failed, without them', async function() {
+      const req = apos.task.getReq();
+      const { updateOne } = jobModule.db;
+      // As a document past the database's size limit is refused
+      jobModule.db.updateOne = function(criteria, update, ...rest) {
+        if (update.$set?.results !== undefined) {
+          return Promise.reject(new Error('document too large'));
+        }
+        return updateOne.call(this, criteria, update, ...rest);
+      };
+
+      try {
+        const { jobId } = await jobModule.run(req, async function(req, reporting) {
+          reporting.setResults({ huge: true });
+        });
+        const job = await waitForEnded(jobId);
+
+        const actual = {
+          status: job.status,
+          results: job.results ?? null,
+          error: job.error
+        };
+        const expected = {
+          status: 'failed',
+          results: null,
+          error: {
+            name: 'error',
+            message: 'The job\'s results could not be stored: document too large'
+          }
+        };
+
+        assert.deepEqual(actual, expected);
+      } finally {
+        jobModule.db.updateOne = updateOne;
+      }
+    });
+
     it('run: notifications: false skips the legacy messages wiring', async function() {
       const req = apos.task.getReq({
         body: {
@@ -611,6 +675,466 @@ describe('Job module', function() {
         .toArray();
 
       assert.equal(notifications.length, 0);
+    });
+  });
+
+  describe('notification messages from the request body', function() {
+    it('an object-valued progress message cannot choose the recipient or event', async function() {
+      // CSRF cookie
+      await apos.http.get('/', { jar: editorJar });
+      const { jobId } = await apos.http.post('/api/v1/article/publish', {
+        jar: editorJar,
+        body: {
+          _ids: [],
+          type: 'article',
+          messages: {
+            progress: {
+              userId: admin._id,
+              bus: true,
+              message: 'Injected progress',
+              event: {
+                name: 'revert-published-to-previous',
+                data: {
+                  action: '@apostrophecms/page',
+                  _id: 'any'
+                }
+              }
+            },
+            completed: {
+              userId: admin._id,
+              message: 'Injected completed',
+              event: {
+                name: 'injected-event'
+              }
+            }
+          }
+        }
+      });
+      await waitForEnded(jobId);
+      await delay(500);
+
+      const toAdmin = await apos.notification.db
+        .find({ userId: admin._id })
+        .toArray();
+      const withEvents = await apos.notification.db
+        .find({ event: { $ne: null } })
+        .toArray();
+
+      assert.deepEqual({
+        toAdmin,
+        withEvents
+      }, {
+        toAdmin: [],
+        withEvents: []
+      });
+    });
+
+    it('non-string icon and resultsEventName are ignored', async function() {
+      const req = apos.task.getReq({
+        body: {
+          messages: {
+            progress: 'Icon check...',
+            completed: 'Icon check done.',
+            icon: { injected: true },
+            resultsEventName: { name: 'injected-event' }
+          }
+        }
+      });
+
+      const { jobId } = await jobModule.run(req, async function(_req, reporting) {
+        reporting.setTotal(1);
+        reporting.success();
+        reporting.setResults({ ok: true });
+      });
+      await waitForEnded(jobId);
+      const notifications = await waitForNotifications({
+        'context._id': jobId,
+        message: 'Icon check done.'
+      });
+
+      assert.deepEqual(notifications.map(({ icon, event }) => ({
+        icon,
+        event
+      })), [
+        {
+          icon: 'database-export-icon',
+          event: null
+        }
+      ]);
+    });
+
+    it('string messages and resultsEventName still work', async function() {
+      const req = apos.task.getReq({
+        body: {
+          messages: {
+            progress: 'String check...',
+            completed: 'String check done.',
+            icon: 'check-icon',
+            resultsEventName: 'string-check-results'
+          }
+        }
+      });
+
+      const { jobId } = await jobModule.run(req, async function(_req, reporting) {
+        reporting.setTotal(1);
+        reporting.success();
+        reporting.setResults({ ok: true });
+      });
+      await waitForEnded(jobId);
+      const notifications = await waitForNotifications({
+        'context._id': jobId,
+        message: 'String check done.'
+      });
+
+      assert.deepEqual(notifications.map(({ icon, event }) => ({
+        icon,
+        event
+      })), [
+        {
+          icon: 'check-icon',
+          event: {
+            name: 'string-check-results',
+            data: { ok: true }
+          }
+        }
+      ]);
+    });
+  });
+
+  describe('jobs started from a request record the initiating user', function() {
+    it('runBatch: a batch started by one user is not readable by another', async function() {
+      // CSRF cookie
+      await apos.http.get('/', { jar: editorJar });
+      const { jobId } = await apos.http.post('/api/v1/article/publish', {
+        jar: editorJar,
+        body: {
+          _ids: [],
+          type: 'article'
+        }
+      });
+      await waitForEnded(jobId);
+      const route = `${jobModule.action}/${jobId}`;
+
+      const own = await apos.http.get(route, { jar: editorJar });
+      assert.equal(own._id, jobId);
+      await assert.rejects(
+        apos.http.get(route, { jar }),
+        { status: 404 }
+      );
+    });
+
+    it('run: a job started by one user is not readable by another', async function() {
+      const req = apos.task.getReq({ user: admin });
+      const { jobId } = await jobModule.run(req, async function(_req, reporting) {
+        reporting.setTotal(1);
+        reporting.success();
+        reporting.setResults({ url: '/uploads/exports/secret.tar.gz' });
+      });
+      await waitForEnded(jobId);
+      const route = `${jobModule.action}/${jobId}`;
+
+      const own = await apos.http.get(route, { jar });
+      assert.equal(own.results.url, '/uploads/exports/secret.tar.gz');
+      await assert.rejects(
+        apos.http.get(route, { jar: editorJar }),
+        { status: 404 }
+      );
+    });
+
+    it('run: an explicit userId option still wins', async function() {
+      const req = apos.task.getReq({ user: admin });
+      const editor = await apos.user.find(apos.task.getReq(), {
+        username: 'editor'
+      }).toObject();
+      const { jobId } = await jobModule.run(req, async function(_req, reporting) {
+        reporting.setTotal(1);
+        reporting.success();
+      }, {
+        userId: editor._id
+      });
+      const job = await waitForEnded(jobId);
+
+      assert.equal(job.userId, editor._id);
+    });
+
+    it('run: a job started without a user id stays ownerless', async function() {
+      const req = apos.task.getReq();
+      const { jobId } = await jobModule.run(req, async function(_req, reporting) {
+        reporting.setTotal(1);
+        reporting.success();
+      });
+      const job = await waitForEnded(jobId);
+
+      assert.equal(job.userId, undefined);
+      const fetched = await apos.http.get(`${jobModule.action}/${jobId}`, {
+        jar
+      });
+      assert.equal(fetched._id, jobId);
+    });
+  });
+
+  describe('heartbeat and abandonment', function() {
+    const longAgo = () => new Date(Date.now() - 3600 * 1000);
+
+    afterEach(function() {
+      mock.timers.reset();
+    });
+
+    it('start: a heartbeat job is stamped at start and beats every heartbeatInterval', async function() {
+      mock.timers.enable({ apis: [ 'setInterval' ] });
+      const job = await jobModule.start({ heartbeat: true });
+      const started = await jobModule.db.findOne({ _id: job._id });
+      await jobModule.db.updateOne({ _id: job._id }, {
+        $set: { heartbeatAt: longAgo() }
+      });
+
+      mock.timers.tick(jobModule.options.heartbeatInterval - 1);
+      await delay(100);
+      const before = await jobModule.db.findOne({ _id: job._id });
+      mock.timers.tick(1);
+      const beaten = await waitForBeat(job._id);
+
+      const actual = {
+        stamped: started.heartbeatAt.getTime() === started.startedAt.getTime(),
+        interval: jobModule.options.heartbeatInterval,
+        beforeInterval: before.heartbeatAt.getTime() < Date.now() - 60000,
+        afterInterval: beaten.heartbeatAt.getTime() > Date.now() - 60000
+      };
+      const expected = {
+        stamped: true,
+        interval: 10000,
+        beforeInterval: true,
+        afterInterval: true
+      };
+
+      assert.deepEqual(actual, expected);
+      await jobModule.end(job, true);
+    });
+
+    it('end: the beat stops', async function() {
+      mock.timers.enable({ apis: [ 'setInterval' ] });
+      const job = await jobModule.start({ heartbeat: true });
+      await jobModule.end(job, true);
+      // Reopened by hand, so only a live timer could stamp it
+      await jobModule.db.updateOne({ _id: job._id }, {
+        $set: {
+          ended: false,
+          heartbeatAt: longAgo()
+        }
+      });
+
+      mock.timers.tick(jobModule.options.heartbeatInterval * 3);
+      await delay(100);
+      const found = await jobModule.db.findOne({ _id: job._id });
+
+      assert(found.heartbeatAt.getTime() < Date.now() - 60000);
+    });
+
+    it('the beat stops itself once the record is ended or gone without end', async function() {
+      mock.timers.enable({ apis: [ 'setInterval' ] });
+      const endedJob = await jobModule.start({ heartbeat: true });
+      const goneJob = await jobModule.start({ heartbeat: true });
+      // What another process or the record's expiry does; `end` is never
+      // called here
+      await jobModule.db.updateOne({ _id: endedJob._id }, {
+        $set: { ended: true }
+      });
+      await jobModule.db.deleteMany({ _id: goneJob._id });
+
+      mock.timers.tick(jobModule.options.heartbeatInterval);
+      const deadline = Date.now() + 10000;
+      while (jobModule.heartbeats.has(endedJob.heartbeat) ||
+        jobModule.heartbeats.has(goneJob.heartbeat)) {
+        if (Date.now() > deadline) {
+          throw new Error('Timed out waiting for the beats to stop');
+        }
+        await delay(25);
+      }
+      await jobModule.db.updateOne({ _id: endedJob._id }, {
+        $set: {
+          ended: false,
+          heartbeatAt: longAgo()
+        }
+      });
+      mock.timers.tick(jobModule.options.heartbeatInterval * 3);
+      await delay(100);
+      const found = await jobModule.db.findOne({ _id: endedJob._id });
+
+      assert(found.heartbeatAt.getTime() < Date.now() - 60000);
+    });
+
+    it('the beat stops itself once beats have failed for longer than abandonAfter', async function() {
+      mock.timers.enable({
+        apis: [ 'setInterval', 'Date' ],
+        now: Date.now()
+      });
+      const job = await jobModule.start({ heartbeat: true });
+      const realUpdateOne = jobModule.db.updateOne;
+      const realError = apos.util.error;
+      let failing = true;
+      let settled = 0;
+      jobModule.db.updateOne = function(filter, update, ...rest) {
+        if (!update.$set?.heartbeatAt) {
+          return realUpdateOne.call(this, filter, update, ...rest);
+        }
+        const written = failing
+          ? Promise.reject(new Error('database unreachable'))
+          : realUpdateOne.call(this, filter, update, ...rest);
+        return written.finally(() => {
+          settled++;
+        });
+      };
+      apos.util.error = () => {};
+      // A beat is over once its write settles, however slow the database.
+      // `Date` is mocked: the wait is bounded by polls, not by a deadline
+      const beatOnce = async () => {
+        const before = settled;
+        mock.timers.tick(jobModule.options.heartbeatInterval);
+        for (let i = 0; i < 400; i++) {
+          if (settled > before) {
+            return;
+          }
+          await delay(5);
+        }
+      };
+
+      try {
+        // Five failures, one success, then six failures: never longer
+        // than abandonAfter since the last success
+        for (let i = 0; i < 5; i++) {
+          await beatOnce();
+        }
+        failing = false;
+        await beatOnce();
+        failing = true;
+        for (let i = 0; i < 6; i++) {
+          await beatOnce();
+        }
+        const afterSix = jobModule.heartbeats.has(job.heartbeat);
+        await beatOnce();
+        const afterSeven = jobModule.heartbeats.has(job.heartbeat);
+
+        assert.deepEqual({
+          afterSix,
+          afterSeven
+        }, {
+          afterSix: true,
+          afterSeven: false
+        });
+      } finally {
+        jobModule.db.updateOne = realUpdateOne;
+        apos.util.error = realError;
+        await jobModule.end(job, true);
+      }
+    });
+
+    it('isAbandoned: a running heartbeat job is abandoned after abandonAfter without a beat', async function() {
+      const job = await jobModule.start({ heartbeat: true });
+      const at = async (ms) => {
+        await jobModule.db.updateOne({ _id: job._id }, {
+          $set: { heartbeatAt: new Date(Date.now() - ms) }
+        });
+        return jobModule.isAbandoned(await jobModule.db.findOne({ _id: job._id }));
+      };
+
+      const actual = {
+        abandonAfter: jobModule.options.abandonAfter,
+        fresh: await at(0),
+        justInside: await at(55000),
+        justPast: await at(65000)
+      };
+      await jobModule.end(job, true);
+      actual.ended = jobModule.isAbandoned(await jobModule.db.findOne({ _id: job._id }));
+      const expected = {
+        abandonAfter: 60000,
+        fresh: false,
+        justInside: false,
+        justPast: true,
+        ended: false
+      };
+
+      assert.deepEqual(actual, expected);
+    });
+
+    it('getOne: an abandoned job reads as abandoned, a beating one as running', async function() {
+      const beating = await jobModule.start({
+        userId: admin._id,
+        heartbeat: true
+      });
+      const gone = await jobModule.start({
+        userId: admin._id,
+        heartbeat: true
+      });
+      await jobModule.db.updateOne({ _id: gone._id }, {
+        $set: { heartbeatAt: longAgo() }
+      });
+
+      const read = async (job) => (await apos.http.get(
+        `/api/v1/@apostrophecms/job/${job._id}`,
+        { jar }
+      )).status;
+      const actual = {
+        beating: await read(beating),
+        gone: await read(gone),
+        stored: (await jobModule.db.findOne({ _id: gone._id })).status
+      };
+      const expected = {
+        beating: 'running',
+        gone: 'abandoned',
+        stored: 'running'
+      };
+
+      assert.deepEqual(actual, expected);
+      await jobModule.end(beating, true);
+      await jobModule.end(gone, true);
+    });
+
+    it('run: isCanceling reports true once the job reads as abandoned', async function() {
+      const req = apos.task.getReq();
+      const observed = [];
+
+      const { jobId } = await jobModule.run(req, async function(_req, reporting, info) {
+        observed.push(await reporting.isCanceling());
+        await jobModule.db.updateOne({ _id: info.jobId }, {
+          $set: { heartbeatAt: longAgo() }
+        });
+        observed.push(await reporting.isCanceling());
+      }, {
+        notifications: false,
+        heartbeat: true
+      });
+      await waitForEnded(jobId);
+
+      assert.deepEqual(observed, [ false, true ]);
+    });
+
+    it('a standard job has no heartbeat and never reads as abandoned', async function() {
+      const req = apos.task.getReq();
+      const observed = [];
+
+      const { jobId } = await jobModule.run(req, async function(_req, reporting, info) {
+        // Long started: a heartbeat job this old without a beat would
+        // be abandoned
+        await jobModule.db.updateOne({ _id: info.jobId }, {
+          $set: {
+            when: longAgo(),
+            startedAt: longAgo()
+          }
+        });
+        const found = await jobModule.db.findOne({ _id: info.jobId });
+        observed.push(found.heartbeatAt, jobModule.isAbandoned(found));
+        observed.push(await reporting.isCanceling());
+        observed.push((await apos.http.get(
+          `/api/v1/@apostrophecms/job/${info.jobId}`,
+          { jar }
+        )).status);
+      }, {
+        notifications: false
+      });
+      const job = await waitForEnded(jobId);
+
+      assert.deepEqual(observed, [ undefined, false, false, 'running' ]);
+      assert.equal(job.status, 'completed');
     });
   });
 
@@ -686,6 +1210,21 @@ describe('Job module', function() {
     }
 
     return notifications;
+  }
+
+  async function waitForBeat(jobId, deadline = Date.now() + 10000) {
+    const job = await jobModule.db.findOne({ _id: jobId });
+
+    if (job.heartbeatAt.getTime() < Date.now() - 60000) {
+      if (Date.now() > deadline) {
+        throw new Error(`Timed out waiting for job ${jobId} to beat`);
+      }
+      await delay(50);
+
+      return waitForBeat(jobId, deadline);
+    }
+
+    return job;
   }
 
   async function waitForEnded(jobId, deadline = Date.now() + 10000) {

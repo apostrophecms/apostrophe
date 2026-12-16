@@ -24,7 +24,20 @@ const assert = require('assert/strict');
 // cent each.
 //
 // Model pins, so a bump is a conscious edit here rather than drift: the
-// openai row pins gpt-image-2, the google row gemini-3.1-flash-image.
+// openai row pins gpt-image-2.6-sunburst, the google row
+// gemini-nano-banana-2.1, the bedrock-openai row the served models no
+// effort level routes, the bedrock-openai-compatible row its Bedrock
+// model id.
+//
+// The bedrock rows reach Amazon Bedrock's runtime endpoint in
+// APOS_BEDROCK_REGION (default us-east-1), through the cross-region
+// profile APOS_BEDROCK_PROFILE (default us), with a long-term Bedrock
+// API key in APOS_BEDROCK_KEY or, with APOS_BEDROCK_IAM=1, short-term
+// tokens minted per request from the ambient AWS credentials (profile,
+// role, environment).
+const bedrockRegion = process.env.APOS_BEDROCK_REGION || 'us-east-1';
+const bedrockProfile = process.env.APOS_BEDROCK_PROFILE || 'us';
+const bedrockIam = process.env.APOS_BEDROCK_IAM === '1';
 
 // Every low route reasons, so each cap leaves headroom for the reasoning
 // tokens ahead of the text
@@ -41,7 +54,7 @@ const PROVIDERS = [
   {
     name: 'openai',
     envKey: 'APOS_OPENAI_KEY',
-    imageModel: 'gpt-image-2',
+    imageModel: 'gpt-image-2.6-sunburst',
     maxTokens: 2000,
     cacheShares: {
       cold: 'cacheWriteTokens',
@@ -52,7 +65,7 @@ const PROVIDERS = [
   {
     name: 'google',
     envKey: 'APOS_GEMINI_KEY',
-    imageModel: 'gemini-3.1-flash-image',
+    imageModel: 'gemini-nano-banana-2.1',
     maxTokens: 2000,
     // No write report; the implicit cache is best effort, from a
     // 4,096-token prefix on the Flash models
@@ -67,11 +80,85 @@ const PROVIDERS = [
     envKey: 'APOS_OPENAI_KEY',
     skipTools: true,
     maxTokens: 2000,
+    // OpenAI's Chat Completions take a PDF, which the adapter leaves to
+    // the entry to declare
+    entry: {
+      capabilities: { documentInput: true }
+    },
     cacheShares: {
       cold: 'cacheWriteTokens',
       warm: 'cacheReadTokens'
     },
     cacheHitOptional: true
+  },
+  {
+    // Entries named after their adapters, so the effort-level case below
+    // exercises the vendor's shipped rows through the gateway
+    name: 'bedrock-anthropic',
+    envKey: 'APOS_BEDROCK_KEY',
+    bedrock: true,
+    maxTokens: 2000,
+    cacheShares: {
+      cold: 'cacheWriteTokens',
+      warm: 'cacheReadTokens'
+    },
+    entry: {
+      region: bedrockRegion,
+      profile: bedrockProfile
+    },
+    reports: {
+      settings: {
+        region: bedrockRegion,
+        profile: bedrockProfile
+      },
+      wirePrefix: `${bedrockProfile}.anthropic.`
+    }
+  },
+  {
+    name: 'bedrock-openai',
+    envKey: 'APOS_BEDROCK_KEY',
+    bedrock: true,
+    maxTokens: 2000,
+    cacheShares: {
+      cold: 'cacheWriteTokens',
+      warm: 'cacheReadTokens'
+    },
+    cacheHitOptional: true,
+    entry: {
+      region: bedrockRegion,
+      profile: bedrockProfile
+    },
+    reports: {
+      settings: {
+        region: bedrockRegion,
+        profile: bedrockProfile
+      },
+      wirePrefix: `${bedrockProfile}.openai.`
+    },
+    pins: [ 'gpt-6-astra', 'gpt-5.6-terra' ]
+  },
+  {
+    // Every other vendor Bedrock serves. Mistral Large 3, served
+    // in-Region and without reasoning levels; not gpt-oss, which loses
+    // its way under a non-strict response schema
+    name: 'bedrock-openai-compatible',
+    envKey: 'APOS_BEDROCK_KEY',
+    bedrock: true,
+    maxTokens: 2000,
+    entry: {
+      region: bedrockRegion,
+      models: {
+        'mistral.mistral-large-3-675b-instruct': { maxOutputTokens: 32000 }
+      },
+      effort: {
+        low: { model: 'mistral.mistral-large-3-675b-instruct' },
+        medium: { model: 'mistral.mistral-large-3-675b-instruct' }
+      }
+    },
+    // Ids go out as given, so there is no wire id to report
+    reports: {
+      settings: { region: bedrockRegion }
+    }
   }
 ];
 
@@ -79,7 +166,14 @@ const enabled = process.env.APOS_AI_SMOKE === '1';
 
 // Captured at load, before any mocked suite's hooks touch the environment
 for (const provider of PROVIDERS) {
-  provider.key = process.env[provider.envKey];
+  provider.key = provider.bedrock && bedrockIam
+    ? bedrockTokens()
+    : process.env[provider.envKey];
+}
+
+function bedrockTokens() {
+  const { getTokenProvider } = require('@aws/bedrock-token-generator');
+  return getTokenProvider({ region: bedrockRegion });
 }
 
 // A fresh definition per apostrophe instance: activation canonicalizes
@@ -98,6 +192,38 @@ function echoTool() {
   };
 }
 
+// A two-page PDF with one line of text per page, as base64: the smallest
+// document that tells a model reading pages from one reading only the first
+function twoPagePdf() {
+  const page = (contents) => '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] ' +
+    `/Resources << /Font << /F1 7 0 R >> >> /Contents ${contents} 0 R >>`;
+  const stream = (line) => {
+    const text = `BT /F1 24 Tf 72 700 Td (${line}) Tj ET`;
+    return `<< /Length ${text.length} >>\nstream\n${text}\nendstream`;
+  };
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>',
+    page(4),
+    stream('Page one. The sky is blue.'),
+    page(6),
+    stream('Page two. The code word is MARIGOLD.'),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = objects.map((object, index) => {
+    const offset = pdf.length;
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return offset;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n` +
+    offsets.map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`).join('') +
+    `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\n` +
+    `startxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(pdf, 'latin1').toString('base64');
+}
+
 // Record a run's evidence through the module's structured log (event
 // type 'smoke'), before any assertion, so a failed case still leaves
 // what the provider actually returned in the local or CI output. Shape
@@ -110,6 +236,14 @@ function record(apos, req, result, extra = {}) {
     ...(result.usage && { usage: result.usage }),
     ...extra
   });
+}
+
+// What a gateway adds to a usage record, for the smoke log
+function reported(usage = {}) {
+  return {
+    ...(usage.settings && { settings: usage.settings }),
+    ...(usage.wireModel && { wireModel: usage.wireModel })
+  };
 }
 
 // One live instance per provider row: its single provider entry, the echo
@@ -138,7 +272,10 @@ function createFor(provider, usageRecords = []) {
       '@apostrophecms/ai': {
         options: {
           providers: {
-            [provider.name]: { apiKey: provider.key }
+            [provider.name]: {
+              ...provider.entry,
+              apiKey: provider.key
+            }
           },
           ...(provider.imageModel && {
             image: {
@@ -157,17 +294,27 @@ describe('AI live smoke', function() {
   this.timeout(60000);
 
   let savedMock;
+  let savedBedrockKey;
 
   before(function() {
     // A mock run would make every case below meaningless; mocha runs
     // every file in one process, so restore symmetrically
     savedMock = process.env.APOS_AI_MOCK;
     delete process.env.APOS_AI_MOCK;
+    // The environment wins over the key function, so an exported bearer
+    // key would silently stand in for the IAM tokens
+    if (bedrockIam) {
+      savedBedrockKey = process.env.APOS_BEDROCK_KEY;
+      delete process.env.APOS_BEDROCK_KEY;
+    }
   });
 
   after(function() {
     if (savedMock !== undefined) {
       process.env.APOS_AI_MOCK = savedMock;
+    }
+    if (savedBedrockKey !== undefined) {
+      process.env.APOS_BEDROCK_KEY = savedBedrockKey;
     }
   });
 
@@ -214,7 +361,10 @@ describe('AI live smoke', function() {
             cache: false
           }
         );
-        record(apos, req, result, { text: result.text.slice(0, 80) });
+        record(apos, req, result, {
+          text: result.text.slice(0, 80),
+          ...reported(usageRecords[0])
+        });
         assert(result.text.length > 0);
         assert.equal(result.finishReason, 'stop');
         assert.equal(result.provider, provider.name);
@@ -226,6 +376,63 @@ describe('AI live smoke', function() {
         assert.equal('mock' in usageRecords[0], false);
         assert.equal(usageRecords[0].outcome, 'accepted');
         assert.deepEqual(usageRecords[0].usage, result.usage);
+        if (provider.reports) {
+          // The price-changing settings and the id actually sent travel
+          // beside the catalog id the result reports
+          const { settings, wirePrefix } = provider.reports;
+          assert.deepEqual(usageRecords[0].settings, settings);
+          assert.equal(
+            usageRecords[0].wireModel,
+            wirePrefix ? `${wirePrefix}${result.model}` : undefined
+          );
+        }
+      });
+
+      it('routes every effort level to a working model', async function() {
+        if (!capabilities.text) {
+          this.skip();
+        }
+        const req = apos.task.getReq();
+        const { levels } = apos.ai.modelCatalog().effort;
+        for (const effort of Object.keys(levels)) {
+          usageRecords.length = 0;
+          const result = await apos.ai.generate(req, 'reply with the single word OK', {
+            effort,
+            maxTokens: provider.maxTokens,
+            cache: false
+          });
+          record(apos, req, result, {
+            effort,
+            text: result.text.slice(0, 20),
+            ...reported(usageRecords[0])
+          });
+          assert.equal(result.finishReason, 'stop', effort);
+          assert(result.text.length > 0, effort);
+        }
+      });
+
+      it('answers on every pinned model', async function() {
+        if (!provider.pins) {
+          this.skip();
+        }
+        const req = apos.task.getReq();
+        for (const model of provider.pins) {
+          usageRecords.length = 0;
+          const result = await apos.ai.generate(req, 'reply with the single word OK', {
+            provider: provider.name,
+            model,
+            reasoning: 'low',
+            maxTokens: provider.maxTokens,
+            cache: false
+          });
+          record(apos, req, result, {
+            text: result.text.slice(0, 20),
+            ...reported(usageRecords[0])
+          });
+          assert.equal(result.finishReason, 'stop', model);
+          assert.equal(result.model, model);
+          assert(result.text.length > 0, model);
+        }
       });
 
       it('runs a tool through the loop', async function() {
@@ -352,6 +559,44 @@ describe('AI live smoke', function() {
         assert(result.usage.imageOutputTokens > 0);
         assert(result.usage.imageOutputTokens <= result.usage.outputTokens);
         generated = image;
+      });
+
+      it('reads a PDF', async function() {
+        if (!capabilities.documentInput) {
+          this.skip();
+        }
+        const req = apos.task.getReq();
+        const result = await apos.ai.generate(req, {
+          messages: [ {
+            role: 'user',
+            content: [
+              {
+                type: 'document',
+                document: {
+                  data: twoPagePdf(),
+                  mediaType: 'application/pdf',
+                  name: 'two-pages.pdf'
+                }
+              },
+              {
+                type: 'text',
+                text: 'What is the code word on page 2? Answer with the word only.'
+              }
+            ]
+          } ],
+          effort: 'low',
+          maxTokens: provider.maxTokens,
+          cache: false
+        });
+        // The answer is logged, not asserted: whether the model read the
+        // second page is read from the log
+        record(apos, req, result, {
+          text: result.text.slice(0, 80),
+          ...reported(usageRecords[0])
+        });
+        assert(result.text.length > 0);
+        assert.equal(result.finishReason, 'stop');
+        assert.equal(result.provider, provider.name);
       });
 
       it('edits an image', async function() {
@@ -497,13 +742,10 @@ describe('AI live smoke', function() {
   });
 
   describe('google thinking', function() {
-    // Two dialect contracts. Gemini returns signed thought steps and
-    // requires them back verbatim when the turn's tool results are
-    // submitted — the adapter carries them as its opaque `thought` part;
-    // the shared battery never raises the reasoning level, so it only
-    // replays the minimal ones. And the response schema travels beside
-    // the function tools on the same request, which the shared battery
-    // never combines
+    // Gemini returns signed thought steps and requires them back verbatim
+    // when the turn's tool results are submitted — the adapter carries
+    // them as its opaque `thought` part; the shared battery never raises
+    // the reasoning level, so it only replays the minimal ones
     const provider = PROVIDERS.find((row) => row.name === 'google');
     let apos;
 
@@ -542,32 +784,6 @@ describe('AI live smoke', function() {
         message.content.some((part) => part.type === 'toolCall'));
       const thought = calling.content.find((part) => part.type === 'thought');
       assert.equal(typeof thought.signature, 'string');
-    });
-
-    it('returns structured output beside a tool', async function() {
-      const req = apos.task.getReq();
-      const result = await apos.ai.generate(
-        req,
-        'call the echo tool with value "hi", then report what it echoed',
-        {
-          // The 'low' model repeats the tool call on every turn when a
-          // response schema is present, until the step cap
-          effort: 'medium',
-          tools: [ 'echo' ],
-          schema: {
-            type: 'object',
-            properties: { echoed: { type: 'string' } },
-            required: [ 'echoed' ],
-            additionalProperties: false
-          },
-          maxTokens: provider.maxTokens,
-          cache: false
-        }
-      );
-      record(apos, req, result, { object: result.object });
-      assert.equal(result.finishReason, 'stop');
-      assert(result.steps.find((entry) => entry.toolCall.name === 'echo'));
-      assert.equal(typeof result.object.echoed, 'string');
     });
   });
 

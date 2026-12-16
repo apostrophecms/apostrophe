@@ -33,6 +33,7 @@
         @switch-draft-mode="switchDraftMode"
       />
       <TheAposContextModeAndSettings
+        ref="modeAndSettings"
         class="apos-admin-bar__control-group"
         :context="context"
         :published="published"
@@ -50,9 +51,9 @@
 
 <script>
 import { mapState } from 'pinia';
-import { markRaw } from 'vue';
+import { markRaw, toRaw } from 'vue';
 import { klona } from 'klona';
-import { createId } from 'apostrophe/lib/beneath.js';
+import { getTabId, getOutsideSave } from 'Modules/@apostrophecms/ui/utils';
 import AposPublishMixin from 'Modules/@apostrophecms/ui/mixins/AposPublishMixin';
 import AposAdvisoryLockMixin from 'Modules/@apostrophecms/ui/mixins/AposAdvisoryLockMixin';
 import { useModalStore } from 'Modules/@apostrophecms/ui/stores/modal';
@@ -60,6 +61,11 @@ import { useWidgetStore } from 'Modules/@apostrophecms/ui/stores/widget';
 import { isWithoutHistory } from 'Modules/@apostrophecms/admin-bar/lib/history.js';
 import { replay, html } from 'Modules/@apostrophecms/rich-text-widget/lib/context-history.js';
 import * as editorRegistry from 'Modules/@apostrophecms/rich-text-widget/lib/editor-registry.js';
+import { useContextOperationsStore } from 'Modules/@apostrophecms/ui/stores/contextOperations.js';
+// See Changes belongs to the versions module, but its payload must load
+// before the page markup goes in, which only `refresh` can order. The points
+// marked "versions module" are the ones that could move there
+import { useSeeChangesStore } from 'Modules/@apostrophecms/document-versions/stores/seeChanges.js';
 
 // Undo history deeper than this is forgotten, oldest first
 const maxHistory = 500;
@@ -74,7 +80,16 @@ function singleValueKey(patch) {
 // The keys of an entry for the undo history, as opposed to a bare patch,
 // which is what `context-edited` was given before undo could be done
 // without replaying every edit since the page was loaded
-const entryKeys = [ 'patch', 'inverse', 'target' ];
+const entryKeys = [ 'patch', 'inverse', 'target', 'onSaved' ];
+
+// The `onSaved` callbacks of the patches waiting to be saved, by patch
+const onSavedByPatch = new WeakMap();
+
+// Widgets busy while a write from outside the page is under way, by the
+// document `_id` it writes, see `onContentChangeStarting`
+const busyWrites = new Map();
+// A write whose end never arrives leaves nothing busy longer than this
+const busyTimeout = 30000;
 
 export default {
   name: 'TheAposContextBar',
@@ -102,11 +117,22 @@ export default {
       // The entry the next edit may still be merged into, if it is part of
       // the same burst of typing
       mergeableEntryId: null,
+      // The draft's `updatedAt` when edit mode was left, to tell on the way
+      // back whether someone else saved it meanwhile (see
+      // `checkHistoryOnReturn`)
+      editLeftUpdatedAt: null,
       nextEntryId: 1,
       historyBusy: false,
       savePromise: null,
       patchesSinceSave: [],
+      // Fields an editor on the page wrote from outside, handed over for the
+      // next save, by path (see `AposEditorMixin`)
+      outsidePending: {},
       editMode: false,
+      // See Changes, a mode within edit mode: the page shows the changes of
+      // the draft since its last publication. Never remembered across
+      // page loads
+      seeChanges: false,
       draftMode,
       queryDraftMode: query.aposMode,
       original: null,
@@ -200,6 +226,13 @@ export default {
   watch: {
     editMode(newVal) {
       window.apos.adminBar.editMode = newVal;
+      apos.bus.$emit('admin-bar-edit-mode', newVal);
+    },
+    seeChanges(newVal) {
+      window.apos.adminBar.seeChanges = newVal;
+      useContextOperationsStore().setChecked('see-changes', newVal);
+      // Versions module
+      useSeeChangesStore().setActive(newVal);
     },
     contextBarActive() {
       this.$nextTick(() => {
@@ -214,20 +247,23 @@ export default {
     apos.bus.$on('pop-context', this.onPopContext);
     apos.bus.$on('context-editing', this.onContextEditing);
     apos.bus.$on('context-edited', this.onContextEdited);
+    apos.bus.$on('outside-handed-over', this.onOutsideHandedOver);
     apos.bus.$on('context-history-record', this.onContextHistoryRecord);
     apos.bus.$on('content-changed', this.onContentChanged);
+    apos.bus.$on('content-change-starting', this.onContentChangeStarting);
+    apos.bus.$on('content-change-settled', this.onContentChangeSettled);
+    // Versions module: its See Changes operation
+    apos.bus.$on('see-changes', this.onSeeChanges);
 
     window.addEventListener('beforeunload', this.onBeforeUnload);
     window.addEventListener('storage', this.onStorage);
 
-    // sessionStorage because it is deliberately browser-tab specific
-    let tabId = sessionStorage.getItem('aposTabId');
-    if (!tabId) {
-      tabId = createId();
-      sessionStorage.setItem('aposTabId', tabId);
-    }
-    window.apos.adminBar.tabId = tabId;
+    // Kept as an alias of the ui module's tab id
+    window.apos.adminBar.tabId = getTabId();
     window.apos.adminBar.editMode = false;
+    window.apos.adminBar.seeChanges = false;
+    window.apos.adminBar.setEditMode = this.setEditMode;
+    window.apos.adminBar.hasUnsavedChanges = this.hasUnsavedChanges;
     const lastBaseContext = JSON.parse(sessionStorage.getItem('aposLastBaseContext') || '{}');
     // Explicit query parameter beats our state on the previous page
     lastBaseContext.draftMode = this.queryDraftMode || lastBaseContext.draftMode;
@@ -300,6 +336,7 @@ export default {
     async onPushContext({
       doc
     }) {
+      await this.leaveSeeChanges({ refresh: false });
       if (!this.draftMode !== 'draft') {
         await this.switchDraftMode('draft');
       }
@@ -388,8 +425,14 @@ export default {
         }
       }
     },
+    // `apos.adminBar.hasUnsavedChanges()`: the page has in-context changes
+    // not saved yet, being saved or still being typed, the state that asks
+    // before the page is left. Reactive when read inside a watcher
+    hasUnsavedChanges() {
+      return Boolean(this.patchesSinceSave.length || this.saving || this.editing);
+    },
     onBeforeUnload(e) {
-      if (this.patchesSinceSave.length || this.saving || this.editing) {
+      if (this.hasUnsavedChanges()) {
         e.preventDefault();
         // No actual control over the message is possible in modern browsers,
         // but Chrome requires we set a string here
@@ -397,6 +440,7 @@ export default {
       }
     },
     async save() {
+      let saved = false;
       // More patches could get pushed during the async call to
       // send the previous batch, so keep going until we clear
       // the queue
@@ -410,27 +454,50 @@ export default {
           const body = {
             _patches: patchesSinceSave
           };
+          const outside = this.outsidePending;
+          if (Object.keys(outside).length) {
+            body._outside = getOutsideSave(outside);
+          }
           this.addLockToRequest(body);
           const doc = await apos.http.patch(`${this.action}/${this.context._id}`, {
             body
           });
           this.context = doc;
+          if (body._outside) {
+            this.outsidePending = Object.fromEntries(
+              Object.entries(this.outsidePending)
+                .filter(([ path ]) => !Object.hasOwn(outside, path))
+            );
+          }
           this.retrying = false;
+          saved = true;
+          this.settlePatches(patchesSinceSave, null);
         } catch (e) {
           if (this.isLockedError(e)) {
+            this.settlePatches([ ...patchesSinceSave, ...this.patchesSinceSave ], e);
             await this.showLockedError(e);
             return this.lockNotAvailable();
           }
           if ((e.status >= 400) && (e.status < 500)) {
             // The server refused this change and will refuse it again, so
             // retrying would spin forever with nothing to show for it. Say
-            // so, and let whatever else is waiting through
-            // eslint-disable-next-line no-console
-            console.error(e);
-            apos.notify('apostrophe:changeNotSaved', {
-              type: 'error',
-              icon: 'alert-circle-icon'
+            // so, unless whoever made every change refused does, and let
+            // whatever else is waiting through
+            const raw = patchesSinceSave.map(patch => toRaw(patch));
+            if (!raw.every(patch => onSavedByPatch.has(patch))) {
+              // eslint-disable-next-line no-console
+              console.error(e);
+              apos.notify('apostrophe:changeNotSaved', {
+                type: 'error',
+                icon: 'alert-circle-icon'
+              });
+            }
+            // Nothing to undo
+            this.patchesSinceLoaded = this.patchesSinceLoaded.filter(entry => {
+              const patch = toRaw(entry).patch;
+              return !(raw.includes(patch) && onSavedByPatch.has(patch));
             });
+            this.settlePatches(patchesSinceSave, e);
             continue;
           }
           this.patchesSinceSave = [ ...patchesSinceSave, ...this.patchesSinceSave ];
@@ -443,6 +510,26 @@ export default {
       }
       this.saving = false;
       this.saved = true;
+      // Versions module: See Changes shows the draft as saved
+      if (saved && this.seeChanges) {
+        await this.refresh({
+          scrollcheck: true
+        });
+      }
+    },
+    onOutsideHandedOver({ fields }) {
+      this.outsidePending = {
+        ...this.outsidePending,
+        ...fields
+      };
+    },
+    // Calls the `onSaved` of each patch that has one
+    settlePatches(patches, error) {
+      for (const patch of patches.map(patch => toRaw(patch))) {
+        const onSaved = onSavedByPatch.get(patch);
+        onSavedByPatch.delete(patch);
+        onSaved?.(error);
+      }
     },
     // Switch the mode to 'published' or 'draft'.
     //
@@ -479,6 +566,10 @@ export default {
           await this.unlock();
         }
       }
+      // The refresh or navigation below shows the page without the mode,
+      // or, when the switch fails, the refresh after it
+      const leftSeeChanges = this.seeChanges;
+      await this.leaveSeeChanges({ refresh: false });
       try {
         // Returns the doc as represented in the new locale and mode
         const action = window.apos.modules[doc.type].action;
@@ -498,10 +589,21 @@ export default {
               locale
             }
           });
+          if (leftSeeChanges) {
+            await this.refresh();
+          }
           return;
         }
         window.sessionStorage.setItem('aposStateChange', Date.now());
         window.sessionStorage.setItem('aposStateChangeSeen', '{}');
+        // Published mode ends edit mode, and another locale is another
+        // document, which edit mode locks below
+        if ((mode === 'published') || (locale !== apos.i18n.locale)) {
+          if ((mode === 'published') && this.editMode) {
+            await this.leaveEdit();
+          }
+          await this.unlock();
+        }
         if (mode === 'published') {
           this.editMode = false;
         }
@@ -548,13 +650,22 @@ export default {
             description: 'apostrophe:unableToSwitchModes'
           });
         }
+        if (leftSeeChanges) {
+          await this.refresh();
+        }
       }
       this.rememberLastBaseContext();
     },
     // An edit to the context document. Accepts `{ patch, inverse, target }`:
-    // the patch to save, the patch that takes it back, and a description of
+    // the patch to save, the patch that takes it back (or a list of patches
+    // that do, applied in order), and a description of
     // what was edited, so that undoing it can show the user where. See
     // `showTarget` for the properties of `target`.
+    //
+    // `onSaved(error)`, when given, is called with `null` once the patch is
+    // saved, or with the error when the server refused it or the lock was
+    // lost. A refused edit leaves the undo history, and when every patch
+    // refused has an `onSaved`, telling the user is left to them.
     //
     // A bare patch is accepted too, as it was before. Such an edit can
     // still be undone, but only the old way: by replaying every edit since
@@ -570,7 +681,7 @@ export default {
         // (`onContextHistoryRecord`), or content an editor provisioned for
         // itself. Nothing to add to the history, and nothing about to be
         // redone was overwritten
-        this.queuePatch(patch);
+        this.queuePatch(patch, payload.onSaved);
         return;
       }
       const entry = {
@@ -598,7 +709,7 @@ export default {
         this.mergeableEntryId = (entry.target?.kind === 'field') ? entry.id : null;
       }
       this.undone = [];
-      this.queuePatch(patch);
+      this.queuePatch(patch, isEntry ? payload.onSaved : null);
     },
     // What a rich text editor on the page did, as ProseMirror steps. The
     // editor saves the result by itself, see `isWithoutHistory`. Records that
@@ -642,8 +753,7 @@ export default {
       this.patchesSinceLoaded.push(entry);
       if (this.patchesSinceLoaded.length > maxHistory) {
         const forgotten = this.patchesSinceLoaded.shift();
-        const patch = this.forwardPatch(forgotten);
-        if (patch) {
+        for (const patch of this.forwardPatches(forgotten)) {
           this.commitPatch(patch);
         }
       }
@@ -662,16 +772,20 @@ export default {
       }
       this.committedPatches.push(patch);
     },
-    // The patch that makes the edit in `entry`
-    forwardPatch(entry) {
+    // The patches that make the edit in `entry`, in order: one, or several
+    // for a write made outside the page
+    forwardPatches(entry) {
       if (entry.richText) {
         return entry.richText.target
-          ? { [entry.richText.target]: html(entry.richText, 'redo') }
-          : null;
+          ? [ { [entry.richText.target]: html(entry.richText, 'redo') } ]
+          : [];
       }
-      return entry.patch;
+      return [ entry.patch ].flat();
     },
-    queuePatch(patch) {
+    queuePatch(patch, onSaved) {
+      if (onSaved) {
+        onSavedByPatch.set(patch, onSaved);
+      }
       this.patchesSinceSave.push(patch);
       if (!this.saving) {
         this.savePromise = this.save();
@@ -715,19 +829,303 @@ export default {
         });
       }
     },
+    // A write from outside the page, such as the assistant's, starts: the
+    // widgets it names on this page are busy until it settles
+    onContentChangeStarting({ docId, ids = [] } = {}) {
+      if (docId !== this.context._id) {
+        return;
+      }
+      this.clearBusy(docId);
+      useWidgetStore().setBusyWidgets(ids, true);
+      busyWrites.set(docId, {
+        ids,
+        timer: setTimeout(() => this.clearBusy(docId), busyTimeout)
+      });
+    },
+    clearBusy(docId) {
+      const busy = busyWrites.get(docId);
+      if (!busy) {
+        return;
+      }
+      clearTimeout(busy.timer);
+      useWidgetStore().setBusyWidgets(busy.ids, false);
+      busyWrites.delete(docId);
+    },
+    // A write from outside the page has settled, with `parts`, each part it
+    // changed with its value before and after (see the harness's change
+    // events). In edit mode it is one step of the undo history, shown in
+    // place: writes of one request to the page fold into one step, unless
+    // anything was done in between. Otherwise the page renders it again.
+    //
+    // What the editor is typing where the write landed is saved first, the
+    // later save of the two. The write is then shown in place only while the
+    // draft still holds it, else the page renders the draft as saved.
+    //
+    // A publish from outside (`published`) changes no draft content: the
+    // page's document is read again in its mode, with its published copy,
+    // and a page showing the published copy renders it again
+    async onContentChangeSettled({
+      docId, requestId, written, published, entryId, parts
+    } = {}) {
+      const busy = busyWrites.get(docId);
+      try {
+        if (written && published) {
+          const document = _id => _id.replace(/:(draft|published)$/, '');
+          if (document(docId) !== document(this.context._id)) {
+            return;
+          }
+          this.context = await apos.http.get(`${this.action}/${this.context._id}`, {});
+          this.published = await this.getPublished();
+          if (this.draftMode === 'published') {
+            await this.refresh();
+          }
+          return;
+        }
+        if (!written || (docId !== this.context._id)) {
+          return;
+        }
+        if (!this.editMode || !parts) {
+          await this.saveTyping();
+          this.context = await apos.http.get(`${this.action}/${this.context._id}`, {});
+          await this.refresh();
+          return;
+        }
+        if (!parts.length) {
+          this.context = await apos.http.get(`${this.action}/${this.context._id}`, {});
+          return;
+        }
+        const patch = parts.map(part => ({ [part.key]: part.after }));
+        const inverse = parts.map(part => ({ [part.key]: part.before }));
+        const top = this.patchesSinceLoaded.at(-1);
+        if (
+          (top?.outside?.entryId === entryId) &&
+          (top.outside.requestId === requestId)
+        ) {
+          top.patch = [ ...top.patch, ...patch ];
+          top.inverse = [ ...inverse, ...top.inverse ];
+        } else {
+          this.pushEntry({
+            id: this.nextEntryId++,
+            patch,
+            inverse,
+            target: {
+              docId,
+              widgetId: getWidgetId(parts[0])
+            },
+            outside: {
+              requestId,
+              entryId
+            }
+          });
+        }
+        this.mergeableEntryId = null;
+        this.undone = [];
+        await this.saveTyping(parts);
+        this.context = await apos.http.get(`${this.action}/${this.context._id}`, {});
+        if (this.seeChanges) {
+          await this.refresh({ scrollcheck: true });
+          return;
+        }
+        const base = Object.fromEntries(parts.map(part => [ part.key, part.before ]));
+        const shown = await this.isAsPatched(patch).catch(() => false) &&
+          patch.map(each => this.applyToPage(each, [], base)).every(Boolean);
+        if (!shown) {
+          await this.saveTyping();
+          await this.refresh({ scrollcheck: true });
+        }
+      } finally {
+        // Out of reach until shown, unless the next write took them over
+        if (busyWrites.get(docId) === busy) {
+          this.clearBusy(docId);
+        }
+      }
+
+      // A widget the part is, or the first one it added or changed
+      function getWidgetId({
+        key, before, after
+      }) {
+        if (!key.startsWith('@')) {
+          return null;
+        }
+        if (after?.metaType !== 'area') {
+          return key.substring(1);
+        }
+        const was = new Map((before?.items || [])
+          .map(item => [ item._id, JSON.stringify(item) ]));
+        const item = (after.items || []).find(item => {
+          return was.get(item._id) !== JSON.stringify(item);
+        });
+        return item?._id || null;
+      }
+    },
+    // Saves what the editor is typing on the page, as leaving the field
+    // does: an editor's unsaved typing goes with its focus. With `parts` of
+    // a write from outside the page, only typing in one of them. Resolves
+    // once the page has nothing left to save
+    async saveTyping(parts) {
+      const active = document.activeElement;
+      if (
+        active?.matches('textarea, input, select, [contenteditable="true"]') &&
+        active.closest('[data-apos-refreshable]') &&
+        (!parts || parts.some(part => isIn(part)))
+      ) {
+        active.blur();
+        // A rich text editor saves on the tick after it loses focus
+        await this.$nextTick();
+      }
+      await this.flushSaves();
+
+      // Whether focus is in what `part` wrote: the field it names, or a
+      // widget or array item it holds
+      function isIn({
+        key, before, after
+      }) {
+        const field = active.closest('[data-apos-wysiwyg-field-editable]')
+          ?.getAttribute('data-patch-key');
+        const widgetId = active.closest('[data-apos-widget-id]')
+          ?.getAttribute('data-apos-widget-id');
+        const typed = field || (widgetId && `@${widgetId}`);
+        if (!typed) {
+          return false;
+        }
+        const [ name ] = typed.split('.');
+        if (!name.startsWith('@')) {
+          return name === key;
+        }
+        const id = name.substring(1);
+        return (key === name) || holds(before, id) || holds(after, id);
+      }
+
+      function holds(value, id) {
+        return !!value && (typeof value === 'object') &&
+          ((value._id === id) || Object.values(value).some(each => holds(each, id)));
+      }
+    },
+    // `apos.adminBar.setEditMode(editing)`: edit mode switched from outside
+    // the admin bar, as its Edit and Preview buttons do, when they are
+    // offered. Resolves whether edit mode is on once the page shows it; a
+    // lock someone else holds may leave it off
+    async setEditMode(editing) {
+      if (this.contextBarActive && (editing !== this.editMode) &&
+        (editing || !this.hasCustomUi)) {
+        await this.switchEditMode(editing);
+      }
+      return this.editMode;
+    },
     async switchEditMode(editing) {
+      if (!editing) {
+        await this.leaveSeeChanges({ refresh: false });
+        await this.leaveEdit();
+      }
       this.editMode = editing;
       if (editing) {
         if (!await this.lock(`${this.action}/${this.context._id}`)) {
           this.lockNotAvailable();
           return;
         }
+        await this.checkHistoryOnReturn();
+      } else {
+        // Preview frees the page for other tabs, users and AI tools at once,
+        // not when the lock expires
+        await this.unlock();
       }
       if (this.draftMode !== 'draft') {
         // Entering edit mode implies entering draft mode and
         // a refresh.
         await this.switchDraftMode('draft');
       } else {
+        await this.refresh();
+      }
+    },
+    // Edit mode ends, before the lock is released: what is still being typed
+    // or saved is saved while this tab holds the lock, so that nobody can
+    // take the page in between and have the save refused. A lock already
+    // lost would refuse it anyway. Remembers the draft as saved, for
+    // `checkHistoryOnReturn`
+    async leaveEdit() {
+      if (this.locked) {
+        await this.saveTyping();
+      }
+      this.editLeftUpdatedAt = this.context.updatedAt || null;
+    },
+    // Edit mode again, under the lock: the undo history and its baseline are
+    // of the draft as this tab left it. If anyone else saved the draft since,
+    // another editor or an AI tool, undoing would put back what this tab last
+    // saw over their changes, so the history starts over
+    async checkHistoryOnReturn() {
+      const left = this.editLeftUpdatedAt;
+      this.editLeftUpdatedAt = null;
+      if (!left) {
+        return;
+      }
+      let draft = null;
+      try {
+        draft = await apos.http.get(`${this.action}/${this.context._id}`, {
+          busy: true,
+          qs: {
+            aposMode: 'draft'
+          }
+        });
+      } catch (e) {
+        // Unknown, so treated as changed
+      }
+      if (draft && (draft.updatedAt === left)) {
+        return;
+      }
+      this.forgetHistory();
+      if (draft && (this.draftMode === 'draft')) {
+        this.context = draft;
+      }
+    },
+    // The undo history starts over; the next refresh in edit mode takes the
+    // page as it is as the new baseline
+    forgetHistory() {
+      this.original = null;
+      this.patchesSinceLoaded = [];
+      this.undone = [];
+      this.committedPatches = [];
+      this.mergeableEntryId = null;
+    },
+    // The See Changes item of the context menu, see `enterSeeChanges`
+    async onSeeChanges({ checked }) {
+      if (checked) {
+        await this.enterSeeChanges();
+      } else {
+        await this.leaveSeeChanges();
+      }
+    },
+    // The page is rendered again from the draft marked with its changes
+    // since the last publication, which the See Changes store holds for
+    // the markers. Only for the context document itself, in edit mode
+    async enterSeeChanges() {
+      if (!this.editMode || this.hasCustomUi || this.seeChanges) {
+        return;
+      }
+      // The changes are those of the draft as saved
+      await this.flushSaves();
+      this.seeChanges = true;
+      this.openSeeChanges();
+      await this.refresh();
+    },
+    // The mode's window. It closes itself when the mode ends; closed by the
+    // user, it ends the mode and focus goes back to the menu that holds the
+    // See Changes item. Versions module, the focus return included
+    async openSeeChanges() {
+      const { components } = apos.modules['@apostrophecms/document-versions'];
+      await apos.modal.execute(components.seeChanges);
+      if (this.seeChanges) {
+        await this.leaveSeeChanges();
+        this.$refs.modeAndSettings?.$el.querySelector('[aria-haspopup="menu"]')?.focus();
+      }
+    },
+    async leaveSeeChanges({ refresh = true } = {}) {
+      if (!this.seeChanges) {
+        return;
+      }
+      this.seeChanges = false;
+      // Versions module
+      useSeeChangesStore().clear();
+      if (refresh) {
         await this.refresh();
       }
     },
@@ -761,9 +1159,18 @@ export default {
         return;
       }
 
+      // Only the mode asks for the page marked with its changes, never the
+      // address bar, where a link followed in the mode can carry it
+      const params = new URLSearchParams(window.location.search);
+      let search = window.location.search;
+      if (params.has('aposSeeChanges')) {
+        params.delete('aposSeeChanges');
+        search = params.size ? `?${params}` : '';
+      }
+
       if (this.urlDiffers(doc._url)) {
         // Slug changed, change browser URL to reflect the actual url of the doc
-        doc._url = doc._url + (window.location.search || '');
+        doc._url = doc._url + search;
         history.replaceState(null, '', doc._url);
       } else {
         // No genuine slug change, e.g. the current path is just the
@@ -773,22 +1180,32 @@ export default {
         // bare doc._url, otherwise any filter path segments and query
         // string driving the current view would be lost and we'd render
         // the unfiltered index instead.
-        doc._url = window.location.pathname + window.location.search;
+        doc._url = window.location.pathname + search;
+      }
+
+      // Versions module, awaited here so the markers exist before the areas mount
+      if (this.seeChanges && !await useSeeChangesStore().load(this.context._id)) {
+        await this.leaveSeeChanges({ refresh: false });
       }
 
       const qs = {
-        ...apos.http.parseQuery(window.location.search),
+        ...apos.http.parseQuery(search),
         aposRefresh: '1',
         aposMode: this.draftMode,
         ...(this.editMode
           ? {
             aposEdit: '1'
           }
+          : {}),
+        ...(this.seeChanges
+          ? {
+            aposSeeChanges: '1'
+          }
           : {})
       };
 
       if (doc._url) {
-        refreshable.innerHTML = await apos.http.get(doc._url, {
+        const html = await apos.http.get(doc._url, {
           qs,
           headers: {
             'Cache-Control': 'no-cache'
@@ -797,9 +1214,15 @@ export default {
           busy: true,
           prefix: false
         });
+        // See Changes shows the page read only. The outer element, so that
+        // it survives a switch of the breakpoint preview, which moves the
+        // page in and out of its own body
+        document.querySelector('[data-apos-refreshable]')
+          .toggleAttribute('data-apos-read-only', this.seeChanges);
+        refreshable.innerHTML = html;
       }
 
-      if (this.editMode && (!this.original)) {
+      if (this.editMode && !this.seeChanges && (!this.original)) {
         // the first time we enter edit mode on the page, we need to
         // establish a baseline for undo/redo. Use our
         // "@ notation" PATCH feature. Sort the areas by DOM depth
@@ -873,6 +1296,12 @@ export default {
         return;
       }
       const entry = this.patchesSinceLoaded.at(-1);
+      // Only a step of a write made outside the page waits for its check;
+      // the user's own go at once, as they always have
+      if (entry.outside && (!await this.confirmHistoryChange(entry, 'undo') ||
+        (this.patchesSinceLoaded.at(-1) !== entry))) {
+        return;
+      }
       if (!this.isReversible(entry)) {
         this.undone.push(this.patchesSinceLoaded.pop());
         return this.refreshAfterHistoryChange('apostrophe:undoFailed');
@@ -886,6 +1315,10 @@ export default {
         return;
       }
       const entry = this.undone.at(-1);
+      if (entry.outside && (!await this.confirmHistoryChange(entry, 'redo') ||
+        (this.undone.at(-1) !== entry))) {
+        return;
+      }
       if (!this.isReversible(entry)) {
         this.patchesSinceLoaded.push(this.undone.pop());
         return this.refreshAfterHistoryChange('apostrophe:redoFailed');
@@ -896,6 +1329,51 @@ export default {
     },
     isReversible(entry) {
       return !!(entry.richText || entry.inverse);
+    },
+    // For a step the page did not make itself, such as the assistant's
+    // write: asks the server whether those parts changed since the step (or
+    // since its undo, for a redo). If they did, the user decides whether
+    // undoing may replace that change. Resolves whether to go on
+    async confirmHistoryChange(entry, direction) {
+      const undo = direction === 'undo';
+      this.historyBusy = true;
+      try {
+        await this.flushSaves();
+        if (await this.isAsPatched(undo ? entry.patch : entry.inverse)) {
+          return true;
+        }
+        return await apos.confirm({
+          icon: false,
+          heading: undo ? 'apostrophe:undoChangedSinceHeading' : 'apostrophe:redoChangedSinceHeading',
+          description: undo
+            ? 'apostrophe:undoChangedSinceDescription'
+            : 'apostrophe:redoChangedSinceDescription',
+          negativeLabel: 'apostrophe:keep',
+          affirmativeLabel: undo ? 'apostrophe:undoAnyway' : 'apostrophe:redoAnyway'
+        });
+      } catch (e) {
+        // Unchecked, it goes on as any other step does
+        // eslint-disable-next-line no-console
+        console.error(e);
+        return true;
+      } finally {
+        this.historyBusy = false;
+      }
+    },
+    // Whether the draft as saved holds every value `patches` set, as far as
+    // the versions module can tell
+    async isAsPatched(patches) {
+      const { action } = apos.modules['@apostrophecms/document-versions'] || {};
+      if (!action) {
+        return true;
+      }
+      const { asPatched } = await apos.http.post(`${action}/as-patched`, {
+        body: {
+          docId: this.context._id,
+          patches
+        }
+      });
+      return asPatched !== false;
     },
     // Undo or redo `entry` in place: change what is on the page, and save
     // the change just like any other edit. Nothing else on the page is
@@ -908,7 +1386,8 @@ export default {
         let patch;
         if (entry.richText) {
           const richText = entry.richText;
-          const editor = editorRegistry.find(richText.instanceKey, richText.target);
+          const editor = !this.seeChanges &&
+            editorRegistry.find(richText.instanceKey, richText.target);
           if (editor) {
             // The editor shows the change and saves it, as it does typing.
             // ProseMirror scrolls to the change itself
@@ -927,17 +1406,27 @@ export default {
         } else {
           patch = klona((direction === 'undo') ? entry.inverse : entry.patch);
         }
+        // An inverse can be a list of patches, applied in order
+        const patches = Array.isArray(patch) ? patch : [ patch ];
+        if (this.seeChanges) {
+          // Versions module: nothing on the page is edited in See Changes,
+          // which renders it again once the change is saved
+          patches.forEach(patch => this.queuePatch(patch));
+          return true;
+        }
         const removed = [];
-        const shown = this.applyToPage(patch, removed);
+        const shown = patches
+          .map(patch => this.applyToPage(patch, removed))
+          .every(Boolean);
         // Putting this edit back means putting back what was just taken off
         // the page, which is not always what the edit itself added: a widget
         // can have gained content since, as a layout does when it fills
         // itself with columns
-        this.refreshRestore(
-          (direction === 'undo') ? entry.patch : entry.inverse,
-          removed
-        );
-        this.queuePatch(patch);
+        const restore = (direction === 'undo') ? entry.patch : entry.inverse;
+        for (const patch of (Array.isArray(restore) ? restore : [ restore ])) {
+          this.refreshRestore(patch, removed);
+        }
+        patches.forEach(patch => this.queuePatch(patch));
         if (shown) {
           await this.$nextTick();
           this.showTarget(entry.target);
@@ -947,6 +1436,11 @@ export default {
           await this.flushSaves();
           await this.showWholeDocument();
         }
+        // The page shows the change, so a selection can follow it
+        apos.bus.$emit('context-history-applied', {
+          target: entry.target,
+          direction
+        });
         return true;
       } catch (e) {
         // eslint-disable-next-line no-console
@@ -960,11 +1454,14 @@ export default {
     // Ask whatever on the page holds the content `patch` touches, such as an
     // area editor or a field edited in place, to show the change. Returns
     // true if something did
-    applyToPage(patch, removed = []) {
+    applyToPage(patch, removed = [], base = null) {
       let claimed = false;
       apos.bus.$emit('context-history-apply', {
         patch,
         removed,
+        // Only for a change made elsewhere and shown here: the values its
+        // keys had before it
+        base,
         claim() {
           claimed = true;
         }
@@ -1043,8 +1540,7 @@ export default {
               this.original,
               ...this.committedPatches,
               ...this.patchesSinceLoaded
-                .map(entry => this.forwardPatch(entry))
-                .filter(Boolean)
+                .flatMap(entry => this.forwardPatches(entry))
             ]
           },
           busy: true

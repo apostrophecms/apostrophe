@@ -1,4 +1,3 @@
-const { google } = require('googleapis');
 const fs = require('fs');
 const has = require('lodash.has');
 const { klona } = require('klona');
@@ -170,6 +169,19 @@ module.exports = {
           }
         });
       },
+      // Submitted values are entered as if typed into Google Sheets, so
+      // numbers and dates keep their types. A leading apostrophe keeps a
+      // value that would otherwise be read as a formula as literal text.
+      neutralizeFormula(value) {
+        if (
+          (typeof value === 'string') &&
+          /^\s*[=+\-@]/.test(value) &&
+          !/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(value)
+        ) {
+          return `'${value}`;
+        }
+        return value;
+      },
       async appendSubmission(newRow, target) {
         await self.sheets.spreadsheets.values.append({
           spreadsheetId: target.spreadsheetId,
@@ -179,7 +191,7 @@ module.exports = {
           responseDateTimeRenderOption: 'FORMATTED_STRING',
           resource: {
             values: [
-              newRow
+              newRow.map(self.neutralizeFormula)
             ]
           }
         });
@@ -201,6 +213,10 @@ module.exports = {
       process.env.GOOGLE_APPLICATION_CREDENTIALS &&
       process.env.GOOGLE_APPLICATION_CREDENTIALS !== 'undefined'
     ) {
+      // Required here, not at the top: googleapis costs ~64MB of heap just to
+      // load, and processes that never get this far, like the asset build,
+      // should not pay for it
+      const { google } = require('googleapis');
       try {
         // Make google auth connection.
         self.googleSheetAuth = await google.auth.getClient({

@@ -46,15 +46,15 @@ describe('aposProxy', () => {
     assert.equal(await res.text(), '{"ok":true}');
   });
 
-  it('returns a 500 text response when aposResponse throws', async () => {
+  it('returns a 500 text response without the error details when aposResponse throws', async () => {
     const { ALL } = await esmock('../../endpoints/aposProxy.js', {
       '../../lib/aposResponse.js': {
-        default: async () => { throw new Error('boom'); }
+        default: async () => { throw new Error('connect ECONNREFUSED 10.0.0.5:3000'); }
       }
     });
 
     const res = await ALL({ request: makeRequest() });
     assert.equal(res.status, 500);
-    assert.equal(await res.text(), 'boom');
+    assert.equal(await res.text(), 'Server error');
   });
 });

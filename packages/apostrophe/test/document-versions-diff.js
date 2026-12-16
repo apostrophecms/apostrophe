@@ -59,9 +59,16 @@ describe('Document Versions diff engine', function () {
             versionsRender: false
           }
         },
-        // Inherits `versionsRenderDeleted: false`
+        // Inherits `versionsStandalone: false`
         'loose-column-widget': {
           extend: '@apostrophecms/layout-column-widget'
+        },
+        // The option's older name
+        'legacy-cell-widget': {
+          extend: '@apostrophecms/widget-type',
+          options: {
+            versionsRenderDeleted: false
+          }
         },
         ...modules
       }
@@ -613,19 +620,37 @@ describe('Document Versions diff engine', function () {
       assert.deepEqual(apos.docVersions.getChangeRows(req, older, newer), []);
     });
 
-    it('should compare a widget of an unknown type as a whole', function () {
+    it('should leave out a widget of a type the site no longer has, as the page does', function () {
       const older = buildDoc();
       const newer = buildDoc();
-      const olderWidget = older.section.rows[0].content.items[2];
-      const widget = newer.section.rows[0].content.items[2];
-      olderWidget.type = 'gone';
-      widget.type = 'gone';
+      const { items } = newer.section.rows[0].content;
+      older.section.rows[0].content.items[2].type = 'gone';
+      items[2].type = 'gone';
+      items[2].payload.n = 3;
+      items.push({
+        _id: 'added-gone',
+        metaType: 'widget',
+        type: 'gone'
+      });
       assert.deepEqual(apos.docVersions.getChangeRows(req, older, newer), []);
-      widget.payload.n = 3;
+    });
+
+    it('should count positions without a widget of a type the site no longer has', function () {
+      const older = buildDoc();
+      const newer = buildDoc();
+      const olderItems = older.section.rows[0].content.items;
+      const newerItems = newer.section.rows[0].content.items;
+      olderItems[0].type = 'gone';
+      newerItems[0].type = 'gone';
+      // Moved past the widgets the page shows: no change of order
+      newerItems.push(newerItems.shift());
+      assert.deepEqual(apos.docVersions.getChangeRows(req, older, newer), []);
+
+      newerItems.splice(1, 1);
       const rows = apos.docVersions.getChangeRows(req, older, newer);
-      assert.equal(rows.length, 1);
-      assert.equal(rows[0].fieldType, 'widget');
-      assert.equal(rows[0].path.at(-1).label, 'gone');
+      assert.deepEqual(rows.map(row => [ row.type, row.path.at(-1).ordinal ]), [
+        [ 'deleted', 2 ]
+      ]);
     });
 
     it('should report an object that appears or goes as one row', function () {
@@ -1107,14 +1132,14 @@ describe('Document Versions diff engine', function () {
         newer: doc => {
           doc.zone.items.push('A widget');
         },
-        rows: [ [ 'added', 'widget', 'widget', 'Zone > ' ] ]
+        rows: []
       },
       {
         name: 'a widget without a type',
         newer: doc => {
           delete doc.zone.items[1].type;
         },
-        rows: [ [ 'modified', 'widget', 'widget', 'Zone > ' ] ]
+        rows: [ [ 'deleted', 'widget', 'widget', 'Zone > Card' ] ]
       },
       {
         name: 'rich text widget content that becomes a number',
@@ -1602,6 +1627,53 @@ describe('Document Versions diff engine', function () {
       assert.deepEqual(await texts(older, newer), [
         [ 'root.section.rows.1', 'Title root.section.rows.1', '' ]
       ]);
+    });
+
+    it('should list the fields of an added or deleted array item as rows of their own', async function () {
+      const older = buildDoc();
+      const newer = buildDoc();
+      newer.section.rows.pop();
+      const { rows } = await apos.docVersions.getChangeList(req, [ {
+        older,
+        newer
+      } ]);
+      const [ item ] = rows;
+      assert.equal(item.oldText, 'Title root.section.rows.1');
+      assert.deepEqual(item.fieldRows.map(row => [
+        row.path.slice(3).map(segment => segment.name).join('.'),
+        row.type,
+        row.oldText,
+        row.newText
+      ]), [
+        [ 'title', 'deleted', 'Title root.section.rows.1', '' ],
+        [ 'shout', 'deleted', 'Hello', '' ],
+        [ 'count', 'deleted', '2', '' ],
+        [ 'ratio', 'deleted', '0.5', '' ],
+        [ 'flag', 'deleted', 'false', '' ],
+        [ 'choice', 'deleted', 'One', '' ],
+        [ 'tags', 'deleted', 'One', '' ],
+        [ 'when', 'deleted', '2026-01-01', '' ],
+        [ 'at', 'deleted', '10:00:00', '' ],
+        [ 'link', 'deleted', 'https://example.com/', '' ],
+        [ 'mail', 'deleted', 'someone@example.com', '' ],
+        [ 'body', 'deleted', 'Body root.section.rows.1', '' ],
+        [ 'tint', 'deleted', '#ff0000', '' ],
+        [ 'content.root.section.rows.1.content.1', 'deleted', 'Rich root.section.rows.1', '' ]
+      ]);
+      assert(item.fieldRows.every(row => row.diff.length));
+
+      const { rows: [ added ] } = await apos.docVersions.getChangeList(req, [ {
+        older: newer,
+        newer: older
+      } ]);
+      assert.equal(added.type, 'added');
+      assert.deepEqual(
+        added.fieldRows.slice(0, 2).map(row => [ row.type, row.oldText, row.newText ]),
+        [
+          [ 'added', '', 'Title root.section.rows.1' ],
+          [ 'added', '', 'Hello' ]
+        ]
+      );
     });
 
     it('should label an array item by its ordinal when its title is empty', async function () {
@@ -2827,6 +2899,19 @@ describe('Document Versions diff engine', function () {
           '@apostrophecms/document-versions:ai': 'assisted'
         });
       });
+
+      it('should take the option by its older name', function () {
+        const older = buildProject();
+        const newer = buildProject();
+        older.zone.items.push({
+          _id: 'legacy',
+          metaType: 'widget',
+          type: 'legacy-cell'
+        });
+        const doc = apos.docVersions.getAnnotatedDoc(req, older, newer);
+        assert.deepEqual(doc.zone.items.map(item => item._id), [ 'zone-text', 'zone-card' ]);
+        assert.equal(doc.aposMeta.zone[HIGHLIGHT], true);
+      });
     });
 
     it('should mark the widget that changed places, not the widgets it passed', function () {
@@ -3580,6 +3665,56 @@ describe('Document Versions diff engine', function () {
       ]);
     });
 
+    it('should read a version that lists the fields AI wrote as two edits', function () {
+      const pairs = pairsOf({
+        edit: doc => {
+          doc.title = 'By AI';
+          doc.subtitle = 'By hand';
+        }
+      });
+      pairs[0].aiFields = [ 'title' ];
+      assert.deepEqual(apos.docVersions.getConsolidatedRows(req, pairs).map(brief), [
+        [ 'modified', 'string', 'title', 'changed' ],
+        [ 'added', 'string', 'subtitle', false ]
+      ]);
+    });
+
+    it('should call a listed field changed by hand in the next version assisted', function () {
+      const pairs = pairsOf(
+        {
+          edit: doc => {
+            doc.title = 'By AI';
+            doc.subtitle = 'By hand';
+          }
+        },
+        {
+          edit: doc => {
+            doc.title = 'By hand';
+          }
+        }
+      );
+      pairs[0].aiFields = [ 'title' ];
+      assert.deepEqual(apos.docVersions.getConsolidatedRows(req, pairs).map(brief), [
+        [ 'modified', 'string', 'title', 'assisted' ],
+        [ 'added', 'string', 'subtitle', false ]
+      ]);
+    });
+
+    it('should read a version saved with AI whole, whatever it lists', function () {
+      const pairs = pairsOf({
+        ai: true,
+        edit: doc => {
+          doc.title = 'By AI';
+          doc.subtitle = 'By AI';
+        }
+      });
+      pairs[0].aiFields = [ 'title' ];
+      assert.deepEqual(
+        apos.docVersions.getConsolidatedRows(req, pairs).map(row => row.ai),
+        [ 'changed', 'changed' ]
+      );
+    });
+
     it('should give each moved item AI\'s part in its own moves', function () {
       const toTop = doc => {
         const { items } = getRows(doc)[0].content;
@@ -3599,6 +3734,110 @@ describe('Document Versions diff engine', function () {
       assert.equal(row.kind, 'area');
       assert.equal(row.ai, 'assisted');
       assert.deepEqual([ ...row.aiItems ], [ [ moved, 'assisted' ] ]);
+    });
+  });
+
+  describe('isWithinFields', function () {
+    function article() {
+      return {
+        _id: 'a1:en:draft',
+        aposDocId: 'a1',
+        type: 'article',
+        title: 'Title',
+        int: 1,
+        object: {
+          key1: 'One',
+          key2: 'Two'
+        },
+        main: {
+          _id: 'area1',
+          metaType: 'area',
+          items: [ text('w1'), text('w2'), text('w3') ]
+        },
+        array: [ item('i1'), item('i2') ]
+      };
+    }
+    function text(_id) {
+      return {
+        _id,
+        metaType: 'widget',
+        type: '@apostrophecms/rich-text',
+        content: `<p>${_id}</p>`
+      };
+    }
+    function item(_id) {
+      return {
+        _id,
+        metaType: 'arrayItem',
+        label: `Label ${_id}`,
+        value: `Value ${_id}`
+      };
+    }
+    // The paths of the rows of `edit` that `fields` hold, sorted
+    function within(edit, fields) {
+      const older = article();
+      const newer = article();
+      edit(newer);
+      return apos.docVersions.getChangeRows(req, older, newer)
+        .filter(row => apos.docVersions.isWithinFields(row, fields))
+        .map(row => row.path.map(segment => segment.name).join('.'))
+        .sort();
+    }
+    const moveToTop = _id => doc => {
+      const { items } = doc.main;
+      items.unshift(...items.splice(items.findIndex(widget => widget._id === _id), 1));
+    };
+
+    it('should hold a top-level field and what is below it', function () {
+      const edit = doc => {
+        doc.title = 'Renamed';
+        doc.int = 2;
+        doc.object.key1 = 'Changed';
+      };
+      assert.deepEqual(within(edit, [ 'title', 'object' ]), [ 'object.key1', 'title' ]);
+    });
+
+    it('should hold a field below a top-level one by its dotted path', function () {
+      const edit = doc => {
+        doc.object.key1 = 'Changed';
+        doc.object.key2 = 'Changed';
+      };
+      assert.deepEqual(within(edit, [ 'object.key2' ]), [ 'object.key2' ]);
+    });
+
+    it('should hold an item\'s field, or the item written whole', function () {
+      const edit = doc => {
+        doc.array[0].label = 'Changed';
+        doc.array[0].value = 'Changed';
+        doc.array[1].label = 'Changed';
+      };
+      assert.deepEqual(within(edit, [ '@i1.label' ]), [ 'array.i1.label' ]);
+      assert.deepEqual(within(edit, [ '@i1' ]), [ 'array.i1.label', 'array.i1.value' ]);
+    });
+
+    it('should hold a rich text widget\'s markup by its content', function () {
+      const edit = doc => {
+        doc.main.items[0].content = '<p>Changed</p>';
+        doc.main.items[1].content = '<p>Changed</p>';
+      };
+      assert.deepEqual(within(edit, [ '@w1.content' ]), [ 'main.w1' ]);
+      assert.deepEqual(within(edit, [ '@w1' ]), [ 'main.w1' ]);
+    });
+
+    it('should hold an order its area holds, or the widgets written whole explain', function () {
+      const edit = moveToTop('w3');
+      assert.deepEqual(within(edit, [ '@w3' ]), [ 'main' ]);
+      assert.deepEqual(within(edit, [ 'main' ]), [ 'main' ]);
+      assert.deepEqual(within(edit, [ '@w3.content' ]), []);
+      assert.deepEqual(within(edit, [ '@w9' ]), []);
+    });
+
+    it('should leave an order the widgets written whole do not explain', function () {
+      const edit = doc => {
+        doc.main.items.reverse();
+      };
+      assert.deepEqual(within(edit, [ '@w3' ]), []);
+      assert.deepEqual(within(edit, [ '@w3', '@w1' ]), [ 'main' ]);
     });
   });
 

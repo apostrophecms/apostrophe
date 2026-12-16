@@ -130,7 +130,7 @@ npm install @apostrophecms/apostrophe-astro
 
 *Astro 5.x, 6.x and 7.x are supported (`astro >=5.0.0 <8.0.0`). Node.js 22.19 or newer is required.*
 
-> If you are upgrading from an earlier release of this integration, see [MIGRATION.md](./MIGRATION.md) for
+> If you are upgrading from an earlier release of this integration, see the [upgrade guide](https://apostrophecms.com/docs/guide/migration/upgrading-apostrophe-astro.html) for
 > the Astro v6/v7 notes, the deprecated `lib/` import paths, and the removal of the private Vite virtual modules.
 
 ## Security
@@ -139,6 +139,21 @@ You **must** set the `APOS_EXTERNAL_FRONT_KEY` environment variable to a secret
 value when running your Astro project, and also set the same variable to the same value when running your Apostrophe application.
 This ensures that other sites on the web cannot fetch excessive amounts of
 information from ApostropheCMS without your permission.
+
+### Cross-site form submissions
+
+Astro refuses cross-site form submissions to on-demand routes (`security.checkOrigin`); Astro 5 and 6 also refuse ones
+with no `Origin`. That check would also refuse the requests AI tools such as ChatGPT and Cursor send when they connect
+to Apostrophe's MCP server: OAuth requires their token requests to be form posts, and they come from another origin, or
+from a server with none. Astro can't leave out a single route, so in SSR mode this integration turns Astro's check off
+and runs the same check itself, first, for every on-demand route, Astro Actions included, except Apostrophe's OAuth
+`token`, `revoke` and `register` endpoints. Those endpoints take no identity from a session or a cookie, so a
+cross-site request has nothing to borrow.
+
+The check follows Astro 7's rules on every Astro version: `Sec-Fetch-Site` decides when the browser sends it, then
+`Origin` must be the site's own, and a request with neither header passes, since no browser sent it.
+
+If your project sets `security: { checkOrigin: false }`, the integration leaves it that way and adds no check.
 
 ## Configuration (Astro)
 
@@ -341,10 +356,11 @@ the standard name for this template in ApostropheCMS.
 
 ### Special template names
 
-The integration comes with two additional special template names that can be mapped to Astro templates.
+The integration comes with three additional special template names that can be mapped to Astro templates.
 You should not add a module name to these special names:
 
 * `apos-fetch-error`: served when Apostrophe generates a 500-class error. The integration will set Astro's response status to 500.
+* `apos-forbidden`: served when Apostrophe refuses the request, for instance a logged-out visitor asking for the draft of a page with `?aposMode=draft`. The integration will set Astro's response status to 403. If you don't map it, your `@apostrophecms/page:notFound` template is used.
 * `apos-no-template`: served when there is no mapping corresponding to the Apostrophe page type for this page.
 
 See below for an example Astro template for the `@apostrophe-cms/home-page` type. But first,
@@ -745,6 +761,15 @@ found, `aposData.notFound` will be set to true. The example `[...slug].astro`
 file provided above includes logic to set Astro's status code to 404 in this
 situation.
 
+## 403 Forbidden
+
+When Apostrophe refuses the request, for instance a logged-out visitor asking
+for the draft of a page with `?aposMode=draft`, `aposData.forbidden` is set to
+true and the `apos-forbidden` template is rendered (see "Special template
+names"). The integration sets Astro's status code to 403 for you. If your
+project sets its own caching headers, treat this response like a 404 and do not
+let it be cached.
+
 ## Reserved routes
 
 As this integration proxies certain Apostrophe endpoints, there are some routes that are taken by those endpoints:
@@ -918,7 +943,7 @@ scripts:
 * `getAposHost`, `isStaticBuild` — resolved integration state
 * `getAllStaticPaths`, `getAllUrlMetadata`, `getLocales` — see [Static builds](#static-builds)
 
-Importing these from their old `lib/` paths still works but is deprecated; see [MIGRATION.md](./MIGRATION.md) for
+Importing these from their old `lib/` paths still works but is deprecated; see the [upgrade guide](https://apostrophecms.com/docs/guide/migration/upgrading-apostrophe-astro.html) for
 the mapping.
 
 ## Calling Apostrophe APIs from components and widgets
@@ -1010,7 +1035,7 @@ and so on) and the attachment files your pages reference. What gets copied is co
 > [!TIP]
 > If your project sets `security.allowedDomains` in `astro.config.mjs`, restrict it to SSR. Astro v6 and v7 read
 > request headers during prerendering, which produces a spurious warning for every page built. See
-> [MIGRATION.md](./MIGRATION.md) for the details.
+> the [upgrade guide](https://apostrophecms.com/docs/guide/migration/upgrading-apostrophe-astro.html) for the details.
 
 ## Output and logging
 
@@ -1031,7 +1056,7 @@ partially. Reinstall or clear the two directories above and restart the dev serv
 
 > Earlier versions of this package used private Vite virtual modules named `virtual:apostrophe-config` and
 > `virtual:apostrophe-doctypes`. They have been removed. If your project imported either of them directly, see
-> [MIGRATION.md](./MIGRATION.md).
+> the [upgrade guide](https://apostrophecms.com/docs/guide/migration/upgrading-apostrophe-astro.html).
 
 ### Widget Render Hook
 

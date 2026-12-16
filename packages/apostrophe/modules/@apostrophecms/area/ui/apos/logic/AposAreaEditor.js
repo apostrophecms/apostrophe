@@ -1,4 +1,5 @@
 import { createId } from 'apostrophe/lib/beneath.js';
+import { isSameOutsideValue } from 'Modules/@apostrophecms/ui/utils';
 import { unref } from 'vue';
 import { mapState, mapActions } from 'pinia';
 import AposThemeMixin from 'Modules/@apostrophecms/ui/mixins/AposThemeMixin';
@@ -8,6 +9,9 @@ import { useWidgetStore } from 'Modules/@apostrophecms/ui/stores/widget';
 import { useWidgetGraphStore } from 'Modules/@apostrophecms/ui/stores/widgetGraph';
 import cloneWidget from 'Modules/@apostrophecms/area/lib/clone-widget.js';
 import applyPatch, { takePrior } from 'Modules/@apostrophecms/area/lib/apply-patch.js';
+import { contiguousRange, restorePushes } from 'Modules/@apostrophecms/area/lib/widget-selection.js';
+import { notifyClipboard, runWidgetBatch } from 'Modules/@apostrophecms/area/lib/batch-widgets.js';
+import { selectionScope as scopeOf } from 'Modules/@apostrophecms/area/lib/widget-selection-dom.js';
 import { withoutHistory } from 'Modules/@apostrophecms/admin-bar/lib/history.js';
 import { klona } from 'klona';
 
@@ -17,7 +21,19 @@ export default {
     aposGraphKey: {
       from: 'aposGraphKey',
       default: null
+    },
+    // A read only view, such as See Changes or a document version: no
+    // controls are mounted
+    aposReadOnly: {
+      from: 'aposReadOnly',
+      default: false
     }
+  },
+  // For the widgets of this area, see `addBeside`
+  provide() {
+    return {
+      aposAreaAddBeside: (...args) => this.addBeside(...args)
+    };
   },
   props: {
     docId: {
@@ -102,7 +118,19 @@ export default {
     };
   },
   computed: {
-    ...mapState(useWidgetStore, [ 'focusedWidget', 'hoveredWidget', 'focusedArea' ]),
+    // Nothing changes the area in a read only view or for a read only field,
+    // the keyboard shortcuts included
+    readOnly() {
+      return !!(this.aposReadOnly || this.field?.readOnly);
+    },
+    ...mapState(useWidgetStore, [
+      'focusedWidget',
+      'hoveredWidget',
+      'focusedArea',
+      'selectedWidgetIds',
+      'selectionGraphKey',
+      'selectionScope'
+    ]),
     isEmptySingleton() {
       return this.next.length === 0 &&
         this.options.widgets &&
@@ -214,10 +242,16 @@ export default {
     this.unbindEventListeners();
   },
   methods: {
-    ...mapActions(useWidgetStore, [ 'setFocusedArea', 'setFocusedWidget' ]),
+    ...mapActions(useWidgetStore, [
+      'setFocusedArea',
+      'setFocusedWidget',
+      'setWidgetSelection',
+      'scrollToWidget'
+    ]),
     ...mapActions(useModalStore, [ 'isOnTop' ]),
     ...mapActions(useWidgetGraphStore, {
-      storeGetAncestors: 'getAncestors'
+      storeGetAncestors: 'getAncestors',
+      storeHasAncestor: 'hasAncestor'
     }),
     bindEventListeners() {
       apos.bus.$on('area-updated', this.areaUpdatedHandler);
@@ -227,6 +261,9 @@ export default {
       apos.bus.$on('command-menu-area-duplicate-widget', this.handleDuplicate);
       apos.bus.$on('command-menu-area-paste-widget', this.handlePaste);
       apos.bus.$on('command-menu-area-remove-widget', this.handleRemove);
+      apos.bus.$on('widget-edit', this.onWidgetEdit);
+      apos.bus.$on('widget-selection-collect', this.onSelectionCollect);
+      apos.bus.$on('widget-selection-mutate', this.onSelectionMutate);
       apos.bus.$on('context-history-apply', this.contextHistoryApplyHandler);
       window.addEventListener('keydown', this.focusParentEvent);
     },
@@ -238,6 +275,9 @@ export default {
       apos.bus.$off('command-menu-area-duplicate-widget', this.handleDuplicate);
       apos.bus.$off('command-menu-area-paste-widget', this.handlePaste);
       apos.bus.$off('command-menu-area-remove-widget', this.handleRemove);
+      apos.bus.$off('widget-edit', this.onWidgetEdit);
+      apos.bus.$off('widget-selection-collect', this.onSelectionCollect);
+      apos.bus.$off('widget-selection-mutate', this.onSelectionMutate);
       apos.bus.$off('context-history-apply', this.contextHistoryApplyHandler);
       window.removeEventListener('keydown', this.focusParentEvent);
     },
@@ -247,45 +287,29 @@ export default {
     isInsideFocusedArea() {
       return this.focusedArea === this.areaId;
     },
-    resetFocusedArea() {
+    // A click that keeps the widget selection, as on the selection's toolbar
+    // and its menus, keeps the area the selection is in
+    resetFocusedArea(event) {
       if (this.focusedArea !== this.areaId) {
+        return;
+      }
+      if (
+        event?.composedPath?.()
+          .some(el => el.matches?.('[data-apos-ignore-unfocus="true"]'))
+      ) {
         return;
       }
 
       this.setFocusedArea(null);
     },
     handleCopy() {
-      if (
-        !this.isInsideFocusedArea() ||
-        this.isInsideContentEditable() ||
-        this.focusedWidgetIndex === -1
-      ) {
-        return;
-      }
-
-      this.copy({ index: this.focusedWidgetIndex });
+      this.runWidgetCommand('copy');
     },
     handleCut() {
-      if (
-        !this.isInsideFocusedArea() ||
-        this.isInsideContentEditable() ||
-        this.focusedWidgetIndex === -1
-      ) {
-        return;
-      }
-
-      this.cut({ index: this.focusedWidgetIndex });
+      this.runWidgetCommand('cut');
     },
     handleDuplicate() {
-      if (
-        !this.isInsideFocusedArea() ||
-        this.isInsideContentEditable() ||
-        this.focusedWidgetIndex === -1
-      ) {
-        return;
-      }
-
-      this.clone({ index: this.focusedWidgetIndex });
+      this.runWidgetCommand('clone');
     },
     handlePaste() {
       if (
@@ -299,15 +323,100 @@ export default {
       this.paste({ index: Math.max(this.focusedWidgetIndex, 0) });
     },
     handleRemove() {
-      if (
-        !this.isInsideFocusedArea() ||
-        this.isInsideContentEditable() ||
-        this.focusedWidgetIndex === -1
-      ) {
+      this.runWidgetCommand('remove');
+    },
+    // `widget-edit` opens the editor of the widget selected alone, as a
+    // double click does, from outside the area. Only the area holding the
+    // selection answers, so a widget both on the page and in a modal opens
+    // once
+    onWidgetEdit({ widgetId } = {}) {
+      if ((this.selectedWidgetIds.length > 1) || !this.isInsideFocusedArea() ||
+        (this.focusedWidget !== widgetId) || (this.focusedWidgetIndex === -1)) {
         return;
       }
-
-      this.remove({ index: this.focusedWidgetIndex });
+      this.edit({ index: this.focusedWidgetIndex });
+    },
+    // Every area editor hears the shortcut. A multi-selection runs once,
+    // from the area that owns the focused widget. A single widget runs
+    // only in the focused area. The name is both the batch and the method.
+    runWidgetCommand(name) {
+      if (this.isInsideContentEditable()) {
+        return;
+      }
+      if (this.selectedWidgetIds.length > 1) {
+        if (this.ownsFocusedWidget()) {
+          this.runSelectionBatch(name);
+        }
+        return;
+      }
+      if (!this.isInsideFocusedArea() || this.focusedWidgetIndex === -1) {
+        return;
+      }
+      this[name]({ index: this.focusedWidgetIndex });
+    },
+    ownsFocusedWidget() {
+      return this.inSelectionScope() &&
+        this.next.some((widget) => widget._id === this.focusedWidget);
+    },
+    // The page and a modal can both hold an area with the same widgets in
+    // it, as when the widget editor shows a layout's columns. Only the
+    // copy in the selection's scope takes part in a batch.
+    inSelectionScope() {
+      return !this.selectionScope || scopeOf(this.$el) === this.selectionScope;
+    },
+    runSelectionBatch(name) {
+      const graphKey = this.selectionGraphKey || unref(this.aposGraphKey);
+      runWidgetBatch(name, {
+        hasAncestor: (id, ancestorId) => {
+          return graphKey ? this.storeHasAncestor(graphKey, id, ancestorId) : false;
+        }
+      });
+    },
+    onSelectionCollect(bag) {
+      if (this.foreign || !bag?.entries || !this.inSelectionScope()) {
+        return;
+      }
+      const selected = new Set(this.selectedWidgetIds);
+      this.next.forEach((widget, index) => {
+        if (selected.has(widget._id)) {
+          bag.entries.push({
+            widget: klona(widget),
+            index,
+            widgetOptions: this.options.widgets?.[widget.type]
+          });
+        }
+      });
+    },
+    onSelectionMutate({
+      name, ids, changes, clones, widgets
+    } = {}) {
+      if (this.foreign || !ids?.length || !this.inSelectionScope()) {
+        return;
+      }
+      const idSet = new Set(ids);
+      const mine = this.next.filter((widget) => idSet.has(widget._id));
+      if (!mine.length) {
+        return;
+      }
+      if (name === 'remove') {
+        const change = this.removeSelected(mine, {
+          emit: !Array.isArray(changes)
+        });
+        if (Array.isArray(changes) && change) {
+          changes.push(change);
+        }
+      } else if (name === 'up') {
+        this.moveSelected(mine, -1);
+      } else if (name === 'down') {
+        this.moveSelected(mine, 1);
+      } else if (name === 'clone') {
+        this.cloneSelected(mine, {
+          changes,
+          clones
+        });
+      } else if (name === 'update') {
+        this.updateSelected(widgets, changes);
+      }
     },
     areaUpdatedHandler(area) {
       for (const item of this.next) {
@@ -361,9 +470,13 @@ export default {
     },
     // The context bar is undoing or redoing an edit, and asks whoever holds
     // the content it touched to show the result. A widget that changed is
-    // rendered again, the rest of the page is left alone
+    // rendered again, the rest of the page is left alone. A read only view
+    // leaves it unclaimed, so the page is rendered again whole: what it
+    // shows can be marked with changes, and must not be handed back to the
+    // history as content
     contextHistoryApplyHandler(event) {
       if (
+        this.readOnly ||
         this.foreign ||
         !this.docId ||
         (this.docId !== window.apos.adminBar.contextId) ||
@@ -371,7 +484,9 @@ export default {
       ) {
         return;
       }
-      const result = applyPatch(this.id, this.next, event.patch);
+      const result = applyPatch(this.id, this.next, event.patch, {
+        base: event.base
+      });
       if (!result) {
         return;
       }
@@ -409,7 +524,7 @@ export default {
       }
     },
     async editStyles({ widgetId, index }) {
-      if (this.foreign) {
+      if (this.readOnly || this.foreign) {
         return;
       }
       const widget = this.next.find(({ _id }) => _id === widgetId);
@@ -444,6 +559,9 @@ export default {
       }
     },
     async up({ index }) {
+      if (this.readOnly) {
+        return;
+      }
       if (this.docId === window.apos.adminBar.contextId) {
         const $item = this.next[index]._id;
         const neighbor = this.next[index - 1]._id;
@@ -475,6 +593,9 @@ export default {
       ];
     },
     async down({ index }) {
+      if (this.readOnly) {
+        return;
+      }
       if (this.docId === window.apos.adminBar.contextId) {
         const $item = this.next[index]._id;
         const neighbor = this.next[index + 1]._id;
@@ -505,7 +626,187 @@ export default {
         ...this.next.slice(index + 2)
       ];
     },
+    removeSelected(widgets, { emit = true } = {}) {
+      const idSet = new Set(widgets.map((widget) => widget._id));
+      const indexes = widgets
+        .map((widget) => this.next.findIndex((item) => item._id === widget._id))
+        .filter((index) => index !== -1)
+        .sort((a, b) => a - b);
+      if (!indexes.length) {
+        return null;
+      }
+      const removed = indexes.map((index) => klona(this.next[index]));
+      let change = null;
+      if (this.docId === window.apos.adminBar.contextId) {
+        // Widgets that were not next to each other go back into their own
+        // places, so undo is a list of patches, one for each run of them
+        const pushes = restorePushes(
+          klona(this.next),
+          removed.map((widget) => widget._id)
+        );
+        change = {
+          patch: {
+            $pullAllById: {
+              [`@${this.id}.items`]: removed.map((widget) => widget._id)
+            }
+          },
+          inverse: pushes.map((push) => ({
+            $push: {
+              [`@${this.id}.items`]: push
+            }
+          })),
+          target: {
+            widgetId: removed[0]._id,
+            anchorId: pushes[0].$before || pushes[0].$after
+          }
+        };
+        if (emit) {
+          this.contextEdited(change.patch, change.inverse, change.target);
+        }
+      }
+      this.next = this.next.filter((widget) => !idSet.has(widget._id));
+      return change;
+    },
+    moveSelected(widgets, direction) {
+      const ids = widgets.map((widget) => widget._id);
+      const range = contiguousRange(this.next.map((widget) => widget._id), ids);
+      if (!range) {
+        return;
+      }
+      if (direction < 0) {
+        if (range.first === 0) {
+          return;
+        }
+        const neighbor = this.next[range.first - 1];
+        const firstId = this.next[range.first]._id;
+        const lastId = this.next[range.last]._id;
+        if (this.docId === window.apos.adminBar.contextId) {
+          this.contextEdited(
+            {
+              $move: {
+                [`@${this.id}.items`]: {
+                  $item: neighbor._id,
+                  $after: lastId
+                }
+              }
+            },
+            {
+              $move: {
+                [`@${this.id}.items`]: {
+                  $item: neighbor._id,
+                  $before: firstId
+                }
+              }
+            },
+            { widgetId: firstId }
+          );
+        }
+        const next = [ ...this.next ];
+        const [ item ] = next.splice(range.first - 1, 1);
+        next.splice(range.last, 0, item);
+        this.next = next;
+        return;
+      }
+      if (range.last >= this.next.length - 1) {
+        return;
+      }
+      const neighbor = this.next[range.last + 1];
+      const firstId = this.next[range.first]._id;
+      const lastId = this.next[range.last]._id;
+      if (this.docId === window.apos.adminBar.contextId) {
+        this.contextEdited(
+          {
+            $move: {
+              [`@${this.id}.items`]: {
+                $item: neighbor._id,
+                $before: firstId
+              }
+            }
+          },
+          {
+            $move: {
+              [`@${this.id}.items`]: {
+                $item: neighbor._id,
+                $after: lastId
+              }
+            }
+          },
+          { widgetId: firstId }
+        );
+      }
+      const next = [ ...this.next ];
+      const [ item ] = next.splice(range.last + 1, 1);
+      next.splice(range.first, 0, item);
+      this.next = next;
+    },
+    // Replace each widget with the one in `widgets` that has its `_id`. The
+    // batch reports the edit, which `changes` collects.
+    updateSelected(widgets, changes) {
+      const patch = {};
+      const inverse = {};
+      const updates = new Map();
+      for (const updated of widgets || []) {
+        const prior = this.next.find((widget) => widget._id === updated._id);
+        if (!prior) {
+          continue;
+        }
+        updated.aposPlaceholder = false;
+        if (!updated.metaType) {
+          updated.metaType = 'widget';
+        }
+        patch[`@${updated._id}`] = updated;
+        inverse[`@${updated._id}`] = klona(prior);
+        updates.set(updated._id, updated);
+      }
+      if (!updates.size) {
+        return;
+      }
+      if (this.docId === window.apos.adminBar.contextId) {
+        changes.push({
+          patch,
+          inverse,
+          target: { widgetId: [ ...updates.keys() ][0] }
+        });
+      }
+      this.next = this.next.map((widget) => updates.get(widget._id) || widget);
+      for (const id of updates.keys()) {
+        this.edited[id] = true;
+      }
+    },
+    // Whether `count` more widgets fit in the area, telling the user when
+    // they do not.
+    roomFor(count) {
+      const max = this.options.max || this.field?.max;
+      if (max && (this.next.length + count > max)) {
+        apos.notify('This area cannot hold more widgets', {
+          type: 'warning',
+          dismiss: true
+        });
+        return false;
+      }
+      return true;
+    },
+    // The batch reports the edit in `changes` and selects `clones`.
+    cloneSelected(widgets, { changes, clones } = {}) {
+      if (!this.roomFor(widgets.length)) {
+        return;
+      }
+      const lastIndex = Math.max(...widgets.map((widget) => {
+        return this.next.findIndex((item) => item._id === widget._id);
+      }));
+      const copies = widgets.map((widget) => cloneWidget(widget));
+      this.insertMany({
+        index: lastIndex + 1,
+        widgets: copies,
+        select: false,
+        changes
+      });
+      clones?.push(...copies.map((widget) => widget._id));
+    },
     async remove({ index }, { autosave = true } = {}) {
+      if (this.readOnly) {
+        return;
+      }
       delete this.beforePreview[this.next[index]?._id];
       if (autosave && (this.docId === window.apos.adminBar.contextId)) {
         const widget = this.next[index];
@@ -549,23 +850,26 @@ export default {
       }
     },
     async cut({ index }) {
+      if (this.readOnly) {
+        return;
+      }
       apos.area.widgetClipboard.set(this.next[index]);
       await this.remove({ index });
-      apos.notify('Widget cut to clipboard', {
-        type: 'success',
-        icon: 'content-cut-icon',
-        dismiss: true
-      });
+      notifyClipboard('cut', 1);
     },
+    // Never in a read only view: what it shows can be marked with its
+    // changes, which a paste would save as content
     async copy({ index }) {
+      if (this.readOnly) {
+        return;
+      }
       apos.area.widgetClipboard.set(this.next[index]);
-      apos.notify('Widget copied to clipboard', {
-        type: 'success',
-        icon: 'content-copy-icon',
-        dismiss: true
-      });
+      notifyClipboard('copy', 1);
     },
     async edit({ index }) {
+      if (this.readOnly) {
+        return;
+      }
       if (this.foreign) {
         try {
           const doc = await apos.http.get(
@@ -633,6 +937,9 @@ export default {
       }
     },
     clone({ index }) {
+      if (this.readOnly) {
+        return;
+      }
       const widget = cloneWidget(this.next[index]);
       this.insert({
         widget,
@@ -640,21 +947,30 @@ export default {
       });
     },
     async paste({ index }) {
-      const clipboard = apos.area.widgetClipboard.get();
-      if (clipboard) {
-        const widget = clipboard;
-        const allowed = this.contextMenuOptions.menu.find(
-          option => option.name === widget.type
-        );
-        if (allowed) {
-          this.add({
-            index,
-            clipboard
-          });
-        }
+      if (this.readOnly) {
+        return;
       }
+      const widgets = apos.area.widgetClipboard.getMany();
+      if (!widgets.length) {
+        return;
+      }
+      const allowed = widgets.every((widget) => {
+        return this.contextMenuOptions.menu.find((option) => {
+          return option.name === widget.type;
+        });
+      });
+      if (!allowed) {
+        return;
+      }
+      return this.add({
+        index,
+        clipboard: widgets.length === 1 ? widgets[0] : widgets
+      });
     },
     async update(updated, { autosave = true, reverting = false } = {}) {
+      if (this.readOnly) {
+        return;
+      }
       // Before anything below can change it. A caller that changed the
       // widget in place rather than handing us a new one has already lost
       // the state we would need to put back, so no inverse is recorded and
@@ -699,14 +1015,45 @@ export default {
     },
     // Add a widget into an area. index is required, along
     // with one and only one of name, widget or clipboard.
-    // If widget is passed it is inserted directly. If
-    // clipboard is passed it is cloned and inserted.
+    // If widget is passed it is inserted directly; it may be an array of
+    // widgets, inserted in order as one undo step. If clipboard is passed
+    // it is cloned and inserted; it may also be an array.
     async add({
       index,
       name,
       widget,
       clipboard
     }) {
+      if (this.readOnly) {
+        return;
+      }
+      if (Array.isArray(clipboard)) {
+        const allowed = clipboard.every((widget) => {
+          return this.contextMenuOptions.menu.find((option) => {
+            return option.name === widget.type;
+          });
+        });
+        if (!allowed || !this.roomFor(clipboard.length)) {
+          return;
+        }
+        const clones = clipboard.map((widget) => cloneWidget(widget));
+        return this.insertMany({
+          index,
+          widgets: clones,
+          select: 'all'
+        });
+      }
+      // Several widgets from a create widget operation, inserted as given
+      if (Array.isArray(widget)) {
+        if (!widget.length || !this.roomFor(widget.length)) {
+          return;
+        }
+        return this.insertMany({
+          index,
+          widgets: widget,
+          select: 'all'
+        });
+      }
       if (clipboard) {
         clipboard = cloneWidget(clipboard);
         return this.insert({
@@ -720,27 +1067,31 @@ export default {
           index
         });
       }
-      if (this.widgetIsContextual(name)) {
+      const newWidget = await this.newWidgetOfType(name, index);
+      if (newWidget) {
         return this.insert({
-          widget: {
-            ...this.newWidget(name),
-            ...this.contextualWidgetDefaultData(name),
-            aposPlaceholder: this.widgetHasPlaceholder(name)
-          },
+          widget: newWidget,
           index
         });
+      }
+    },
+    // A new widget of the type `name`, to be inserted at `index`, as `add`
+    // would make it: through its editor modal if it has one, in which case
+    // null means the user cancelled
+    async newWidgetOfType(name, index) {
+      if (this.widgetIsContextual(name)) {
+        return {
+          ...this.newWidget(name),
+          ...this.contextualWidgetDefaultData(name),
+          aposPlaceholder: this.widgetHasPlaceholder(name)
+        };
       }
       if (!this.widgetHasInitialModal(name)) {
-        const newWidget = this.newWidget(name);
-        return this.insert({
-          widget: {
-            ...newWidget,
-            aposPlaceholder: this.widgetHasPlaceholder(name)
-          },
-          index
-        });
+        return {
+          ...this.newWidget(name),
+          aposPlaceholder: this.widgetHasPlaceholder(name)
+        };
       }
-
       const componentName = this.widgetEditorComponent(name);
       apos.area.activeEditor = this;
       const preview = this.widgetPreview(name, index, true);
@@ -754,12 +1105,94 @@ export default {
         preview
       });
       apos.area.activeEditor = null;
-      if (newWidget) {
-        return this.insert({
-          widget: newWidget,
-          index
+      return newWidget || null;
+    },
+    // Add a widget of the type `name` beside the widget `widgetId`, for that
+    // widget's own editor, as rich text's insert menu does.
+    //
+    // Once the new widget exists (the user may cancel its modal), `split` is
+    // called with `{ canSplit }`, whether there is room for two more
+    // widgets, and returns where the new widget goes:
+    //
+    // - `position`: `'before'` or `'after'` (the default) the widget
+    // - `update`: properties that change on the widget itself
+    // - `tail`: properties for a copy of the widget that follows the new
+    //   one, splitting the widget in two around it. Only when `canSplit`
+    //
+    // All of it is one edit, so that one undo takes it back.
+    async addBeside(widgetId, name, split) {
+      if (this.readOnly) {
+        return;
+      }
+      const indexOf = () => this.next.findIndex((widget) => widget._id === widgetId);
+      if (indexOf() === -1) {
+        return;
+      }
+      const widget = await this.newWidgetOfType(name, indexOf() + 1);
+      const at = indexOf();
+      if (!widget || (at === -1)) {
+        return;
+      }
+      if (!widget._id) {
+        widget._id = createId();
+      }
+      if (!widget.metaType) {
+        widget.metaType = 'widget';
+      }
+      const max = this.options.max || this.field?.max;
+      const canSplit = !max || (this.next.length + 2 <= max);
+      const {
+        position = 'after',
+        update = null,
+        tail = null
+      } = split?.({ canSplit }) || {};
+      const existing = this.next[at];
+      const updated = update
+        ? {
+          ...existing,
+          ...update
+        }
+        : existing;
+      const inserted = [ widget ];
+      if (tail && canSplit) {
+        inserted.push({
+          ...cloneWidget(existing),
+          ...tail
         });
       }
+      const items = (position === 'before')
+        ? [ ...this.next.slice(0, at), ...inserted, updated, ...this.next.slice(at + 1) ]
+        : [ ...this.next.slice(0, at), updated, ...inserted, ...this.next.slice(at + 1) ];
+      if (this.docId === window.apos.adminBar.contextId) {
+        this.contextEdited(
+          {
+            [`@${this.id}`]: {
+              _id: this.id,
+              metaType: 'area',
+              items
+            }
+          },
+          {
+            [`@${this.id}`]: {
+              _id: this.id,
+              metaType: 'area',
+              items: klona(this.next)
+            }
+          },
+          {
+            widgetId: widget._id,
+            anchorId: existing._id
+          }
+        );
+      }
+      this.next = items;
+      if (update) {
+        this.edited[existing._id] = true;
+      }
+      if (this.widgetIsContextual(widget.type)) {
+        this.edit({ index: items.indexOf(widget) });
+      }
+      this.setFocusedWidget(widget._id, this.areaId, { scrollTo: true });
     },
     widgetOptionsByType(name) {
       if (this.options.widgets) {
@@ -779,6 +1212,9 @@ export default {
     async insert({
       index, widget, autosave = true
     } = {}) {
+      if (this.readOnly) {
+        return;
+      }
       if (!widget._id) {
         widget._id = createId();
       }
@@ -827,9 +1263,14 @@ export default {
     // asked for: `AposAreaLayoutEditor` fills a new layout with columns that
     // way, so that undo takes back the layout the user added, columns and
     // all, and redo brings it back whole
+    // `changes`, an array, collects the edit for a batch to report instead
+    // of reporting it here.
     async insertMany({
-      index, widgets, autosave = true, history = true
+      index, widgets, autosave = true, history = true, select = 'last', changes = null
     } = {}) {
+      if (this.readOnly) {
+        return;
+      }
       if (!widgets?.length) {
         return;
       }
@@ -848,23 +1289,30 @@ export default {
         if (index < this.next.length) {
           push.$before = this.next[index]._id;
         }
-        const report = () => this.contextEdited(
-          {
+        const change = {
+          patch: {
             $push: {
               [`@${this.id}.items`]: push
             }
           },
-          {
+          inverse: {
             $pullAllById: {
               [`@${this.id}.items`]: widgets.map(widget => widget._id)
             }
           },
-          {
+          target: {
             widgetId: widgets[0]._id,
             anchorId: this.next[index]?._id || this.next[index - 1]?._id
           }
+        };
+        const report = () => this.contextEdited(
+          change.patch,
+          change.inverse,
+          change.target
         );
-        if (history) {
+        if (Array.isArray(changes)) {
+          changes.push(change);
+        } else if (history) {
           report();
         } else {
           withoutHistory(report);
@@ -876,9 +1324,30 @@ export default {
         ...this.next.slice(index)
       ];
       // Unlike `insert`, no editor is opened: these are widgets the editor
-      // provisioned rather than widgets the user picked
-      const last = widgets[widgets.length - 1];
-      this.setFocusedWidget(last._id, this.areaId, { scrollTo: true });
+      // provisioned rather than widgets the user picked.
+      // `select: 'last'` is a layout filling in its columns. `select: 'all'`
+      // is a paste or duplicate, and leaves that set selected when there
+      // is more than one. `false` inserts without moving the selection.
+      if (select === false) {
+        return;
+      }
+      const ids = widgets.map((widget) => widget._id);
+      if (select === 'all' && ids.length >= 2) {
+        this.setWidgetSelection({
+          selectedWidgetIds: ids,
+          selectionAnchorId: ids[0],
+          pinnedWidgetIds: ids
+        }, {
+          primaryId: ids[ids.length - 1],
+          areaId: this.areaId,
+          graphKey: unref(this.aposGraphKey),
+          scope: scopeOf(this.$el)
+        });
+        await this.$nextTick();
+        await this.scrollToWidget(ids[ids.length - 1]);
+        return;
+      }
+      this.setFocusedWidget(ids[ids.length - 1], this.areaId, { scrollTo: true });
     },
     widgetIsContextual(type) {
       return this.moduleOptions.widgetIsContextual[type];
@@ -955,8 +1424,23 @@ export default {
       }
     },
 
-    getValidItems() {
-      return this.items.filter(item => {
+    // Widgets from outside the editor, such as the assistant's, in place of
+    // those the area holds. Like `update`, a changed widget is a new object
+    // and an unchanged one keeps its own, so only changed widgets render
+    // again, in place
+    applyOutsideItems(items) {
+      const held = new Map(this.next.map(widget => [ widget._id, widget ]));
+      this.next = this.getValidItems(items).map(item => {
+        const widget = held.get(item._id);
+        if (widget && isSameOutsideValue(widget, item)) {
+          return widget;
+        }
+        this.edited[item._id] = true;
+        return item;
+      });
+    },
+    getValidItems(items = this.items) {
+      return items.filter(item => {
         if (!window.apos.modules[`${item.type}-widget`]) {
           // eslint-disable-next-line no-console
           console.warn(`The widget type ${item.type} exists in the content but is not configured.`);

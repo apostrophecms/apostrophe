@@ -1,7 +1,7 @@
 const htmlparser = require('htmlparser2');
 const escapeStringRegexp = require('escape-string-regexp');
 const { isPlainObject } = require('is-plain-object');
-const parseSrcset = require('parse-srcset');
+const parseSrcset = require('./lib/parse-srcset');
 const { parse: postcssParse } = require('postcss');
 const { naughtyHref: launderNaughtyHref } = require('launder');
 // Tags that can conceivably represent stand-alone media.
@@ -132,9 +132,15 @@ const VALID_HTML_ATTRIBUTE_NAME = /^[^\0\t\n\f\r /<=>]+$/;
 // (GHSA-c9rx-x947-fp3h).
 const MAX_IFRAME_FALLBACK_DEPTH = 8;
 
+// How many elements can be open at once. htmlparser2 does work proportional to
+// the number of open elements for each tag, so deeper markup could take time
+// quadratic in its length. Parsing stops there and the rest of the input is
+// discarded; no real document is nested this deeply (GHSA-c66r-83j7-mw2j).
+const MAX_PARSER_DEPTH = 1000;
+
 // `_fallback` is internal: it is set when re-sanitizing the fallback markup
-// of a discarded <iframe>, to carry the current nesting depth into the
-// recursive call.
+// of a discarded <iframe>, to carry the current nesting depth, and whether
+// the iframe is inside svg or math, into the recursive call.
 
 function sanitizeHtml(html, options, _fallback) {
   if (html == null) {
@@ -142,6 +148,7 @@ function sanitizeHtml(html, options, _fallback) {
   }
   const baseDepth = (_fallback && _fallback.depth) || 0;
   const iframeFallbackDepth = (_fallback && _fallback.iframeFallbackDepth) || 0;
+  const inheritedForeignContent = !!(_fallback && _fallback.foreignContent);
   if (typeof html === 'number') {
     html = html.toString();
   }
@@ -177,6 +184,9 @@ function sanitizeHtml(html, options, _fallback) {
 
   options = Object.assign({}, sanitizeHtml.defaults, options);
   options.parser = Object.assign({}, htmlParserDefaults, options.parser);
+  if (options.escapeHtml !== undefined && typeof options.escapeHtml !== 'function') {
+    throw new TypeError('escapeHtml must be a function');
+  }
 
   // Outside SVG and MathML, browsers parse `<![CDATA[` as a bogus comment that
   // ends at the first `>`, but htmlparser2 reads it to `]]>`, which hides any
@@ -218,13 +228,18 @@ function sanitizeHtml(html, options, _fallback) {
   // so markup inside is parsed as text on input but would otherwise be
   // re-emitted unescaped via the `ontext` branch below, allowing XSS bypass
   // when `xmp` is disallowed (which is the default).
-  const nonTextTagsArray = options.nonTextTags || [
+  const nonTextTagsArray = (options.nonTextTags || [
     'script',
     'style',
     'textarea',
     'option',
     'xmp'
-  ];
+  ]).map(tag => tag.toLowerCase());
+  // Browsers fold tag and attribute names to lower case, so the checks below
+  // compare lowercased names even when the parser options preserve their
+  // case (GHSA-4m5f-qw5x-r9c8).
+  const schemeCheckedAttributes = (options.allowedSchemesAppliedToAttributes || [])
+    .map(attribute => attribute.toLowerCase());
   let allowedAttributesMap;
   let allowedAttributesGlobMap;
   if (options.allowedAttributes) {
@@ -306,15 +321,31 @@ function sanitizeHtml(html, options, _fallback) {
   // much earlier. `rawTextEnd` is the source offset where the browser ends the
   // <noscript> being discarded, and `skipRawText` is set while htmlparser2 has
   // already closed it but the browser has not, so that we keep discarding
-  // until we reach that offset (GHSA-x3q4-9hxx-gx8m).
+  // until we reach that offset (GHSA-x3q4-9hxx-gx8m). In recursiveEscape
+  // mode, `rawTextFrame` is the escaped <noscript> whose browser end is
+  // `rawTextEnd`; if htmlparser2 closes it early, the rest of its browser raw
+  // text is escaped as text (GHSA-8mgp-5mfc-m69w).
   let rawTextEnd;
   let skipRawText;
+  let rawTextFrame;
   let addedText = false;
+  // Number of elements the parser has open, and whether we stopped it
+  // because that number exceeded `MAX_PARSER_DEPTH`
+  let parserDepth = 0;
+  let parserStopped = false;
 
   initializeState();
 
-  const parser = new htmlparser.Parser({
+  const handlers = {
     onopentag: function(name, attribs) {
+      if (parserStopped) {
+        return;
+      }
+      if (++parserDepth > MAX_PARSER_DEPTH) {
+        parserStopped = true;
+        parser.pause();
+        return;
+      }
       if (options.onOpenTag) {
         options.onOpenTag(name, attribs);
       }
@@ -331,6 +362,12 @@ function sanitizeHtml(html, options, _fallback) {
       }
       if (skipText) {
         skipTextDepth++;
+        // A <noscript> inside the discarded element is raw text in the
+        // browser too, which may outlast the discarded element
+        // (GHSA-8mgp-5mfc-m69w).
+        if (rawTextEnd === null && name.toLowerCase() === 'noscript') {
+          rawTextEnd = findRawTextEnd('noscript', parser.endIndex + 1);
+        }
         return;
       }
       const frame = new Frame(name, attribs);
@@ -363,17 +400,25 @@ function sanitizeHtml(html, options, _fallback) {
         }
       }
 
+      const lowerName = (name || '').toLowerCase();
       if (!tagAllowed(name) || animatesUrlAttribute(name, attribs) || (options.disallowedTagsMode === 'recursiveEscape' && !isEmptyObject(skipMap)) || (options.nestingLimit != null && depth >= options.nestingLimit)) {
         skip = true;
         skipMap[depth] = true;
         if (options.disallowedTagsMode === 'discard' || options.disallowedTagsMode === 'completelyDiscard') {
-          if (nonTextTagsArray.indexOf(name) !== -1) {
+          if (nonTextTagsArray.indexOf(lowerName) !== -1) {
             skipText = true;
             skipTextDepth = 1;
             if (frame.tag.toLowerCase() === 'noscript') {
               rawTextEnd = findRawTextEnd('noscript', parser.endIndex + 1);
             }
           }
+        } else if (
+          options.disallowedTagsMode === 'recursiveEscape' &&
+          rawTextEnd === null &&
+          frame.tag.toLowerCase() === 'noscript'
+        ) {
+          rawTextEnd = findRawTextEnd('noscript', parser.endIndex + 1);
+          rawTextFrame = frame;
         }
       }
       depth++;
@@ -396,7 +441,7 @@ function sanitizeHtml(html, options, _fallback) {
       }
       result += '<' + name;
 
-      if (name === 'script') {
+      if (lowerName === 'script') {
         if (options.allowedScriptHostnames || options.allowedScriptDomains) {
           frame.innerText = '';
         }
@@ -439,10 +484,20 @@ function sanitizeHtml(html, options, _fallback) {
               allowedAttributesGlobMap[name].test(a)) ||
             (allowedAttributesGlobMap['*'] && allowedAttributesGlobMap['*'].test(a))) {
             passedAllowedAttributesMapCheck = true;
-          } else if (allowedAttributesMap && allowedAttributesMap[name]) {
-            for (const o of allowedAttributesMap[name]) {
-              if (isPlainObject(o) && o.name && (o.name === a)) {
-                passedAllowedAttributesMapCheck = true;
+          } else if (allowedAttributesMap) {
+            // Rules that restrict the values of this attribute, for this tag
+            // first and then for all tags (`*`). The value is kept if any
+            // rule allows it.
+            const valueRules = []
+              .concat(
+                (has(allowedAttributesMap, name) && allowedAttributesMap[name]) || [],
+                allowedAttributesMap['*'] || []
+              )
+              .filter(o => isPlainObject(o) && o.name && (o.name === a));
+            if (valueRules.length) {
+              passedAllowedAttributesMapCheck = true;
+              let allowedValue = '';
+              for (const o of valueRules) {
                 let newValue = '';
                 if (o.multiple === true) {
                   // verify the values that are allowed
@@ -460,12 +515,17 @@ function sanitizeHtml(html, options, _fallback) {
                   // verified an allowed value matches the entire attribute value
                   newValue = value;
                 }
-                value = newValue;
+                if (newValue !== '') {
+                  allowedValue = newValue;
+                  break;
+                }
               }
+              value = allowedValue;
             }
           }
           if (passedAllowedAttributesMapCheck) {
-            if (options.allowedSchemesAppliedToAttributes.indexOf(a) !== -1) {
+            const lowerA = a.toLowerCase();
+            if (schemeCheckedAttributes.indexOf(lowerA) !== -1) {
               if (naughtyHref(name, value)) {
                 delete frame.attribs[a];
                 return;
@@ -475,12 +535,12 @@ function sanitizeHtml(html, options, _fallback) {
             // `<meta http-equiv="refresh" content="0;url=...">` navigates to a
             // URL embedded in `content`, so scheme check that URL too
             // (GHSA-cv27-6wvh-8x7j). Other meta `content` values are left alone.
-            if (name === 'meta' && a.toLowerCase() === 'content' && isRefresh(attribs) && naughtyRefresh(value)) {
+            if (lowerName === 'meta' && lowerA === 'content' && isRefresh(attribs) && naughtyRefresh(value)) {
               delete frame.attribs[a];
               return;
             }
 
-            if (name === 'script' && a === 'src') {
+            if (lowerName === 'script' && lowerA === 'src') {
 
               let allowed = true;
 
@@ -508,7 +568,7 @@ function sanitizeHtml(html, options, _fallback) {
               }
             }
 
-            if (name === 'iframe' && a === 'src') {
+            if (lowerName === 'iframe' && lowerA === 'src') {
               let allowed = true;
               try {
                 const parsed = parseUrl(value);
@@ -542,7 +602,7 @@ function sanitizeHtml(html, options, _fallback) {
                 return;
               }
             }
-            if (a === 'srcset' || a === 'imagesrcset') {
+            if (lowerA === 'srcset' || lowerA === 'imagesrcset') {
               try {
                 let parsed = parseSrcset(value);
                 parsed.forEach(function(value) {
@@ -568,7 +628,7 @@ function sanitizeHtml(html, options, _fallback) {
                 return;
               }
             }
-            if (a === 'class') {
+            if (lowerA === 'class') {
               const allowedSpecificClasses = allowedClassesMap[name];
               const allowedWildcardClasses = allowedClassesMap['*'];
               const allowedSpecificClassesGlob = allowedClassesGlobMap[name];
@@ -601,7 +661,7 @@ function sanitizeHtml(html, options, _fallback) {
                 return;
               }
             }
-            if (a === 'style') {
+            if (lowerA === 'style') {
               if (options.parseStyleAttributes) {
                 try {
                   const abstractSyntaxTree = postcssParse(name + ' {' + value + '}', { map: false });
@@ -696,9 +756,7 @@ function sanitizeHtml(html, options, _fallback) {
         // content, so a `<` could open a tag. There, write it as a CSS escape,
         // which means the same in a stylesheet and is plain text in markup.
         // Other stylesheets are left alone (GHSA-6wrv-5cp6-h3c5).
-        result += stack.some(frame => [ frame.tag, frame.name ].some(
-          name => name === 'svg' || name === 'math'
-        ))
+        result += inForeignContent()
           ? text.replace(/</g, '\\3c ')
           : text;
       } else if (tag && tagAllowed(tag) && (options.disallowedTagsMode === 'discard' || options.disallowedTagsMode === 'completelyDiscard') && (tag === 'textarea' || tag === 'xmp')) {
@@ -749,7 +807,8 @@ function sanitizeHtml(html, options, _fallback) {
       ) {
         result += sanitizeHtml(text, options, {
           depth,
-          iframeFallbackDepth: iframeFallbackDepth + 1
+          iframeFallbackDepth: iframeFallbackDepth + 1,
+          foreignContent: inForeignContent()
         });
       } else if (!addedText) {
         const escaped = escapeHtml(text, false);
@@ -765,11 +824,26 @@ function sanitizeHtml(html, options, _fallback) {
       }
     },
     onclosetag: function(name, isImplied) {
+      if (parserStopped) {
+        return;
+      }
+      parserDepth--;
       if (options.onCloseTag) {
         options.onCloseTag(name, isImplied);
       }
 
       updateRawTextRegion();
+      if (
+        rawTextFrame && !skipRawText &&
+        stack[stack.length - 1] === rawTextFrame && rawTextFrame.tag === name
+      ) {
+        // htmlparser2 is closing the escaped <noscript> implicitly before the
+        // browser would. The browser keeps the rest of it as text, so escape
+        // it as text and skip parsing it.
+        const escaped = escapeHtml(html.substring(parser.startIndex, rawTextEnd), false);
+        result += options.textFilter ? options.textFilter(escaped, name) : escaped;
+        skipRawText = true;
+      }
       if (skipRawText) {
         // Still inside the browser's raw text: only close elements that were
         // opened before the discarded region, so the output stays balanced.
@@ -804,9 +878,18 @@ function sanitizeHtml(html, options, _fallback) {
         stack.push(frame);
         return;
       }
+      if (frame === rawTextFrame) {
+        rawTextFrame = null;
+      }
 
       skipText = options.enforceHtmlBoundary ? name === 'html' : false;
       depth--;
+      // Read the renamed tag before a discarded tag returns early below, so a
+      // stale entry can't rename the next element that closes at this depth.
+      if (transformMap[depth]) {
+        name = transformMap[depth];
+        delete transformMap[depth];
+      }
       const skip = skipMap[depth];
       if (skip) {
         delete skipMap[depth];
@@ -816,11 +899,6 @@ function sanitizeHtml(html, options, _fallback) {
         }
         tempResult = result;
         result = '';
-      }
-
-      if (transformMap[depth]) {
-        name = transformMap[depth];
-        delete transformMap[depth];
       }
 
       if (options.exclusiveFilter) {
@@ -864,11 +942,22 @@ function sanitizeHtml(html, options, _fallback) {
       }
       addedText = false;
     }
-  }, options.parser);
+  };
+  const parser = new htmlparser.Parser(handlers, options.parser);
   parser.write(html);
-  parser.end();
+  const stopped = parserStopped;
+  if (stopped) {
+    // Discard the rest of the input and close the elements still open, as
+    // the parser does at the end of the input
+    parserStopped = false;
+    while (stack.length) {
+      handlers.onclosetag(stack[stack.length - 1].tag, true);
+    }
+  } else {
+    parser.end();
+  }
 
-  if (options.disallowedTagsMode === 'escape' || options.disallowedTagsMode === 'recursiveEscape') {
+  if (!stopped && (options.disallowedTagsMode === 'escape' || options.disallowedTagsMode === 'recursiveEscape')) {
     const lastParsedIndex = parser.endIndex;
     if (lastParsedIndex != null && lastParsedIndex >= 0 &&
         lastParsedIndex < html.length) {
@@ -891,6 +980,15 @@ function sanitizeHtml(html, options, _fallback) {
     skipTextDepth = 0;
     rawTextEnd = null;
     skipRawText = false;
+    rawTextFrame = null;
+  }
+
+  // True inside svg or math, including those enclosing a discarded <iframe>
+  // whose fallback markup this call is sanitizing (GHSA-6378-xpwf-68gg).
+  function inForeignContent() {
+    return inheritedForeignContent || stack.some(frame => [ frame.tag, frame.name ].some(
+      name => /^(svg|math)$/i.test(name)
+    ));
   }
 
   // Leave the raw text region once the parser reaches the offset where the
@@ -899,6 +997,7 @@ function sanitizeHtml(html, options, _fallback) {
     if (rawTextEnd !== null && parser.startIndex >= rawTextEnd) {
       rawTextEnd = null;
       skipRawText = false;
+      rawTextFrame = null;
     }
   }
 
@@ -915,6 +1014,13 @@ function sanitizeHtml(html, options, _fallback) {
   function escapeHtml(s, quote) {
     if (typeof (s) !== 'string') {
       s = s + '';
+    }
+    if (options.escapeHtml) {
+      const escaped = options.escapeHtml(s, !!quote);
+      if (typeof escaped !== 'string') {
+        throw new TypeError('escapeHtml must return a string');
+      }
+      return escaped;
     }
     if (options.parser.decodeEntities) {
       s = s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -1049,7 +1155,6 @@ function sanitizeHtml(html, options, _fallback) {
     if (!nameParts(name).some(part => svgAnimationTags.includes(part))) {
       return false;
     }
-    const schemeCheckedAttributes = options.allowedSchemesAppliedToAttributes || [];
     return Object.keys(attribs || {}).some(function(attributeName) {
       if (!nameParts(attributeName).includes('attributename')) {
         return false;
@@ -1085,15 +1190,21 @@ function sanitizeHtml(html, options, _fallback) {
     // whether to allow relative URLs.
     //
     // Build a placeholder "base URL" against which any reasonable
-    // relative URL may be parsed successfully
-    let base = 'relative://relative-site';
+    // relative URL may be parsed successfully. It must use a special
+    // scheme, as the page does: only then does a backslash end the host
+    // the way it does in a browser. The .invalid host never resolves
+    let path = '';
     for (let i = 0; (i < 100); i++) {
-      base += `/${i}`;
+      path += `/${i}`;
     }
 
-    const parsed = new URL(value, base);
+    const parsed = new URL(value, `https://relative-site.invalid${path}`);
+    // "https:example.com" is relative only on an https page, so a
+    // relative URL must also be relative on an http page
+    const parsedHttp = new URL(value, `http://relative-site.invalid${path}`);
 
-    const isRelativeUrl = parsed && parsed.hostname === 'relative-site' && parsed.protocol === 'relative:';
+    const isRelativeUrl = parsed.origin === 'https://relative-site.invalid' &&
+      parsedHttp.origin === 'http://relative-site.invalid';
     return {
       isRelativeUrl,
       url: parsed

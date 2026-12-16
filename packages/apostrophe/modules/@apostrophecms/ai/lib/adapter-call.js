@@ -13,12 +13,44 @@ module.exports = (self) => {
     throw self.apos.error('aiRetry', `malformed ${what}: ${detail}`);
   }
 
+  // The adapter instance to make one request with. An entry's key may be
+  // a function minting short-lived credentials, so it is resolved per
+  // attempt and the adapter only ever sees a string. Its failure is a
+  // credential failure, not the provider's: never retried.
+  async function keyedAdapter(record) {
+    const { adapter } = record;
+    if (typeof adapter.apiKey !== 'function') {
+      return adapter;
+    }
+    let apiKey;
+    try {
+      apiKey = await adapter.apiKey();
+    } catch (e) {
+      throw self.apos.error('forbidden', `the "apiKey" function of the "${record.name}" provider failed: ${e.message}`);
+    }
+    if (typeof apiKey !== 'string' || !apiKey) {
+      throw self.apos.error('forbidden', `the "apiKey" function of the "${record.name}" provider returned no key`);
+    }
+    return {
+      ...adapter,
+      apiKey
+    };
+  }
+
+  // The model id the routed provider's adapter actually sends, when it
+  // rewrites the catalog id
+  function wireModel(provider, model) {
+    const adapter = self.providers[provider]?.adapter;
+    return adapter?.wireModel && adapter.wireModel(model);
+  }
+
   return {
     // Run one adapter call with retries, resolving with the value of
     // `call`, an async thunk performing a single adapter call and
-    // validating its response. `call` is retried whole, so response
-    // validation belongs inside it: a truncated body must travel the
-    // same retry path. Every throw is routed through the adapter's
+    // validating its response; it receives the adapter instance to call,
+    // with its key resolved for this attempt. `call` is retried whole, so
+    // response validation belongs inside it: a truncated body must travel
+    // the same retry path. Every throw is routed through the adapter's
     // required normalizeError, and only the transient code is retried —
     // the core reacts on codes alone — under the retryAttempts and
     // retryMaxElapsed budgets.
@@ -38,11 +70,15 @@ module.exports = (self) => {
     // the stack of the original throw) — with enough context to tell a
     // rate limit from an overload, a timeout or bad config from the one
     // record.
-    async callAdapter(req, record, request, call) {
+    //
+    // `onRetry`, when given, is awaited before each retry wait with
+    // `{ attempt, wait }`: the number of the attempt about to be made
+    // and the wait before it, in whole seconds. Its throw stops the call.
+    async callAdapter(req, record, request, call, onRetry = null) {
       const started = Date.now();
       for (let attempt = 1; ; attempt++) {
         try {
-          return await call();
+          return await call(await keyedAdapter(record));
         } catch (e) {
           // A fired abort signal is the caller's own doing, not a
           // provider failure: no failure record, no retry
@@ -51,9 +87,11 @@ module.exports = (self) => {
           }
           const error = (e?.aposError ? e : record.adapter.normalizeError(e)) || e;
           const elapsed = Date.now() - started;
+          const wire = wireModel(record.name, request.model);
           const data = {
             provider: record.name,
             model: request.model,
+            ...(wire && { wireModel: wire }),
             code: error.name,
             status: error.data?.status,
             kind: error.data?.kind,
@@ -98,6 +136,12 @@ module.exports = (self) => {
             action: 'retry',
             delay
           });
+          if (onRetry) {
+            await onRetry({
+              attempt: attempt + 1,
+              wait: Math.ceil(delay / 1000)
+            });
+          }
           await self.pause(delay);
         }
       }
@@ -120,7 +164,8 @@ module.exports = (self) => {
     // throw otherwise. A response the engine rejects was still billed,
     // so it is reported too, as outcome 'rejected'. `call` carries what
     // the engine knows about the attempt: { callId, kind, provider,
-    // step, attempt, request }. A chat response whose usage is
+    // step, attempt, request, usageMetadata }, the last the call's own,
+    // merged over the module's. A chat response whose usage is
     // unreadable cannot be reported and leaves a log record instead;
     // an image response is reported with or without usage, since its
     // images are billed either way. Under APOS_AI_MOCK every record is
@@ -136,6 +181,8 @@ module.exports = (self) => {
       }
       const { request } = call;
       const usage = readableUsage(response?.usage);
+      const settings = self.providers[call.provider]?.usageSettings;
+      const wire = wireModel(call.provider, request.model);
       const missing = {
         provider: call.provider,
         model: request.model,
@@ -156,6 +203,10 @@ module.exports = (self) => {
             provider: call.provider,
             model: (typeof response.model === 'string' && response.model) ||
               request.model,
+            ...(wire && { wireModel: wire }),
+            ...(settings && Object.keys(settings).length && {
+              settings: { ...settings }
+            }),
             step: call.step,
             attempt: call.attempt,
             outcome: rejection ? 'rejected' : 'accepted',
@@ -163,7 +214,10 @@ module.exports = (self) => {
             ...(call.kind === 'chat'
               ? { cache: request.cache ? request.cache.ttl : false }
               : imageFacts()),
-            metadata: { ...self.options.usageMetadata },
+            metadata: {
+              ...self.options.usageMetadata,
+              ...call.usageMetadata
+            },
             ...(self.mockMode && { mock: true }),
             at: new Date()
           });

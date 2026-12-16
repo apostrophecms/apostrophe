@@ -1,12 +1,12 @@
 {
   "name": "@apostrophecms/form-submission-google",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Google spreadsheet submission for the ApostropheCMS form builder.",
   "main": "index.js",
   "scripts": {
     "lint": "npm run eslint",
     "eslint": "eslint .",
-    "test": "npm run lint"
+    "test": "npm run lint && mocha"
   },
   "repository": {
     "type": "git",
@@ -21,7 +21,8 @@
   "license": "MIT",
   "devDependencies": {
     "eslint": "^9.39.5",
-    "eslint-config-apostrophe": "workspace:^"
+    "eslint-config-apostrophe": "workspace:^",
+    "mocha": "^12.0.3"
   },
   "dependencies": {
     "googleapis": "^185.0.0",

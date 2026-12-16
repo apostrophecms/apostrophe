@@ -36,6 +36,7 @@
 
 const i18next = require('i18next');
 const fs = require('fs');
+const http = require('http');
 const _ = require('lodash');
 const { stripIndent } = require('common-tags');
 const ExpressSessionCookie = require('express-session/session/cookie');
@@ -367,20 +368,29 @@ module.exports = {
         // Support for a single aposLocale query param that
         // also contains the mode, which is likely to occur
         // since we have the `aposLocale` property in docs
-        // structured that way
-        if (req.query.aposLocale && req.query.aposLocale.includes(':')) {
+        // structured that way.
+        //
+        // The query parser can also produce an object or an array
+        // (`?aposLocale[a]=1`, a repeated `aposLocale`), which is ignored
+        // just like a missing value
+        if (typeof req.query.aposLocale === 'string' && req.query.aposLocale.includes(':')) {
           const parts = req.query.aposLocale.split(':');
           req.query.aposLocale = parts[0];
           req.query.aposMode = parts[1];
         }
         const validModes = [ 'draft', 'published' ];
+        // A private locale is treated as unknown when logged out
+        const locales = self.filterPrivateLocales(req, self.locales);
         let locale;
-        if (self.isValidLocale(req.query.aposLocale)) {
+        if (
+          typeof req.query.aposLocale === 'string' &&
+          self.isValidLocale(req.query.aposLocale) &&
+          has(locales, req.query.aposLocale)
+        ) {
           locale = req.query.aposLocale;
         } else {
           locale = self.matchLocale(req);
         }
-        const locales = self.filterPrivateLocales(req, self.locales);
         const localeOptions = locales[locale];
         if (localeOptions.prefix) {
           // Remove locale prefix so URL parsing can proceed normally from here
@@ -417,9 +427,13 @@ module.exports = {
         req.mode = mode;
         self.setPrefixUrls(req);
         if ((req.mode === 'draft') && (!self.apos.permission.can(req, 'view-draft'))) {
-          return res.status(403).send({
-            name: 'forbidden'
-          });
+          res.status(403);
+          if (self.apos.modules['@apostrophecms/express'].wantsJson(req)) {
+            return res.send({
+              name: 'forbidden'
+            });
+          }
+          return res.type('text/plain').send(http.STATUS_CODES[403]);
         }
         _.defaults(req.data, _.pick(req, 'baseUrl', 'baseUrlWithPrefix', 'absoluteUrl'));
         return next();
@@ -447,7 +461,7 @@ module.exports = {
     return {
       get: {
         locales(req) {
-          return self.locales;
+          return self.filterPrivateLocales(req, self.locales);
         },
         async localesPermissions(req) {
           const action = self.apos.launder.string(req.query.action);
@@ -461,7 +475,7 @@ module.exports = {
       post: {
         async locale(req) {
           const sanitizedLocale = self.sanitizeLocaleName(req.body.locale);
-          if (!sanitizedLocale) {
+          if (!sanitizedLocale || self.isHiddenLocale(req, sanitizedLocale)) {
             throw self.apos.error('invalid', 'invalid locale');
           }
           // Clipboards transferring between locales needs to jump
@@ -608,12 +622,11 @@ module.exports = {
           return;
         }
         // Only the request that actually removes the entry may use it, so
-        // that simultaneous requests cannot all use the same token
-        const { deletedCount } = await self.apos.cache.cacheCollection.deleteOne({
-          namespace: CROSS_DOMAIN_SESSIONS,
-          key: token
-        });
-        if (deletedCount !== 1) {
+        // that simultaneous requests cannot all use the same token. A cache
+        // implementation whose `delete` does not report a count is trusted
+        // to have removed it
+        const deleted = await self.apos.cache.delete(CROSS_DOMAIN_SESSIONS, token);
+        if (((typeof deleted) === 'number') && (deleted < 1)) {
           return;
         }
         return bound ? entry.session : entry;
@@ -755,6 +768,9 @@ module.exports = {
         let [ id, locale, mode ] = _id.split(':');
         if (locale && mode) {
           if (!req.query.aposLocale) {
+            if (self.isHiddenLocale(req, locale)) {
+              throw self.apos.error('notfound');
+            }
             req.locale = locale;
           } else {
             locale = req.locale;
@@ -807,7 +823,7 @@ module.exports = {
           adminLocale,
           defaultLocale: self.defaultLocale,
           defaultNamespace: self.defaultNamespace,
-          locales: self.locales,
+          locales: self.filterPrivateLocales(req, self.locales),
           debug: self.debug,
           show: self.show,
           action: self.action,
@@ -914,7 +930,7 @@ module.exports = {
           try {
             const _id = module.inferIdLocaleAndMode(req, req.params._id);
             const toLocale = self.sanitizeLocaleName(req.params.toLocale);
-            if (!toLocale) {
+            if (!toLocale || self.isHiddenLocale(req, toLocale)) {
               return res.status(400).send('invalid locale name');
             }
             const localeReq = req.clone({
@@ -935,6 +951,12 @@ module.exports = {
             return res.status(500).send('error');
           }
         };
+      },
+      // True if `locale` exists but is excluded for `req` by
+      // `filterPrivateLocales`, i.e. it is private and `req` is logged out
+      isHiddenLocale(req, locale) {
+        return self.isValidLocale(locale) &&
+          !has(self.filterPrivateLocales(req, self.locales), locale);
       },
       // Exclude private locales when logged out
       filterPrivateLocales(req, locales) {

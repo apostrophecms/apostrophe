@@ -394,7 +394,10 @@ module.exports = {
         self.options.expressBearerToken || {}
       ),
       async bearerTokens(req, res, next) {
-        if (!req.token) {
+        // The MCP route takes bearer tokens of its own kind (its
+        // OAuth tokens): it sets `req.aposMcpBearerToken` in a middleware that
+        // runs before this module's, and checks the token itself
+        if (!req.token || req.aposMcpBearerToken) {
           return next();
         }
         // The token can come from the query string, where qs
@@ -657,7 +660,7 @@ module.exports = {
           }
           if (!sessionOptions.store.name) {
             // require from this module's dependencies
-            const MongoStore = require('connect-mongo');
+            const { MongoStore } = require('connect-mongo');
             sessionOptions.store = MongoStore.create(sessionOptions.store.options);
           } else {
             // require from project's dependencies
@@ -735,13 +738,9 @@ module.exports = {
           // as a sibling subdomain, so also reject requests the browser
           // reports as coming from another origin. Non-browser clients
           // do not send Sec-Fetch-Site.
-          const site = req.headers['sec-fetch-site'];
           if (
             (req.cookies[self.apos.csrfCookieName] !== 'csrf') ||
-            (
-              ((site === 'same-site') || (site === 'cross-site')) &&
-              !self.csrfAllowedOrigins.includes(req.headers.origin)
-            )
+            self.isCrossOriginRequest(req)
           ) {
             res.statusCode = 403;
             return res.send({
@@ -753,6 +752,17 @@ module.exports = {
         return next();
       },
 
+      // True if the browser reports, via the `Sec-Fetch-Site` header, that
+      // `req` was made by a page on another origin, other than an origin
+      // listed in the `allowedOrigins` subproperty of the `csrf` option.
+      // Non-browser clients do not send `Sec-Fetch-Site`.
+
+      isCrossOriginRequest(req) {
+        const site = req.headers['sec-fetch-site'];
+        return ((site === 'same-site') || (site === 'cross-site')) &&
+          !self.csrfAllowedOrigins.includes(req.headers.origin);
+      },
+
       // The last middleware: Express hands it whatever a middleware or route
       // passed to `next(err)`, which its own fallback would otherwise print
       // as a raw stack. Registered right before `listen()`, because error
@@ -762,6 +772,16 @@ module.exports = {
         self.apos.app.use((err, req, res, next) => {
           return self.requestErrorHandler(err, req, res, next);
         });
+      },
+
+      // True when an error response to `req` should be JSON: for every
+      // client but a browser navigating. That is the API, the external front
+      // (which forwards the browser's own Accept header), and any request
+      // whose Accept header does not put HTML first.
+      wantsJson(req) {
+        return req.path.startsWith('/api/v1/') ||
+          Boolean(req.aposExternalFront) ||
+          (req.accepts([ 'json', 'html' ]) !== 'html');
       },
 
       // Log the error as a `request-error` event and answer the request.
@@ -799,13 +819,7 @@ module.exports = {
         // A message the error marks as safe for the client, as body-parser
         // does for its own.
         const message = err.expose ? err.message : undefined;
-        // JSON for every client but a browser navigating: the API, the
-        // external front (which forwards the browser's own Accept header),
-        // and any request whose Accept header does not put HTML first.
-        const wantsJson = req.path.startsWith('/api/v1/') ||
-          req.aposExternalFront ||
-          (req.accepts([ 'json', 'html' ]) !== 'html');
-        if (wantsJson) {
+        if (self.wantsJson(req)) {
           return res.send({
             name: 'error',
             ...(message && { message })
@@ -1007,10 +1021,25 @@ module.exports = {
         const { enableCacheOnDemand = true } = self.options;
         if (enableCacheOnDemand) {
           // Instantiate independently for this instance of ApostropheCMS
-          self.apos.expressCacheOnDemand = expressCacheOnDemand(undefined, {
-            logger: self.getConsoleLogger('cache-on-demand')
-          });
+          self.apos.expressCacheOnDemand = expressCacheOnDemand(
+            self.cacheOnDemandHasher,
+            { logger: self.getConsoleLogger('cache-on-demand') }
+          );
         }
+      },
+      // Returns the key under which simultaneous requests share a single
+      // response via cache-on-demand, or `false` if the request must get its
+      // own response. Requests from an external front end get a JSON
+      // response, so they never share one with ordinary requests for the
+      // same URL. The key cannot collide with a key from the default hasher,
+      // which never contains spaces
+      cacheOnDemandHasher(req) {
+        const key = expressCacheOnDemand.expressHasher(req);
+        if (!key || !req.aposExternalFront) {
+          return key;
+        }
+        const variant = req.aposStaticBuild ? 'external-front static-build' : 'external-front';
+        return `[${variant}] ${key}`;
       }
     };
   }

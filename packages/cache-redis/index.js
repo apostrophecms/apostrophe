@@ -78,6 +78,22 @@ module.exports = {
         }
       },
 
+      // Atomically add 1 to the number cached under the given key in the
+      // given namespace and return the result. If there is no such number,
+      // it starts over at 1, expiring after `lifetime` seconds if `lifetime`
+      // is given. Incrementing an existing number does not change when it
+      // expires.
+      async incr(namespace, key, lifetime = 0) {
+        key = self.getRedisKey(namespace, key);
+
+        const value = await self.client.incr(key);
+        if ((value === 1) && lifetime) {
+          await self.client.expire(key, lifetime);
+        }
+
+        return value;
+      },
+
       // Clear the cache of all keys and values in the given namespace.
       // Be sure to use `await`.
       async clear(namespace) {
