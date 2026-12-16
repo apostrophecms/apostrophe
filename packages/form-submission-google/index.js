@@ -176,7 +176,7 @@ module.exports = {
         if (
           (typeof value === 'string') &&
           /^\s*[=+\-@]/.test(value) &&
-          !/^[+-]?(\d+\.?\d*|\.\d+)$/.test(value)
+          !/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(value)
         ) {
           return `'${value}`;
         }
