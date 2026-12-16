@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.18.2 (2026-12-16)
+
+### Changes
+
+- `aposSetQueryParameter` also strips the internal `aposSeeChanges` parameter, used by the new See Changes mode of Document Versions.
+
+### Fixes
+
+- A request Apostrophe refuses, such as a logged-out visitor opening a page with `?aposMode=draft`, now renders a 403 page (the new `apos-forbidden` template, falling back to the not found template) instead of failing with a 500, any other error answer from Apostrophe now renders as a fetch error instead of an empty page, a project's `apos-fetch-error` template is now rendered as documented instead of being ignored, and an unreachable Apostrophe server is reported as such again instead of as a JSON parsing error.
+- AI tools such as ChatGPT and Cursor can now connect to Apostrophe's MCP server through an Astro front end. Astro's cross-site form check (`security.checkOrigin`) refused their OAuth token requests with "Cross-site POST form submissions are forbidden". In SSR mode, the integration now turns Astro's check off and runs the same check itself for every on-demand route, Astro Actions included, except Apostrophe's OAuth `token`, `revoke` and `register` endpoints. It follows Astro 7's rules on every Astro version, so on Astro 5 and 6 a form post with neither an `Origin` nor a `Sec-Fetch-Site` header, which no browser sends, now passes. A project that sets `checkOrigin: false` keeps it off.
+
+### Security
+
+- When the Apostrophe server cannot be reached, proxied routes such as `/api/v1/...`, `/login` and literal content like `robots.txt` now answer a plain "Server error" instead of the underlying error message, which could reveal the backend's internal address. The details are still logged on the server.
+
 ## 1.18.1 (2026-11-11)
 
 ### Fixes

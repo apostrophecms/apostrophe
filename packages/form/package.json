@@ -1,6 +1,6 @@
 {
   "name": "@apostrophecms/form",
-  "version": "1.5.7",
+  "version": "1.5.8",
   "description": "Build forms for ApostropheCMS in a simple user interface.",
   "main": "index.js",
   "scripts": {
