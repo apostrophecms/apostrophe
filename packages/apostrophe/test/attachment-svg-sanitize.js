@@ -60,4 +60,40 @@ describe('Attachment SVG sanitization', function() {
     assert(!out.includes('javascript:'));
     assert(!out.includes('<script'));
   });
+
+  it('rejects a small SVG that would take too much memory to sanitize', async function() {
+    this.timeout(120000);
+    // Misnested formatting elements are recreated for every later
+    // paragraph, so a few kilobytes expand to hundreds of thousands of
+    // elements
+    let svg = '<svg xmlns="http://www.w3.org/2000/svg"><div>';
+    for (let i = 0; i < 150; i++) {
+      svg += `<b c="${i}">`;
+    }
+    svg += '</div>' + '<div>x</div>'.repeat(2000) + '</svg>';
+    const file = path.join(os.tmpdir(), `apos-svg-sanitize-memory-${process.pid}-${Date.now()}.svg`);
+    fs.writeFileSync(file, svg);
+    try {
+      await assert.rejects(apos.attachment.sanitizeSvg(file));
+    } finally {
+      fs.unlinkSync(file);
+    }
+  });
+
+  it('rejects an SVG that takes too long to sanitize', async function() {
+    this.timeout(120000);
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg">' + '<g>'.repeat(20000) + '<rect/>' + '</g>'.repeat(20000) + '</svg>';
+    const file = path.join(os.tmpdir(), `apos-svg-sanitize-time-${process.pid}-${Date.now()}.svg`);
+    fs.writeFileSync(file, svg);
+    const limits = apos.attachment.options.svgSanitizationLimits;
+    apos.attachment.options.svgSanitizationLimits = { time: 2000 };
+    const start = Date.now();
+    try {
+      await assert.rejects(apos.attachment.sanitizeSvg(file));
+    } finally {
+      apos.attachment.options.svgSanitizationLimits = limits;
+      fs.unlinkSync(file);
+    }
+    assert(Date.now() - start < 10000);
+  });
 });

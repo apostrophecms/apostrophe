@@ -169,6 +169,19 @@ module.exports = {
           }
         });
       },
+      // Submitted values are entered as if typed into Google Sheets, so
+      // numbers and dates keep their types. A leading apostrophe keeps a
+      // value that would otherwise be read as a formula as literal text.
+      neutralizeFormula(value) {
+        if (
+          (typeof value === 'string') &&
+          /^\s*[=+\-@]/.test(value) &&
+          !/^[+-]?(\d+(\.\d*)?|\.\d+)$/.test(value)
+        ) {
+          return `'${value}`;
+        }
+        return value;
+      },
       async appendSubmission(newRow, target) {
         await self.sheets.spreadsheets.values.append({
           spreadsheetId: target.spreadsheetId,
@@ -178,7 +191,7 @@ module.exports = {
           responseDateTimeRenderOption: 'FORMATTED_STRING',
           resource: {
             values: [
-              newRow
+              newRow.map(self.neutralizeFormula)
             ]
           }
         });

@@ -7,7 +7,7 @@
     "lint": "npm run eslint",
     "eslint": "eslint .",
     "pretest": "npm run lint",
-    "test": "nyc mocha test/unit-tests.js -t 5000 && nyc mocha test/functional-tests.js -t 30000"
+    "test": "nyc mocha test/unit-tests.js -t 5000 && nyc mocha test/functional-tests.js test/tracking-code-permissions.js -t 30000"
   },
   "repository": {
     "type": "git",

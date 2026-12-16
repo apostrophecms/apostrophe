@@ -213,6 +213,17 @@ module.exports = {
       post: {
         ...routes.post,
         async login(req) {
+          // This route is exempt from CSRF protection so that bearer token
+          // logins from other origins and first visits without the CSRF
+          // cookie work, but a page on another origin must not be able to
+          // log the browser into a session of its choosing
+          if (
+            self.apos.launder.boolean(req.body.session) &&
+            (self.apos.modules['@apostrophecms/express'].options.csrf !== false) &&
+            self.apos.modules['@apostrophecms/express'].isCrossOriginRequest(req)
+          ) {
+            throw self.apos.error('forbidden', 'CSRF exception');
+          }
           // Don't make verify functions worry about whether this object
           // is present, just the value of their own sub-property
           req.body.requirements = req.body.requirements || {};
@@ -266,8 +277,8 @@ module.exports = {
             throw self.apos.error('invalid', 'You must provide a verify method in your requirement');
           }
 
-          const { cachedAttempts, reached } = await self
-            .checkLoginAttempts(user.username, loginNamespace);
+          const { reached } = await self
+            .countLoginAttempt(user.username, loginNamespace);
 
           if (reached) {
             throw self.apos.error('invalid', req.t('apostrophe:loginMaxAttemptsReached', {
@@ -299,12 +310,6 @@ module.exports = {
 
             return {};
           } catch (err) {
-            await self.addLoginAttempt(
-              user.username,
-              cachedAttempts,
-              loginNamespace
-            );
-
             err.data = err.data || {};
             err.data.requirement = name;
             throw err;
@@ -597,14 +602,7 @@ module.exports = {
       // needs. They won't be available with passport.
       async verifyLogin(username, password, attempts = 0, ip, requestId) {
         const req = self.apos.task.getReq();
-        const loginName = self.normalizeLoginName(username);
-        const user = await self.apos.user.find(req, {
-          $or: [
-            { username: loginName },
-            { email: loginName }
-          ],
-          disabled: { $ne: true }
-        }).toObject();
+        const user = await self.findLoginUser(req, username);
 
         if (!user) {
           self.logInfo('incorrect-username', {
@@ -871,8 +869,13 @@ module.exports = {
           throw self.apos.error('invalid', req.t('apostrophe:loginPageBothRequired'));
         }
 
-        const { cachedAttempts, reached } = await self.checkLoginAttempts(username);
-        const logAttempts = cachedAttempts ?? 0;
+        // Count attempts per account, whether the username or the email
+        // address is given, or else per name given
+        const attemptsKey = (
+          await self.findLoginUser(self.apos.task.getReq(), username)
+        )?.username ?? username;
+        const { attempts, reached } = await self.countLoginAttempt(attemptsKey);
+        const logAttempts = attempts - 1;
 
         if (reached) {
           throw self.apos.error('invalid', req.t('apostrophe:loginMaxAttemptsReached', {
@@ -880,85 +883,79 @@ module.exports = {
           }));
         }
 
-        try {
-          // Initial login step
-          const {
-            earlyRequirements,
-            onTimeRequirements,
-            lateRequirements
-          } = self.filterRequirements();
-          await self.verifyRequirements(req, earlyRequirements);
-          await self.verifyRequirements(req, onTimeRequirements);
+        // Initial login step
+        const {
+          earlyRequirements,
+          onTimeRequirements,
+          lateRequirements
+        } = self.filterRequirements();
+        await self.verifyRequirements(req, earlyRequirements);
+        await self.verifyRequirements(req, onTimeRequirements);
 
-          // send log information
-          const user = await self.verifyLogin(
+        // send log information
+        const user = await self.verifyLogin(
+          username,
+          password,
+          logAttempts,
+          self.apos.structuredLog.getIp(req),
+          self.apos.structuredLog.getRequestId(req)
+        );
+        if (!user) {
+          // For security reasons we may not tell the user which case applies
+          throw self.apos.error('invalid', req.t('apostrophe:loginPageBadCredentials'));
+        }
+
+        const requirementsToVerify = Object.keys(lateRequirements);
+        if (requirementsToVerify.length) {
+          const token = createId();
+
+          await self.bearerTokens.insertOne({
+            _id: token,
+            userId: user._id,
+            requirementsToVerify,
+            // Default lifetime of 1 hour is generous to permit situations
+            // like installing a TOTP app for the first time
+            expires: new Date(
+              Date.now() + self.options.incompleteLifetime
+            )
+          });
+
+          await self.clearLoginAttempts(user.username);
+
+          return {
+            incompleteToken: token
+          };
+        }
+
+        const session = self.apos.launder.boolean(req.body.session);
+        if (session) {
+          await self.passportLogin(req, user);
+          await self.clearLoginAttempts(user.username);
+          self.logInfo(req, 'complete', {
             username,
-            password,
-            logAttempts,
-            self.apos.structuredLog.getIp(req),
-            self.apos.structuredLog.getRequestId(req)
-          );
-          if (!user) {
-            // For security reasons we may not tell the user which case applies
-            throw self.apos.error('invalid', req.t('apostrophe:loginPageBadCredentials'));
-          }
+            attempts: logAttempts
+          });
+          return {};
+        } else {
+          const token = createId();
+          await self.bearerTokens.insertOne({
+            _id: token,
+            userId: user._id,
+            expires: new Date(
+              Date.now() +
+              self.getBearerTokenLifetime()
+            )
+          });
 
-          const requirementsToVerify = Object.keys(lateRequirements);
-          if (requirementsToVerify.length) {
-            const token = createId();
+          await self.clearLoginAttempts(user.username);
+          self.logInfo(req, 'complete', {
+            username,
+            attempts: logAttempts
+          });
 
-            await self.bearerTokens.insertOne({
-              _id: token,
-              userId: user._id,
-              requirementsToVerify,
-              // Default lifetime of 1 hour is generous to permit situations
-              // like installing a TOTP app for the first time
-              expires: new Date(
-                Date.now() + self.options.incompleteLifetime
-              )
-            });
-
-            await self.clearLoginAttempts(user.username);
-
-            return {
-              incompleteToken: token
-            };
-          }
-
-          const session = self.apos.launder.boolean(req.body.session);
-          if (session) {
-            await self.passportLogin(req, user);
-            await self.clearLoginAttempts(user.username);
-            self.logInfo(req, 'complete', {
-              username,
-              attempts: logAttempts
-            });
-            return {};
-          } else {
-            const token = createId();
-            await self.bearerTokens.insertOne({
-              _id: token,
-              userId: user._id,
-              expires: new Date(
-                Date.now() +
-                self.getBearerTokenLifetime()
-              )
-            });
-
-            await self.clearLoginAttempts(user.username);
-            self.logInfo(req, 'complete', {
-              username,
-              attempts: logAttempts
-            });
-
-            return {
-              token
-            };
-          }
-        } catch (err) {
-          await self.addLoginAttempt(username, cachedAttempts);
-
-          throw err;
+          return {
+            token
+          };
         }
       },
 
@@ -987,30 +984,65 @@ module.exports = {
         await passportLogin(user);
       },
 
+      // Find the user who may log in with `loginName`, which can be either
+      // the username or the email address (both are unique).
+      async findLoginUser(req, loginName) {
+        loginName = self.normalizeLoginName(loginName);
+        return self.apos.user.find(req, {
+          $or: [
+            { username: loginName },
+            { email: loginName }
+          ],
+          disabled: { $ne: true }
+        }).toObject();
+      },
+
+      // Count one attempt for `username` before it is verified, and report
+      // whether the limit set by the `throttle` option has been reached. The
+      // count is atomic, so that simultaneous attempts cannot all slip under
+      // the limit. Returns `{ attempts, reached }`, where `attempts` includes
+      // this one. Clear the count with `clearLoginAttempts` on success.
+      async countLoginAttempt(username, namespace = loginAttemptsNamespace) {
+        const {
+          allowedAttempts,
+          perMinutes,
+          lockoutMinutes
+        } = self.options.throttle;
+        const attempts = await self.apos.cache.incr(
+          namespace,
+          username,
+          perMinutes * 60
+        );
+        if (attempts <= allowedAttempts) {
+          return { attempts };
+        }
+        // When this is the first time we exceed the limit
+        // we set the lifetime only once with lockoutMinutes
+        if (attempts === allowedAttempts + 1) {
+          await self.apos.cache.set(namespace,
+            username,
+            attempts,
+            lockoutMinutes * 60
+          );
+        }
+        return {
+          attempts,
+          reached: true
+        };
+      },
+
+      // `attempts` is ignored and accepted only for backwards compatibility.
+      // See also `countLoginAttempt`, which also checks the limit.
       async addLoginAttempt(
         username,
         attempts,
         namespace = loginAttemptsNamespace
       ) {
-        if (typeof attempts !== 'number') {
-          await self.apos.cache.set(namespace,
-            username,
-            1,
-            self.options.throttle.perMinutes * 60
-          );
-        } else {
-          await self.apos.cache.cacheCollection.updateOne(
-            {
-              namespace,
-              key: username
-            },
-            {
-              $inc: {
-                value: 1
-              }
-            }
-          );
-        }
+        await self.apos.cache.incr(
+          namespace,
+          username,
+          self.options.throttle.perMinutes * 60
+        );
       },
 
       async checkLoginAttempts(username, namespace = loginAttemptsNamespace) {

@@ -5,7 +5,8 @@
   "sideEffects": false,
   "main": "index.js",
   "files": [
-    "index.js"
+    "index.js",
+    "lib"
   ],
   "scripts": {
     "test": "npm run lint && mocha",
@@ -33,7 +34,6 @@
     "htmlparser2": "^12.0.0",
     "is-plain-object": "^5.1.0",
     "launder": "workspace:^",
-    "parse-srcset": "^1.0.2",
     "postcss": "^8.5.27"
   },
   "devDependencies": {
