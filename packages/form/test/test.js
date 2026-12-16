@@ -740,6 +740,18 @@ describe('Forms module', function () {
     const formData = new FormData();
     formData.append('data', JSON.stringify(submission4));
 
+    // Answer Google's verification request locally
+    const post = apos3.http.post;
+    apos3.http.post = async (url, options) => {
+      if (url === 'https://www.google.com/recaptcha/api/siteverify') {
+        return {
+          success: true,
+          score: 0.9,
+          action: 'submit'
+        };
+      }
+      return post(url, options);
+    };
     try {
       await apos3.http.post(
         '/api/v1/@apostrophecms/form/submit?apikey=skeleton_key',
@@ -750,6 +762,8 @@ describe('Forms module', function () {
       assert('👍');
     } catch (error) {
       assert(!error);
+    } finally {
+      apos3.http.post = post;
     }
   });
 
@@ -799,7 +813,11 @@ describe('Forms module', function () {
     const post = apos3.http.post;
     apos3.http.post = async (...args) => {
       calls.push(args);
-      return { success: true };
+      return {
+        success: true,
+        score: 0.9,
+        action: 'submit'
+      };
     };
     const formErrors = [];
     try {
@@ -822,7 +840,11 @@ describe('Forms module', function () {
     const post = apos3.http.post;
     apos3.http.post = async (...args) => {
       calls.push(args);
-      return { success: true };
+      return {
+        success: true,
+        score: 0.9,
+        action: 'submit'
+      };
     };
     const formErrors = [];
     try {
@@ -965,9 +987,18 @@ describe('Forms module', function () {
     const output1 = {};
     const input1 = { fileField: [ fileId ] };
 
-    await fileWidgets.sanitizeFormField(widget, input1, output1);
+    await fileWidgets.sanitizeFormField(widget, input1, output1, {
+      attachmentIds: [ fileId ]
+    });
 
     assert(output1.fileField[0] === `/uploads/attachments/${fileId}-upload-test.txt`);
+
+    // An attachment not uploaded with this submission is ignored
+    const output3 = {};
+
+    await fileWidgets.sanitizeFormField(widget, input1, output3);
+
+    assert.deepEqual(output3.fileField, []);
 
     const input2 = { fileField: '8675309' };
     const output2 = {};

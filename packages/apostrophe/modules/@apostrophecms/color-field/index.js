@@ -3,8 +3,10 @@ const _ = require('lodash');
 const { dropPathOf } = require('../schema/lib/drops.js');
 
 // TinyColor finds functional notations like rgb() anywhere in the string,
-// so the whole value must also have the shape of a color
-const colorShape = /^\s*(?:#?[0-9a-f]{3,8}|[a-z]+|(?:rgba?|hsla?|hsva?|cmyk)[\s(][-+0-9.%,\s/]*\)?)\s*$/i;
+// so the whole value must also have the shape of a color. Trailing whitespace
+// is matched only after a closing paren, never by two adjacent patterns that
+// both accept whitespace, to keep matching time linear
+const colorShape = /^\s*(?:(?:#?[0-9a-f]{3,8}|[a-z]+)\s*|(?:rgba?|hsla?|hsva?|cmyk)[\s(][-+0-9.%,\s/]*(?:\)\s*)?)$/i;
 
 module.exports = {
   options: {

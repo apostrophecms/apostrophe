@@ -189,28 +189,45 @@ describe('@apostrophecms/login-recaptcha', function () {
       }
     };
 
-    await apos.login.checkRecaptcha(
-      apos.task.getReq({
-        ip: '1.1.1.1'
-      }),
-      'valid-token'
-    );
-
-    await apos.http.post(
-      '/api/v1/@apostrophecms/login/login',
-      {
-        method: 'POST',
-        body: {
-          username: mary.username,
-          password: mary.pw,
-          session: true,
-          requirements: {
-            AposRecaptcha: siteConfig.response
-          }
-        },
-        jar
+    // Stub Google's siteverify: the test keys return no score
+    const post = apos.http.post;
+    const verify = async (url, options) => {
+      if (url === 'https://www.google.com/recaptcha/api/siteverify') {
+        return {
+          success: true,
+          score: 0.9,
+          action: 'submit'
+        };
       }
-    );
+      return post(url, options);
+    };
+    apos.http.post = verify;
+    try {
+      await apos.login.checkRecaptcha(
+        apos.task.getReq({
+          ip: '1.1.1.1'
+        }),
+        'valid-token'
+      );
+
+      await post(
+        '/api/v1/@apostrophecms/login/login',
+        {
+          method: 'POST',
+          body: {
+            username: mary.username,
+            password: mary.pw,
+            session: true,
+            requirements: {
+              AposRecaptcha: siteConfig.response
+            }
+          },
+          jar
+        }
+      );
+    } finally {
+      apos.http.post = post;
+    }
 
     // the fancy way to detect `req`
     assert.equal(typeof savedArgs[0].t, 'function');
@@ -268,7 +285,11 @@ describe('@apostrophecms/login-recaptcha', function () {
     const post = apos.http.post;
     apos.http.post = async (...args) => {
       calls.push(args);
-      return { success: true };
+      return {
+        success: true,
+        score: 0.9,
+        action: 'submit'
+      };
     };
     try {
       await apos.login.checkRecaptcha(apos.task.getReq(), token);
@@ -297,6 +318,75 @@ describe('@apostrophecms/login-recaptcha', function () {
       apos.http.post = post;
     }
     assert.equal(calls.length, 0);
+  });
+  // GHSA-c4rw-44p2-p5h5
+  describe('reCAPTCHA v3 score and action', function () {
+    let post;
+
+    beforeEach(function () {
+      post = apos.http.post;
+    });
+
+    afterEach(function () {
+      apos.http.post = post;
+      delete apos.login.options.recaptcha.minScore;
+    });
+
+    function verifyResponse(response) {
+      apos.http.post = async () => response;
+      return apos.login.checkRecaptcha(apos.task.getReq(), 'some-token');
+    }
+
+    it('should accept a token scored at or above 0.5 for the submit action', async function () {
+      await verifyResponse({
+        success: true,
+        score: 0.9,
+        action: 'submit'
+      });
+      await verifyResponse({
+        success: true,
+        score: 0.5,
+        action: 'submit'
+      });
+    });
+
+    it('should reject a token Google scores as a likely bot', async function () {
+      await assert.rejects(verifyResponse({
+        success: true,
+        score: 0.1,
+        action: 'submit'
+      }));
+    });
+
+    it('should reject a response without a score', async function () {
+      await assert.rejects(verifyResponse({
+        success: true,
+        action: 'submit'
+      }));
+    });
+
+    it('should reject a token issued for another action', async function () {
+      await assert.rejects(verifyResponse({
+        success: true,
+        score: 0.9,
+        action: 'homepage'
+      }));
+    });
+
+    it('should honor a custom minScore', async function () {
+      apos.login.options.recaptcha.minScore = 0.8;
+      await assert.rejects(verifyResponse({
+        success: true,
+        score: 0.7,
+        action: 'submit'
+      }));
+      apos.login.options.recaptcha.minScore = 0.2;
+      await verifyResponse({
+        success: true,
+        score: 0.3,
+        action: 'submit'
+      });
+    });
   });
 });
 

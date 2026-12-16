@@ -158,7 +158,12 @@ module.exports = {
             if (older) {
               older._virtual = true;
             }
-            return manager.loadIfSuitable(req, older ? [ widget, older ] : [ widget ]);
+            const widgets = older ? [ widget, older ] : [ widget ];
+            await manager.loadIfSuitable(req, widgets);
+            // The widget is rendered with its related documents, so first
+            // remove the fields the user may not view, as `renderDocsAreas`
+            // does
+            self.apos.doc.removeForbiddenFieldsDeep(req, widgets);
           }
           async function render() {
             if (req.aposExternalFront) {
@@ -271,6 +276,11 @@ module.exports = {
       // failing to validate the widget results in an `invalid` error
       // being thrown.
       async validateWidgetRequest(req, forLivePreview = false) {
+        // These routes serve the editing UI, and sanitizing a widget can
+        // be expensive (e.g. rich text image import)
+        if (!self.apos.permission.can(req, 'view-draft')) {
+          throw self.apos.error('forbidden');
+        }
         let widget = typeof req.body.widget === 'object' ? req.body.widget : {};
         const areaFieldId = self.apos.launder.string(req.body.areaFieldId);
         const type = self.apos.launder.string(req.body.type);

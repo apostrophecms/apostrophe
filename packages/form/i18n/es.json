@@ -76,6 +76,8 @@
   "recaptchaConfigError": "El sistema de verificación reCAPTCHA puede estar inactivo o configurado incorrectamente. Intenta nuevamente o notifica al propietario del sitio.",
   "recaptchaEnable": "Habilitar reCAPTCHA en el formulario (prevención de spam)",
   "recaptchaEnableHelp": "Para usar, se debe configurar un ID de sitio reCAPTCHA y una clave secreta en el código del sitio web o en la configuración global del sitio web.",
+  "recaptchaMinScore": "Puntuación mínima de reCAPTCHA",
+  "recaptchaMinScoreHelp": "De 0 (muy probablemente un bot) a 1 (muy probablemente una persona). Se rechazan los envíos con una puntuación inferior. 0,5 es el valor inicial recomendado por Google; la consola de administración de reCAPTCHA muestra las puntuaciones de tu sitio.",
   "recaptchaSecret": "Clave secreta de reCAPTCHA",
   "recaptchaSecretHelp": "Ingresa la clave secreta de una cuenta de reCAPTCHA",
   "recaptchaSite": "Clave del sitio de reCAPTCHA",

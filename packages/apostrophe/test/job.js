@@ -434,14 +434,40 @@ describe('Job module', function() {
       );
     });
 
-    it('getOne: a job without userId keeps the legacy access rule', async function() {
+    it('getOne: a job without userId is visible to admins only', async function() {
       const job = await jobModule.start({});
+      const route = `${jobModule.action}/${job._id}`;
 
-      const fetched = await apos.http.get(`${jobModule.action}/${job._id}`, {
-        jar: editorJar
-      });
-
+      const fetched = await apos.http.get(route, { jar });
       assert.equal(fetched._id, job._id);
+
+      await assert.rejects(
+        apos.http.get(route, { jar: editorJar }),
+        { status: 404 }
+      );
+    });
+
+    it('cancel route: a job without userId can be canceled by admins only', async function() {
+      const job = await jobModule.start({});
+      const route = `${jobModule.action}/${job._id}/cancel`;
+
+      await assert.rejects(
+        apos.http.post(route, {
+          jar: editorJar,
+          body: {}
+        }),
+        { status: 404 }
+      );
+      const untouched = await jobModule.db.findOne({ _id: job._id });
+      assert.equal(untouched.cancelRequested, false);
+
+      await apos.http.post(route, {
+        jar,
+        body: {}
+      });
+      const found = await jobModule.db.findOne({ _id: job._id });
+
+      assert.equal(found.cancelRequested, true);
     });
 
     it('cancel route: the owner can request cancellation, others cannot', async function() {
@@ -649,6 +675,201 @@ describe('Job module', function() {
         .toArray();
 
       assert.equal(notifications.length, 0);
+    });
+  });
+
+  describe('notification messages from the request body', function() {
+    it('an object-valued progress message cannot choose the recipient or event', async function() {
+      // CSRF cookie
+      await apos.http.get('/', { jar: editorJar });
+      const { jobId } = await apos.http.post('/api/v1/article/publish', {
+        jar: editorJar,
+        body: {
+          _ids: [],
+          type: 'article',
+          messages: {
+            progress: {
+              userId: admin._id,
+              bus: true,
+              message: 'Injected progress',
+              event: {
+                name: 'revert-published-to-previous',
+                data: {
+                  action: '@apostrophecms/page',
+                  _id: 'any'
+                }
+              }
+            },
+            completed: {
+              userId: admin._id,
+              message: 'Injected completed',
+              event: {
+                name: 'injected-event'
+              }
+            }
+          }
+        }
+      });
+      await waitForEnded(jobId);
+      await delay(500);
+
+      const toAdmin = await apos.notification.db
+        .find({ userId: admin._id })
+        .toArray();
+      const withEvents = await apos.notification.db
+        .find({ event: { $ne: null } })
+        .toArray();
+
+      assert.deepEqual({
+        toAdmin,
+        withEvents
+      }, {
+        toAdmin: [],
+        withEvents: []
+      });
+    });
+
+    it('non-string icon and resultsEventName are ignored', async function() {
+      const req = apos.task.getReq({
+        body: {
+          messages: {
+            progress: 'Icon check...',
+            completed: 'Icon check done.',
+            icon: { injected: true },
+            resultsEventName: { name: 'injected-event' }
+          }
+        }
+      });
+
+      const { jobId } = await jobModule.run(req, async function(_req, reporting) {
+        reporting.setTotal(1);
+        reporting.success();
+        reporting.setResults({ ok: true });
+      });
+      await waitForEnded(jobId);
+      const notifications = await waitForNotifications({
+        'context._id': jobId,
+        message: 'Icon check done.'
+      });
+
+      assert.deepEqual(notifications.map(({ icon, event }) => ({
+        icon,
+        event
+      })), [
+        {
+          icon: 'database-export-icon',
+          event: null
+        }
+      ]);
+    });
+
+    it('string messages and resultsEventName still work', async function() {
+      const req = apos.task.getReq({
+        body: {
+          messages: {
+            progress: 'String check...',
+            completed: 'String check done.',
+            icon: 'check-icon',
+            resultsEventName: 'string-check-results'
+          }
+        }
+      });
+
+      const { jobId } = await jobModule.run(req, async function(_req, reporting) {
+        reporting.setTotal(1);
+        reporting.success();
+        reporting.setResults({ ok: true });
+      });
+      await waitForEnded(jobId);
+      const notifications = await waitForNotifications({
+        'context._id': jobId,
+        message: 'String check done.'
+      });
+
+      assert.deepEqual(notifications.map(({ icon, event }) => ({
+        icon,
+        event
+      })), [
+        {
+          icon: 'check-icon',
+          event: {
+            name: 'string-check-results',
+            data: { ok: true }
+          }
+        }
+      ]);
+    });
+  });
+
+  describe('jobs started from a request record the initiating user', function() {
+    it('runBatch: a batch started by one user is not readable by another', async function() {
+      // CSRF cookie
+      await apos.http.get('/', { jar: editorJar });
+      const { jobId } = await apos.http.post('/api/v1/article/publish', {
+        jar: editorJar,
+        body: {
+          _ids: [],
+          type: 'article'
+        }
+      });
+      await waitForEnded(jobId);
+      const route = `${jobModule.action}/${jobId}`;
+
+      const own = await apos.http.get(route, { jar: editorJar });
+      assert.equal(own._id, jobId);
+      await assert.rejects(
+        apos.http.get(route, { jar }),
+        { status: 404 }
+      );
+    });
+
+    it('run: a job started by one user is not readable by another', async function() {
+      const req = apos.task.getReq({ user: admin });
+      const { jobId } = await jobModule.run(req, async function(_req, reporting) {
+        reporting.setTotal(1);
+        reporting.success();
+        reporting.setResults({ url: '/uploads/exports/secret.tar.gz' });
+      });
+      await waitForEnded(jobId);
+      const route = `${jobModule.action}/${jobId}`;
+
+      const own = await apos.http.get(route, { jar });
+      assert.equal(own.results.url, '/uploads/exports/secret.tar.gz');
+      await assert.rejects(
+        apos.http.get(route, { jar: editorJar }),
+        { status: 404 }
+      );
+    });
+
+    it('run: an explicit userId option still wins', async function() {
+      const req = apos.task.getReq({ user: admin });
+      const editor = await apos.user.find(apos.task.getReq(), {
+        username: 'editor'
+      }).toObject();
+      const { jobId } = await jobModule.run(req, async function(_req, reporting) {
+        reporting.setTotal(1);
+        reporting.success();
+      }, {
+        userId: editor._id
+      });
+      const job = await waitForEnded(jobId);
+
+      assert.equal(job.userId, editor._id);
+    });
+
+    it('run: a job started without a user id stays ownerless', async function() {
+      const req = apos.task.getReq();
+      const { jobId } = await jobModule.run(req, async function(_req, reporting) {
+        reporting.setTotal(1);
+        reporting.success();
+      });
+      const job = await waitForEnded(jobId);
+
+      assert.equal(job.userId, undefined);
+      const fetched = await apos.http.get(`${jobModule.action}/${jobId}`, {
+        jar
+      });
+      assert.equal(fetched._id, jobId);
     });
   });
 

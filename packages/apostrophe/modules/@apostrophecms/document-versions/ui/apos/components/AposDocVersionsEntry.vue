@@ -16,7 +16,7 @@
         <creation-icon :size="14" />
       </span>
       <AposAvatar
-        v-apos-tooltip="$t('apostrophe:versionEditedBy', { author: version.author })"
+        v-apos-tooltip="$t('apostrophe:versionEditedBy', { author: escapeHtml(version.author) })"
         class="apos-doc-version-entry__avatar"
         :user="{ _id: version.authorId || version._id, title: version.author }"
       />
@@ -77,6 +77,7 @@
 // repeats it above the change list. The list renders it inside a button,
 // so only the `detail` layout has anything focusable.
 import { computed, inject } from 'vue';
+import { escapeHtml } from 'Modules/@apostrophecms/ui/lib/escape-html.js';
 import locale from '../utils/locale.js';
 
 const props = defineProps({

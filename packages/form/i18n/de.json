@@ -76,6 +76,8 @@
   "recaptchaConfigError": "Das reCAPTCHA-Verifizierungssystem kann ausgefallen oder falsch konfiguriert sein. Bitte versuchen Sie es erneut oder benachrichtigen Sie den Seiteninhaber.",
   "recaptchaEnable": "reCAPTCHA im Formular aktivieren (Spam-Prävention)",
   "recaptchaEnableHelp": "Um es zu verwenden, müssen eine Website-ID und ein geheimer Schlüssel im Webseiten-Code oder in den globalen Einstellungen der Website konfiguriert werden.",
+  "recaptchaMinScore": "Minimale reCAPTCHA-Bewertung",
+  "recaptchaMinScoreHelp": "Von 0 (sehr wahrscheinlich ein Bot) bis 1 (sehr wahrscheinlich ein Mensch). Einsendungen mit einer niedrigeren Bewertung werden abgelehnt. 0,5 ist der von Google empfohlene Ausgangswert; die reCAPTCHA-Verwaltungskonsole zeigt die Bewertungen Ihrer Website.",
   "recaptchaSecret": "reCAPTCHA geheimer Schlüssel",
   "recaptchaSecretHelp": "Geben Sie den geheimen Schlüssel von einem reCAPTCHA-Konto ein",
   "recaptchaSite": "reCAPTCHA Site-Schlüssel",

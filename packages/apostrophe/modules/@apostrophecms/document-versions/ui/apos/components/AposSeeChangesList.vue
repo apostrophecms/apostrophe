@@ -90,8 +90,8 @@
                         count: entry.row.authors.length - 1
                       }"
                       :tooltip="{
-                        content: formatList(entry.row.authors.slice(0, -1)
-                          .map(author => author.title)),
+                        content: escapeHtml(formatList(entry.row.authors.slice(0, -1)
+                          .map(author => author.title))),
                         localize: false
                       }"
                       aria-hidden="true"
@@ -212,6 +212,7 @@ import getFieldById from 'Modules/@apostrophecms/schema/lib/getFieldById';
 import scroll from '../utils/scroll.js';
 import changeGroups from '../lib/change-groups.js';
 import draftValue from '../lib/draft-value.js';
+import { escapeHtml } from 'Modules/@apostrophecms/ui/lib/escape-html.js';
 import locale from '../utils/locale.js';
 import { useDocVersionNavigator } from '../composables/useDocVersionNavigator.js';
 import { useSeeChangesStore } from '../stores/seeChanges.js';

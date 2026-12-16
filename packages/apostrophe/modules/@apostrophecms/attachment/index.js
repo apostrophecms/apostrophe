@@ -2,7 +2,7 @@ const _ = require('lodash');
 const path = require('path');
 const fs = require('fs');
 const Promise = require('bluebird');
-const createDOMPurify = require('dompurify');
+const { Worker } = require('node:worker_threads');
 
 module.exports = {
   options: {
@@ -205,6 +205,8 @@ module.exports = {
         //
         // The `crop` object is appended to the `crops` array property
         // of the file object.
+        //
+        // The attachment must be one the user may crop, see `canCrop`.
         crop: [
           self.canUpload,
           async function (req) {
@@ -219,6 +221,10 @@ module.exports = {
 
             if (!sanitizedCrop) {
               throw self.apos.error('invalid');
+            }
+
+            if (!await self.canCrop(req, await self.db.findOne({ _id }))) {
+              throw self.apos.error('notfound');
             }
 
             await self.crop(req, _id, sanitizedCrop);
@@ -507,7 +513,14 @@ module.exports = {
         await self.checkFileContent(req, file, extension);
         if (self.isSized(extension)) {
           // For images we correct automatically for common file extension
-          // mistakes
+          // mistakes, but only to another sized type: other content, such as
+          // SVG, must be uploaded with its own extension to be sanitized
+          const detected = await Promise.promisify(self.uploadfs.identifyLocalImage)(
+            file.path
+          );
+          if (!self.isSized(detected.extension)) {
+            throw self.apos.error('invalid', req.t('apostrophe:fileInvalid'));
+          }
           const result = await Promise.promisify(self.uploadfs.copyImageIn)(
             file.path,
             '/attachments/' + info._id + '-' + info.name,
@@ -584,38 +597,39 @@ module.exports = {
       // exception thrown and treating that as an invalid file but there is no
       // guarantee that invalid SVG files will be detected or cleaned up, only
       // XSS attacks.
+      //
+      // A small SVG can take gigabytes of memory or minutes to parse, so
+      // sanitization runs in a worker thread and throws if it exceeds
+      // `svgSanitizationLimits.memory` (megabytes, default 512) or
+      // `svgSanitizationLimits.time` (milliseconds, default 30000).
       async sanitizeSvg(path) {
-        const readFile = require('util').promisify(fs.readFile);
-        const writeFile = require('util').promisify(fs.writeFile);
-        // Required on first use: jsdom costs ~16MB of heap to load, which
-        // processes that never sanitize an SVG, like the asset build, should
-        // not pay
-        const { JSDOM } = require('jsdom');
-        const window = new JSDOM('').window;
-        const DOMPurify = createDOMPurify(window);
-        DOMPurify.addHook('afterSanitizeAttributes', node => {
-          if (!node.hasAttribute('xlink:href')) {
-            return;
-          }
-          const href = node.getAttribute('xlink:href');
-          if (href.startsWith('#')) {
-            return;
-          }
-          // Design tools embed bitmaps as <image xlink:href="data:...">.
-          // Raster image data cannot run script, so keep it (#4006)
-          if (
-            (node.nodeName.toLowerCase() === 'image') &&
-            /^data:image\/(png|jpeg|gif|webp);base64,[a-z0-9+/=\s]*$/i.test(href)
-          ) {
-            return;
-          }
-          node.remove();
+        const limits = self.options.svgSanitizationLimits || {};
+        const dirty = await fs.promises.readFile(path, 'utf8');
+        const clean = await new Promise((resolve, reject) => {
+          const worker = new Worker(require('path').join(__dirname, 'lib/sanitize-svg-worker.js'), {
+            workerData: dirty,
+            resourceLimits: {
+              maxOldGenerationSizeMb: limits.memory || 512
+            }
+          });
+          const timeout = setTimeout(() => {
+            worker.terminate();
+            reject(new Error('SVG sanitization took too long'));
+          }, limits.time || 30000);
+          worker.once('message', result => {
+            clearTimeout(timeout);
+            resolve(result);
+          });
+          worker.once('error', e => {
+            clearTimeout(timeout);
+            reject(e);
+          });
+          worker.once('exit', () => {
+            clearTimeout(timeout);
+            reject(new Error('SVG sanitization failed'));
+          });
         });
-        const dirty = await readFile(path);
-        const clean = DOMPurify.sanitize(dirty, {
-          ADD_TAGS: [ 'use' ]
-        });
-        return writeFile(path, clean);
+        return fs.promises.writeFile(path, clean);
       },
       getFileGroup(extension) {
         return _.find(self.fileGroups, function (group) {
@@ -672,6 +686,29 @@ module.exports = {
           // copies never accumulate
           await fs.promises.rm(tempFile, { force: true });
         }
+      },
+      // Returns true if `req` may create new crops of `attachment` and
+      // see its URLs via the crop route. An archived attachment may not be
+      // cropped. One not yet used by any document (a fresh upload) may be.
+      // Otherwise `req` must be able to view a live document containing it,
+      // in a field `req` may view (see `viewPermission`).
+      async canCrop(req, attachment) {
+        if (!attachment || attachment.archived) {
+          return false;
+        }
+        const docIds = attachment.docIds || [];
+        if (!docIds.length) {
+          return !attachment.archivedDocIds?.length;
+        }
+        const docs = await self.apos.doc.find(req, {
+          _id: { $in: docIds }
+        })
+          .locale(null)
+          .areas(false)
+          .relationships(false)
+          .toArray();
+        self.apos.doc.removeForbiddenFieldsDeep(req, docs);
+        return self.all(docs).some(({ _id }) => _id === attachment._id);
       },
       sanitizeCrop(crop) {
         const neededProps = [ 'top', 'left', 'width', 'height' ];

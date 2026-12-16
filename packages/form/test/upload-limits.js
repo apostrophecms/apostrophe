@@ -223,6 +223,28 @@ describe('Forms module: submission upload limits', function () {
     assert.deepEqual(leftovers(), []);
   });
 
+  it('stores each file once, for the file field it was sent for only', async function () {
+    const before = await apos.attachment.db.countDocuments({});
+    const { status } = await submit([
+      [ 'data', data(withFile, 'prefixes', {
+        Photo: 'files-pending',
+        P: 'files-pending',
+        Ph: 'files-pending',
+        'Photo-': 'files-pending',
+        '': 'files-pending'
+      }) ],
+      [ 'Photo-1', file() ],
+      [ 'Photo-2', file() ]
+    ]);
+    assert.equal(status, 200);
+    const submission = await apos.db.collection('aposFormSubmissions').findOne({
+      'data.Name': 'prefixes'
+    });
+    assert.equal(submission.data.Photo.length, 2);
+    assert.equal(await apos.attachment.db.countDocuments({}), before + 2);
+    assert.deepEqual(leftovers(), []);
+  });
+
   it('still accepts a submission without files for a form without file fields', async function () {
     const { status } = await submit([
       [ 'data', data(withoutFile, 'no-files') ]

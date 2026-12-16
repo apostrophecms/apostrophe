@@ -76,6 +76,8 @@
   "recaptchaConfigError": "Systém overovania reCAPTCHA môže byť vypnutý alebo nesprávne nakonfigurovaný. Skúste to znova alebo informujte vlastníka stránky.",
   "recaptchaEnable": "Povoliť reCAPTCHA vo formulári (prevencia spamu)",
   "recaptchaEnableHelp": "Na použitie musí byť ID a tajný kľúč reCAPTCHA nakonfigurované v kóde webovej stránky alebo v globálnych nastaveniach webových stránok.",
+  "recaptchaMinScore": "Minimálne skóre reCAPTCHA",
+  "recaptchaMinScoreHelp": "Od 0 (veľmi pravdepodobne bot) po 1 (veľmi pravdepodobne človek). Odoslania s nižším skóre sa zamietnu. 0,5 je východisková hodnota odporúčaná spoločnosťou Google; administrátorská konzola reCAPTCHA zobrazuje skóre vašej stránky.",
   "recaptchaSecret": "Tajný kľúč reCAPTCHA",
   "recaptchaSecretHelp": "Zadajte tajný kľúč z účtu reCAPTCHA",
   "recaptchaSite": "Kľúč na stránku reCAPTCHA",

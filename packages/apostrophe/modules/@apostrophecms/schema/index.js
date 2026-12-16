@@ -2206,6 +2206,25 @@ still output the value of this field with a regular template expression.`);
         return self.fieldsById[_id];
       },
 
+      // Returns false if the top level field containing the field with the
+      // given _id has a `viewPermission` that `req` does not satisfy.
+      // `viewPermission` is only declared on top level fields, so this is
+      // the first field found walking the id's path from the root.
+      canViewFieldById(req, _id) {
+        const segments = _id.split('.');
+        for (let i = 1; i <= segments.length; i++) {
+          const field = self.fieldsById[segments.slice(0, i).join('.')];
+          if (field) {
+            return !field.viewPermission || self.apos.permission.can(
+              req,
+              field.viewPermission.action,
+              field.viewPermission.type
+            );
+          }
+        }
+        return true;
+      },
+
       // Optimization, called for you by the `applyPatch` methods of pieces
       // and pages just before `implementPatchOperators`. If `patch` does
       // nothing more than replace one widget in its entirety, via the `@_id`
@@ -3156,8 +3175,18 @@ still output the value of this field with a regular template expression.`);
         return result;
       },
 
+      // The choices and external condition routes serve the admin UI, so
+      // only logged in users may call them, and only for fields their
+      // `viewPermission` allows them to see. Throws `forbidden` otherwise.
+      checkFieldRouteAccess(req, fieldId) {
+        if (!req.user || !self.canViewFieldById(req, fieldId)) {
+          throw self.apos.error('forbidden');
+        }
+      },
+
       async choicesRoute(req) {
         const fieldId = self.apos.launder.string(req.query.fieldId);
+        self.checkFieldRouteAccess(req, fieldId);
         const docId = self.apos.launder.string(req.query.docId);
         const followingData = req.body?.following || {};
         const following = {};
@@ -3225,6 +3254,7 @@ still output the value of this field with a regular template expression.`);
         },
         async evaluateExternalCondition(req) {
           const fieldId = self.apos.launder.string(req.query.fieldId);
+          self.checkFieldRouteAccess(req, fieldId);
           const docId = self.apos.launder.string(req.query.docId, null);
           const conditionKey = self.apos.launder.string(req.query.conditionKey);
 

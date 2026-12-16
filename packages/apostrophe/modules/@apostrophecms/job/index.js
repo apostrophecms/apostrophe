@@ -80,7 +80,11 @@ module.exports = {
             throw self.apos.error('notfound');
           }
 
-          if (job.userId && job.userId !== (req.user && req.user._id)) {
+          // A job belongs to its user. Jobs without one, e.g. started by a
+          // task, are for admins only
+          if (job.userId
+            ? (job.userId !== req.user?._id)
+            : !self.apos.permission.isAdmin(req)) {
             throw self.apos.error('notfound');
           }
 
@@ -105,7 +109,10 @@ module.exports = {
           throw self.apos.error('notfound');
         }
 
-        if (job.userId && job.userId !== (req.user && req.user._id)) {
+        // Same rule as for the cancel route
+        if (job.userId
+          ? (job.userId !== req.user?._id)
+          : !self.apos.permission.isAdmin(req)) {
           throw self.apos.error('notfound');
         }
 
@@ -147,6 +154,9 @@ module.exports = {
       // simpler wrapper for this method if you are implementing a batch
       // operation on a single type of piece.
       //
+      // The job is owned by `req.user` (see `userId` in `start`) unless
+      // `options.userId` says otherwise.
+      //
       // Notification messages should be included on a `req.body.messages`
       // object. See `triggerNotification for details`. Pass
       // `notifications: false` in `options` to skip that wiring entirely,
@@ -161,7 +171,7 @@ module.exports = {
         const res = req.res;
         try {
           // sends a response with a jobId to the browser
-          job = await self.start(options);
+          job = await self.start(self.getStartOptions(req, options));
 
           // Persist the total before work begins so the completed notification
           // and job document always report it, even if processing finishes fast.
@@ -263,6 +273,9 @@ module.exports = {
       // If `doTheWork` throws, the job ends with a `failed` status and the
       // error is recorded on the job document (see `end`).
       //
+      // The job is owned by `req.user` (see `userId` in `start`) unless
+      // `options.userId` says otherwise.
+      //
       // This method will return an object with a `jobId` identifier as soon as
       // the job is ready to start, and the actual job will continue in the
       // background afterwards. You can pass `jobId` to the `progress` API route
@@ -281,7 +294,7 @@ module.exports = {
         let total;
 
         try {
-          job = await self.start(options);
+          job = await self.start(self.getStartOptions(req, options));
 
           const notification = notifications && await self.triggerNotification(req, 'progress', {
             jobId: job._id,
@@ -377,6 +390,15 @@ module.exports = {
           }
         }
       },
+      // Options for `start` on behalf of `run` and `runBatch`: the job
+      // belongs to the user who made the request, so that only they can
+      // see its status and results.
+      getStartOptions(req, options) {
+        return {
+          ...(req.user?._id && { userId: req.user._id }),
+          ...options
+        };
+      },
       // Job notification messages are passed to `triggerNotifications`
       // through `req.body.messages` via `run` and `runBatch`. The
       // `req.body.messages` object can include `progress` and `completed`
@@ -387,15 +409,19 @@ module.exports = {
       // - {{ count }}: The count of total document IDs in the req.body._ids
       //   array
       // No messages are required, but they provide helpful information to
-      // end users.
+      // end users. Since `req.body.messages` comes from the browser, only
+      // string values are honored for the messages, `icon` and
+      // `resultsEventName`.
       async triggerNotification(req, stage, options = {}, results) {
-        if (!req?.body?.messages?.[stage]) {
+        const messages = req?.body?.messages;
+        const string = value => (typeof value === 'string') && value;
+        if (!string(messages?.[stage])) {
           return {};
         }
 
-        const event = req.body.messages.resultsEventName && results
+        const event = string(messages.resultsEventName) && results
           ? {
-            name: req.body.messages.resultsEventName,
+            name: messages.resultsEventName,
             data: { ...results }
           }
           : null;
@@ -406,11 +432,11 @@ module.exports = {
           ? await self.db.findOne({ _id: options.contextId })
           : {};
 
-        let message = req.body.messages[stage];
-        if (stage === 'completed' && req.body.messages.failed && bad > 0 && good === 0) {
-          message = req.body.messages.failed;
-        } else if (stage === 'completed' && req.body.messages.completedWithFailures && bad > 0 && good > 0) {
-          message = req.body.messages.completedWithFailures;
+        let message = messages[stage];
+        if (stage === 'completed' && string(messages.failed) && bad > 0 && good === 0) {
+          message = messages.failed;
+        } else if (stage === 'completed' && string(messages.completedWithFailures) && bad > 0 && good > 0) {
+          message = messages.completedWithFailures;
         }
 
         return self.apos.notification.trigger(req, message, {
@@ -435,7 +461,7 @@ module.exports = {
           },
           event,
           classes: options.classes,
-          icon: req.body.messages.icon || 'database-export-icon',
+          icon: string(messages.icon) || 'database-export-icon',
           type: options.type || 'success'
         });
       },

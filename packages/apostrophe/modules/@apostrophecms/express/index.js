@@ -738,13 +738,9 @@ module.exports = {
           // as a sibling subdomain, so also reject requests the browser
           // reports as coming from another origin. Non-browser clients
           // do not send Sec-Fetch-Site.
-          const site = req.headers['sec-fetch-site'];
           if (
             (req.cookies[self.apos.csrfCookieName] !== 'csrf') ||
-            (
-              ((site === 'same-site') || (site === 'cross-site')) &&
-              !self.csrfAllowedOrigins.includes(req.headers.origin)
-            )
+            self.isCrossOriginRequest(req)
           ) {
             res.statusCode = 403;
             return res.send({
@@ -754,6 +750,17 @@ module.exports = {
           }
         }
         return next();
+      },
+
+      // True if the browser reports, via the `Sec-Fetch-Site` header, that
+      // `req` was made by a page on another origin, other than an origin
+      // listed in the `allowedOrigins` subproperty of the `csrf` option.
+      // Non-browser clients do not send `Sec-Fetch-Site`.
+
+      isCrossOriginRequest(req) {
+        const site = req.headers['sec-fetch-site'];
+        return ((site === 'same-site') || (site === 'cross-site')) &&
+          !self.csrfAllowedOrigins.includes(req.headers.origin);
       },
 
       // The last middleware: Express hands it whatever a middleware or route

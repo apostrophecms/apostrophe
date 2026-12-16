@@ -379,13 +379,18 @@ module.exports = {
           req.query.aposMode = parts[1];
         }
         const validModes = [ 'draft', 'published' ];
+        // A private locale is treated as unknown when logged out
+        const locales = self.filterPrivateLocales(req, self.locales);
         let locale;
-        if (typeof req.query.aposLocale === 'string' && self.isValidLocale(req.query.aposLocale)) {
+        if (
+          typeof req.query.aposLocale === 'string' &&
+          self.isValidLocale(req.query.aposLocale) &&
+          has(locales, req.query.aposLocale)
+        ) {
           locale = req.query.aposLocale;
         } else {
           locale = self.matchLocale(req);
         }
-        const locales = self.filterPrivateLocales(req, self.locales);
         const localeOptions = locales[locale];
         if (localeOptions.prefix) {
           // Remove locale prefix so URL parsing can proceed normally from here
@@ -456,7 +461,7 @@ module.exports = {
     return {
       get: {
         locales(req) {
-          return self.locales;
+          return self.filterPrivateLocales(req, self.locales);
         },
         async localesPermissions(req) {
           const action = self.apos.launder.string(req.query.action);
@@ -470,7 +475,7 @@ module.exports = {
       post: {
         async locale(req) {
           const sanitizedLocale = self.sanitizeLocaleName(req.body.locale);
-          if (!sanitizedLocale) {
+          if (!sanitizedLocale || self.isHiddenLocale(req, sanitizedLocale)) {
             throw self.apos.error('invalid', 'invalid locale');
           }
           // Clipboards transferring between locales needs to jump
@@ -763,6 +768,9 @@ module.exports = {
         let [ id, locale, mode ] = _id.split(':');
         if (locale && mode) {
           if (!req.query.aposLocale) {
+            if (self.isHiddenLocale(req, locale)) {
+              throw self.apos.error('notfound');
+            }
             req.locale = locale;
           } else {
             locale = req.locale;
@@ -815,7 +823,7 @@ module.exports = {
           adminLocale,
           defaultLocale: self.defaultLocale,
           defaultNamespace: self.defaultNamespace,
-          locales: self.locales,
+          locales: self.filterPrivateLocales(req, self.locales),
           debug: self.debug,
           show: self.show,
           action: self.action,
@@ -922,7 +930,7 @@ module.exports = {
           try {
             const _id = module.inferIdLocaleAndMode(req, req.params._id);
             const toLocale = self.sanitizeLocaleName(req.params.toLocale);
-            if (!toLocale) {
+            if (!toLocale || self.isHiddenLocale(req, toLocale)) {
               return res.status(400).send('invalid locale name');
             }
             const localeReq = req.clone({
@@ -943,6 +951,12 @@ module.exports = {
             return res.status(500).send('error');
           }
         };
+      },
+      // True if `locale` exists but is excluded for `req` by
+      // `filterPrivateLocales`, i.e. it is private and `req` is logged out
+      isHiddenLocale(req, locale) {
+        return self.isValidLocale(locale) &&
+          !has(self.filterPrivateLocales(req, self.locales), locale);
       },
       // Exclude private locales when logged out
       filterPrivateLocales(req, locales) {

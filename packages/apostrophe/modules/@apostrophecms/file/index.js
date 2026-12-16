@@ -135,6 +135,30 @@ module.exports = {
         const slug = doc.slug.replace(self.options.slugPrefix || '', '');
         return `/${slug}.${doc.attachment.extension}`;
       },
+      // Streams the file behind `attachment` from uploadfs to `req.res`.
+      // Used by the pretty URL route when the upload is served by this site.
+      async streamUpload(req, attachment) {
+        const res = req.res;
+        const path = self.apos.attachment.url(attachment, {
+          prettyUrl: false,
+          uploadfsPath: true
+        });
+        const stream = self.apos.uploadfs.streamOut(path);
+        try {
+          await new Promise((resolve, reject) => {
+            stream.once('readable', resolve);
+            stream.once('error', reject);
+          });
+        } catch (e) {
+          if (e.code !== 'ENOENT') {
+            self.apos.util.error(`Error reading ${path} to resolve pretty URL ${req.url}:`, e);
+          }
+          return res.status(404).send('not found');
+        }
+        res.type(attachment.extension);
+        stream.on('error', () => res.destroy());
+        stream.pipe(res);
+      },
       // When `options.relative` is true, pretty URLs are built
       // with only the prefix + prettyUrlDir (no origin).
       addUrls(req, files, { relative = false } = {}) {
@@ -248,14 +272,14 @@ module.exports = {
             const uglyUrl = self.apos.attachment.url(file.attachment, {
               prettyUrl: false
             });
-            // `uglyUrl` may be relative (local uploadfs) or absolute
-            // (S3/CDN). For the relative case `streamProxy` resolves it
-            // against `req.baseUrl`, which reflects the configured
-            // `baseUrl` (or locale hostname) and only falls back to the
-            // request host when the site has none. We deliberately do
-            // not build the upstream URL from the raw `Host` header
-            // here, as that is attacker-controlled and would allow the
-            // self-request to be redirected to an arbitrary host (SSRF).
+            if (uglyUrl.startsWith('/')) {
+              // Served by this site (local uploadfs without a configured
+              // `baseUrl`). Read it from uploadfs: a self-request would
+              // have to take its origin from the untrusted `Host` header
+              return await self.streamUpload(req, file.attachment);
+            }
+            // Absolute URL, built from trusted configuration (S3/CDN or
+            // the configured `baseUrl`)
             return await streamProxy(req, uglyUrl, { error: self.apos.util.error });
           } catch (e) {
             self.apos.util.error('Error in pretty URL route:', e);

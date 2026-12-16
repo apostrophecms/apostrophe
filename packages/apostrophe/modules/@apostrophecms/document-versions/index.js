@@ -1606,9 +1606,9 @@ module.exports = {
         // level and a widget's at its own
         function canEdit(field) {
           const can = ({ action, type }) => self.apos.permission.can(req, action, type);
-          return (!field.editPermission && !field.viewPermission) ||
-            Boolean(field.editPermission && can(field.editPermission)) ||
-            Boolean(field.viewPermission && can(field.viewPermission));
+          return field.editPermission
+            ? can(field.editPermission)
+            : (!field.viewPermission || can(field.viewPermission));
         }
 
       },
