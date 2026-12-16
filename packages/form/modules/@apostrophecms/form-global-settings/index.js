@@ -40,6 +40,19 @@ module.exports = {
                 if: {
                   useRecaptcha: true
                 }
+              },
+              {
+                name: 'recaptchaMinScore',
+                label: 'aposForm:recaptchaMinScore',
+                help: 'aposForm:recaptchaMinScoreHelp',
+                type: 'float',
+                min: 0,
+                max: 1,
+                def: 0.5,
+                group: fieldGroup,
+                if: {
+                  useRecaptcha: true
+                }
               }
             ];
             self.schema = self.schema.concat(recaptchaFields);

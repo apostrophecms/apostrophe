@@ -4,7 +4,7 @@ permissions:
 
 env:
   # Define supported runtime versions for matrix expansion once for the workflow.
-  NODE_VERSIONS_JSON: "[20,22,24]"
+  NODE_VERSIONS_JSON: "[22,24,26]"
   # MongoDB 8 is temporarily omitted: GitHub's Ubuntu runners now report kernel
   # 7.0.0-*-azure, and MongoDB 8.0.34 and older refuse to start on 6.19 through
   # 7.0.13 (SERVER-121912). Ubuntu keeps the X.Y.0 version string even when
@@ -12,6 +12,11 @@ env:
   # 8.0.35 (SERVER-131779). Restore "8" once the mongo:8 image is 8.0.35+.
   MONGODB_VERSIONS_JSON: '["7","9"]'
   REDIS_VERSION: "7"
+  POSTGRES_VERSION: "16"
+  # AI live smoke runs once; its mongo version must be one of MONGODB_VERSIONS_JSON
+  # so the image comes from the shared docker cache.
+  AI_SMOKE_NODE_VERSION: "24"
+  AI_SMOKE_MONGODB_VERSION: "9"
 
 on:
   push:
@@ -29,6 +34,15 @@ on:
         required: false
         type: boolean
         default: false
+      ai_smoke_only:
+        description: Run only the AI live smoke tests (skips package tests)
+        required: false
+        type: boolean
+        default: false
+      automatic-translation-ref:
+        description: automatic-translation branch, tag or commit for the import-export tests with Pro modules
+        required: false
+        type: string
 
 jobs:
   setup:
@@ -85,7 +99,8 @@ jobs:
     name: Shared runtime
     runs-on: ubuntu-latest
     needs: setup
-    if: needs.setup.outputs.has-packages == 'true'
+    # The AI smoke job needs the lockfile and images even when no package is impacted
+    if: needs.setup.outputs.has-packages == 'true' || inputs.ai_smoke_only == true
     outputs:
       docker-cache-key: ${{ steps.docker-key.outputs.key }}
     steps:
@@ -103,12 +118,6 @@ jobs:
         uses: pnpm/action-setup@v4
         with:
           version: 10.18.0
-
-      - name: Grant private repositories access
-        uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: |
-            ${{ secrets.AUTOMATIC_TRANSLATION_DEPLOYMENT_KEY }}
 
       - name: Generate pnpm lockfile
         run: pnpm install --lockfile-only --ignore-scripts
@@ -129,7 +138,7 @@ jobs:
         run: |
           month='${{ steps.cache-month.outputs.value }}'
           mongo_suffix=$(jq -r '.[]' <<< '${{ env.MONGODB_VERSIONS_JSON }}' | paste -sd'-' -)
-          echo "key=docker-images-${month}-mongo${mongo_suffix}-redis${{ env.REDIS_VERSION }}" >> "$GITHUB_OUTPUT"
+          echo "key=docker-images-${month}-mongo${mongo_suffix}-redis${{ env.REDIS_VERSION }}-pg${{ env.POSTGRES_VERSION }}" >> "$GITHUB_OUTPUT"
 
       - name: Restore docker image cache
         id: docker-cache
@@ -148,86 +157,19 @@ jobs:
           done
           docker pull "redis:${{ env.REDIS_VERSION }}"
           docker save "redis:${{ env.REDIS_VERSION }}" -o ".github/docker-cache/redis-${{ env.REDIS_VERSION }}.tar"
-
-  warm-sharp-cache:
-    name: Warm sharp/libvips cache (Node ${{ matrix.nodeVersion }})
-    runs-on: ubuntu-latest
-    needs:
-      - setup
-      - shared-runtime
-    if: needs.setup.outputs.has-packages == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        nodeVersion: ${{ fromJson(needs.setup.outputs['node-versions']) }}
-    steps:
-      - name: Git checkout
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - name: Download pnpm lockfile
-        uses: actions/download-artifact@v4
-        with:
-          name: pnpm-lock
-          path: .
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10.18.0
-
-      - name: Use Node.js ${{ matrix.nodeVersion }}
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.nodeVersion }}
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-
-      # Provide headers so sharp can compile from source when
-      # prebuilt binaries fail to download.
-      # Disabled for now as it adds time for each job. If we
-      # keep seeing related issues we can re-enable it.
-      # - name: Install libvips build dependencies
-      #   run: |
-      #     sudo apt-get update
-      #     sudo apt-get install -y --no-install-recommends libvips-dev
-
-      - name: Grant private repositories access
-        uses: webfactory/ssh-agent@v0.9.0
-        with:
-          ssh-private-key: |
-            ${{ secrets.AUTOMATIC_TRANSLATION_DEPLOYMENT_KEY }}
-
-      - name: Cache sharp/libvips downloads
-        id: sharp-cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.npm/_libvips
-          key: sharp-libvips-${{ runner.os }}-node${{ matrix.nodeVersion }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            sharp-libvips-${{ runner.os }}-node${{ matrix.nodeVersion }}-
-            sharp-libvips-${{ runner.os }}-
-
-      - name: Warm cache by installing dependencies once
-        run: pnpm install --frozen-lockfile
-
-      - name: Debug sharp/libvips cache contents
-        if: always()
-        run: |
-          echo "-- ~/.npm/_libvips"
-          ls -alh ~/.npm/_libvips || true
-          du -sh ~/.npm/_libvips || true
+          docker pull "postgres:${{ env.POSTGRES_VERSION }}"
+          docker save "postgres:${{ env.POSTGRES_VERSION }}" -o ".github/docker-cache/postgres-${{ env.POSTGRES_VERSION }}.tar"
 
   package-tests:
-    name: ${{ format('{0} ({1}, {2})', matrix.package, matrix.nodeVersion, matrix.needsMongo && matrix.mongodbVersion || 'n/a') }}
+    name: ${{ format('{0} ({1}, {2}{3})', matrix.group, matrix.nodeVersion, matrix.adapter || 'n/a', matrix.needsMongo && format(' mongo {0}', matrix.mongodbVersion) || '') }}
     needs:
       - setup
       - shared-runtime
-      - warm-sharp-cache
-    if: needs.setup.outputs.has-packages == 'true'
+    if: needs.setup.outputs.has-packages == 'true' && inputs.ai_smoke_only != true
     runs-on: ubuntu-latest
+    env:
+      # False on fork PRs, where secrets are unavailable.
+      HAS_PRO_KEY: ${{ secrets.AUTOMATIC_TRANSLATION_DEPLOYMENT_KEY != '' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.setup.outputs['runtime-matrix']) }}
@@ -255,36 +197,17 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
-      - name: Cache sharp/libvips downloads
-        id: sharp-cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.npm/_libvips
-          key: sharp-libvips-${{ runner.os }}-node${{ matrix.nodeVersion }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            sharp-libvips-${{ runner.os }}-node${{ matrix.nodeVersion }}-
-            sharp-libvips-${{ runner.os }}-
-
       - name: Grant private repositories access
+        if: env.HAS_PRO_KEY == 'true'
         uses: webfactory/ssh-agent@v0.9.0
         with:
           ssh-private-key: |
             ${{ secrets.AUTOMATIC_TRANSLATION_DEPLOYMENT_KEY }}
 
-      # Same safety net: ensures node-gyp builds succeed when
-      # sharp's prebuild-install hits the network fallback.
-      # Disabled for now as it adds time for each job. If we
-      # keep seeing related issues we can re-enable it.
-      # - name: Install libvips build dependencies
-      #   run: |
-      #     sudo apt-get update
-      #     sudo apt-get install -y --no-install-recommends libvips-dev
-
       - name: Restore docker image cache
         id: docker-cache-restore
         uses: actions/cache/restore@v4
-        if: matrix.needsMongo || matrix.needsRedis
+        if: matrix.needsMongo || matrix.needsRedis || matrix.needsPostgres
         with:
           path: .github/docker-cache
           key: ${{ needs.shared-runtime.outputs.docker-cache-key }}
@@ -304,6 +227,14 @@ jobs:
       - name: Pull Redis image (cache miss)
         if: steps.docker-cache-restore.outputs.cache-hit != 'true' && matrix.needsRedis
         run: docker pull redis:${{ env.REDIS_VERSION }}
+
+      - name: Load cached Postgres image
+        if: steps.docker-cache-restore.outputs.cache-hit == 'true' && matrix.needsPostgres
+        run: docker load -i ".github/docker-cache/postgres-${{ env.POSTGRES_VERSION }}.tar"
+
+      - name: Pull Postgres image (cache miss)
+        if: steps.docker-cache-restore.outputs.cache-hit != 'true' && matrix.needsPostgres
+        run: docker pull postgres:${{ env.POSTGRES_VERSION }}
 
       - name: Start MongoDB
         if: matrix.needsMongo
@@ -363,15 +294,66 @@ jobs:
           docker logs redis
           exit 1
 
+      - name: Start PostgreSQL
+        if: matrix.needsPostgres
+        run: |
+          docker rm -f postgres >/dev/null 2>&1 || true
+          docker run -d \
+            --name postgres \
+            --publish 5432:5432 \
+            -e POSTGRES_HOST_AUTH_METHOD=trust \
+            --health-cmd "pg_isready -U postgres" \
+            --health-interval 5s \
+            --health-timeout 5s \
+            --health-retries 12 \
+            postgres:${{ env.POSTGRES_VERSION }}
+          echo "Waiting for PostgreSQL to report healthy..."
+          for attempt in $(seq 1 60); do
+            status=$(docker inspect --format='{{.State.Health.Status}}' postgres 2>/dev/null || echo "starting")
+            if [ "$status" = "healthy" ]; then
+              exit 0
+            fi
+            if [ "$status" = "unhealthy" ]; then
+              echo "PostgreSQL reported unhealthy" >&2
+              docker logs postgres
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "PostgreSQL failed to become healthy in time" >&2
+          docker logs postgres
+          exit 1
+
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Run package tests
-        run: pnpm run --filter "${{ matrix.package }}" --if-present test
+        run: |
+          failed=0
+          for pkg in $(echo '${{ matrix.packages }}' | jq -r '.[]'); do
+            echo "::group::Testing $pkg"
+            if ! pnpm run --filter "$pkg" --if-present test; then
+              echo "::error::Tests failed for $pkg"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          exit $failed
         env:
           CI: true
-          # Yes we want import-export to test with automatic-translation
-          TEST_WITH_PRO: "1"
+          # Yes we want import-export to test with automatic-translation,
+          # but only when the deploy key is available (not on fork PRs).
+          TEST_WITH_PRO: ${{ env.HAS_PRO_KEY == 'true' && '1' || '' }}
+          APOS_AUTOMATIC_TRANSLATION_REF: ${{ inputs.automatic-translation-ref || env.APOS_AUTOMATIC_TRANSLATION_REF }}
+          # Adapter selection: mongodb (default), postgres, or sqlite.
+          # ADAPTER is used by db-connect tests, APOS_TEST_DB_PROTOCOL by apostrophe tests.
+          ADAPTER: ${{ matrix.adapter }}
+          APOS_TEST_DB_PROTOCOL: ${{ matrix.adapter }}
+          PGUSER: postgres
+
+      - name: Stop PostgreSQL
+        if: always() && matrix.needsPostgres
+        run: docker rm -f postgres || true
 
       - name: Stop Redis
         if: always() && matrix.needsRedis
@@ -379,4 +361,96 @@ jobs:
 
       - name: Stop MongoDB
         if: always() && matrix.needsMongo
+        run: docker rm -f mongo || true
+
+  # Live provider calls: nightly and manual runs only, so every push does not
+  # spend tokens. The keys reach the one step that needs them, never the
+  # install; fork PRs never get here.
+  ai-smoke:
+    name: AI live smoke
+    needs: shared-runtime
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Git checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Download pnpm lockfile
+        uses: actions/download-artifact@v4
+        with:
+          name: pnpm-lock
+          path: .
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.0
+
+      - name: Use Node.js ${{ env.AI_SMOKE_NODE_VERSION }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.AI_SMOKE_NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Restore docker image cache
+        id: docker-cache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: .github/docker-cache
+          key: ${{ needs.shared-runtime.outputs.docker-cache-key }}
+
+      - name: Load cached Mongo image
+        if: steps.docker-cache-restore.outputs.cache-hit == 'true'
+        run: docker load -i ".github/docker-cache/mongo-${{ env.AI_SMOKE_MONGODB_VERSION }}.tar"
+
+      - name: Pull Mongo image (cache miss)
+        if: steps.docker-cache-restore.outputs.cache-hit != 'true'
+        run: docker pull mongo:${{ env.AI_SMOKE_MONGODB_VERSION }}
+
+      - name: Start MongoDB
+        run: |
+          docker rm -f mongo >/dev/null 2>&1 || true
+          docker run -d \
+            --name mongo \
+            --publish 27017:27017 \
+            --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 })'" \
+            --health-interval 5s \
+            --health-timeout 5s \
+            --health-retries 12 \
+            mongo:${{ env.AI_SMOKE_MONGODB_VERSION }}
+          echo "Waiting for MongoDB to report healthy..."
+          for attempt in $(seq 1 60); do
+            status=$(docker inspect --format='{{.State.Health.Status}}' mongo 2>/dev/null || echo "starting")
+            if [ "$status" = "healthy" ]; then
+              exit 0
+            fi
+            if [ "$status" = "unhealthy" ]; then
+              echo "MongoDB reported unhealthy" >&2
+              docker logs mongo
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "MongoDB failed to become healthy in time" >&2
+          docker logs mongo
+          exit 1
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run AI smoke tests
+        working-directory: packages/apostrophe
+        run: pnpm exec mocha -t 60000 test/ai-smoke.js
+        env:
+          CI: true
+          APOS_AI_SMOKE: '1'
+          APOS_ANTHROPIC_KEY: ${{ secrets.APOS_ANTHROPIC_KEY }}
+          APOS_OPENAI_KEY: ${{ secrets.APOS_OPENAI_KEY }}
+          APOS_GEMINI_KEY: ${{ secrets.APOS_GEMINI_KEY }}
+
+      - name: Stop MongoDB
+        if: always()
         run: docker rm -f mongo || true

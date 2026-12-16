@@ -234,12 +234,16 @@ function getMetaHead(data, options) {
 
   // JSON-LD Structured Data with error handling
   if (shouldGenerateJsonLd(data)) {
+    const seoModule = options.apos?.modules?.['@apostrophecms/seo'];
     try {
-      const seoModule = options.apos?.modules?.['@apostrophecms/seo'];
       const customSchemas = seoModule?.getCustomSchemas?.() || {};
 
       const seoFieldMappings = seoModule?.options?.seoFieldMappings || {};
-      const jsonLdHandler = new JsonLdSchemaHandler(customSchemas, seoFieldMappings);
+      const jsonLdHandler = new JsonLdSchemaHandler(
+        customSchemas,
+        seoFieldMappings,
+        seoModule
+      );
       const schemas = jsonLdHandler.generateSchemas(data);
 
       if (schemas.length > 0) {
@@ -262,70 +266,14 @@ function getMetaHead(data, options) {
         });
       }
     } catch (err) {
+      seoModule?.logError('jsonld-error', 'Error generating JSON-LD', {
+        stack: err.stack
+      });
       if (process.env.APOS_SEO_DEBUG) {
-        console.error('[SEO] Error generating JSON-LD:', err);
-        console.error('[SEO] Data that caused error:', JSON.stringify(data, null, 2));
-      }
-    }
-  }
-
-  // Add hreflang tags
-  const hreflangTags = getHreflangTags(data);
-  nodes.push(...hreflangTags);
-
-  return nodes;
-}
-
-function getHreflangTags(data) {
-  const nodes = [];
-  const {
-    piece, page, req
-  } = data;
-  const document = piece || page;
-
-  // Only add hreflang if the site has i18n enabled
-  if (!req?.locale || !document?._url) {
-    return nodes;
-  }
-
-  // Get all locale versions of this document if they exist
-  // This assumes ApostropheCMS i18n structure
-  if (document.aposLocale && data.alternateLocales) {
-    // Add current page
-    nodes.push({
-      name: 'link',
-      attrs: {
-        rel: 'alternate',
-        hreflang: req.locale,
-        href: document._url
-      }
-    });
-
-    // Add alternate locales
-    data.alternateLocales.forEach(alt => {
-      if (alt.locale && alt.url) {
-        nodes.push({
-          name: 'link',
-          attrs: {
-            rel: 'alternate',
-            hreflang: alt.locale,
-            href: alt.url
-          }
+        seoModule?.logDebug('jsonld-error-data', 'Data that caused the JSON-LD error', {
+          data
         });
       }
-    });
-
-    // Add x-default for the primary locale
-    const defaultLocale = data.alternateLocales.find(alt => alt.isDefault);
-    if (defaultLocale) {
-      nodes.push({
-        name: 'link',
-        attrs: {
-          rel: 'alternate',
-          hreflang: 'x-default',
-          href: defaultLocale.url
-        }
-      });
     }
   }
 
@@ -421,6 +369,5 @@ function getTagManagerBody(data) {
 module.exports = {
   getMetaHead,
   getTagManagerHead,
-  getTagManagerBody,
-  getHreflangTags
+  getTagManagerBody
 };

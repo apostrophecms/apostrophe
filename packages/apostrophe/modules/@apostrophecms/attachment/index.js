@@ -2,8 +2,7 @@ const _ = require('lodash');
 const path = require('path');
 const fs = require('fs');
 const Promise = require('bluebird');
-const createDOMPurify = require('dompurify');
-const { JSDOM } = require('jsdom');
+const { Worker } = require('node:worker_threads');
 
 module.exports = {
   options: {
@@ -127,6 +126,10 @@ module.exports = {
 
     // Lazy cache for types whose schema contains attachment fields.
     self.typesWithAttachmentFields = new Map();
+
+    // Sources of documents holding attachments beyond `aposDocs`, by name.
+    // See `addDocSource`
+    self.docSources = {};
   },
 
   tasks(self) {
@@ -202,6 +205,8 @@ module.exports = {
         //
         // The `crop` object is appended to the `crops` array property
         // of the file object.
+        //
+        // The attachment must be one the user may crop, see `canCrop`.
         crop: [
           self.canUpload,
           async function (req) {
@@ -216,6 +221,10 @@ module.exports = {
 
             if (!sanitizedCrop) {
               throw self.apos.error('invalid');
+            }
+
+            if (!await self.canCrop(req, await self.db.findOne({ _id }))) {
+              throw self.apos.error('notfound');
             }
 
             await self.crop(req, _id, sanitizedCrop);
@@ -263,9 +272,25 @@ module.exports = {
         self.apos.schema.addFieldType({
           name: self.name,
           convert: self.convert,
+          isEqual: self.isEqual,
           index: self.index,
           register: self.register
         });
+      },
+      // Whether the attachment fields of two documents hold the same file
+      // with the same crop. The rest of the value is a copy of the attachment
+      // record taken at save time, references from documents included, and
+      // it changes without the field being edited
+      isEqual(req, field, one, two) {
+        const [ first, second ] = [ one, two ].map(object => {
+          const value = object[field.name];
+          return (value && typeof value === 'object') ? value : null;
+        });
+        if (!first || !second) {
+          return first === second;
+        }
+        return first._id === second._id &&
+          _.isEqual(first.crop ?? null, second.crop ?? null);
       },
       async convert(req, field, data, object) {
         let info = data[field.name];
@@ -467,7 +492,14 @@ module.exports = {
         }
         if (self.isSized(extension)) {
           // For images we correct automatically for common file extension
-          // mistakes
+          // mistakes, but only to another sized type: other content, such as
+          // SVG, must be uploaded with its own extension to be sanitized
+          const detected = await Promise.promisify(self.uploadfs.identifyLocalImage)(
+            file.path
+          );
+          if (!self.isSized(detected.extension)) {
+            throw self.apos.error('invalid', req.t('apostrophe:fileInvalid'));
+          }
           const result = await Promise.promisify(self.uploadfs.copyImageIn)(
             file.path,
             '/attachments/' + info._id + '-' + info.name,
@@ -544,34 +576,39 @@ module.exports = {
       // exception thrown and treating that as an invalid file but there is no
       // guarantee that invalid SVG files will be detected or cleaned up, only
       // XSS attacks.
+      //
+      // A small SVG can take gigabytes of memory or minutes to parse, so
+      // sanitization runs in a worker thread and throws if it exceeds
+      // `svgSanitizationLimits.memory` (megabytes, default 512) or
+      // `svgSanitizationLimits.time` (milliseconds, default 30000).
       async sanitizeSvg(path) {
-        const readFile = require('util').promisify(fs.readFile);
-        const writeFile = require('util').promisify(fs.writeFile);
-        const window = new JSDOM('').window;
-        const DOMPurify = createDOMPurify(window);
-        DOMPurify.addHook('afterSanitizeAttributes', node => {
-          if (!node.hasAttribute('xlink:href')) {
-            return;
-          }
-          const href = node.getAttribute('xlink:href');
-          if (href.startsWith('#')) {
-            return;
-          }
-          // Design tools embed bitmaps as <image xlink:href="data:...">.
-          // Raster image data cannot run script, so keep it (#4006)
-          if (
-            (node.nodeName.toLowerCase() === 'image') &&
-            /^data:image\/(png|jpeg|gif|webp);base64,[a-z0-9+/=\s]*$/i.test(href)
-          ) {
-            return;
-          }
-          node.remove();
+        const limits = self.options.svgSanitizationLimits || {};
+        const dirty = await fs.promises.readFile(path, 'utf8');
+        const clean = await new Promise((resolve, reject) => {
+          const worker = new Worker(require('path').join(__dirname, 'lib/sanitize-svg-worker.js'), {
+            workerData: dirty,
+            resourceLimits: {
+              maxOldGenerationSizeMb: limits.memory || 512
+            }
+          });
+          const timeout = setTimeout(() => {
+            worker.terminate();
+            reject(new Error('SVG sanitization took too long'));
+          }, limits.time || 30000);
+          worker.once('message', result => {
+            clearTimeout(timeout);
+            resolve(result);
+          });
+          worker.once('error', e => {
+            clearTimeout(timeout);
+            reject(e);
+          });
+          worker.once('exit', () => {
+            clearTimeout(timeout);
+            reject(new Error('SVG sanitization failed'));
+          });
         });
-        const dirty = await readFile(path);
-        const clean = DOMPurify.sanitize(dirty, {
-          ADD_TAGS: [ 'use' ]
-        });
-        return writeFile(path, clean);
+        return fs.promises.writeFile(path, clean);
       },
       getFileGroup(extension) {
         return _.find(self.fileGroups, function (group) {
@@ -628,6 +665,29 @@ module.exports = {
           // copies never accumulate
           await fs.promises.rm(tempFile, { force: true });
         }
+      },
+      // Returns true if `req` may create new crops of `attachment` and
+      // see its URLs via the crop route. An archived attachment may not be
+      // cropped. One not yet used by any document (a fresh upload) may be.
+      // Otherwise `req` must be able to view a live document containing it,
+      // in a field `req` may view (see `viewPermission`).
+      async canCrop(req, attachment) {
+        if (!attachment || attachment.archived) {
+          return false;
+        }
+        const docIds = attachment.docIds || [];
+        if (!docIds.length) {
+          return !attachment.archivedDocIds?.length;
+        }
+        const docs = await self.apos.doc.find(req, {
+          _id: { $in: docIds }
+        })
+          .locale(null)
+          .areas(false)
+          .relationships(false)
+          .toArray();
+        self.apos.doc.removeForbiddenFieldsDeep(req, docs);
+        return self.all(docs).some(({ _id }) => _id === attachment._id);
       },
       sanitizeCrop(crop) {
         const neededProps = [ 'top', 'left', 'width', 'height' ];
@@ -1554,8 +1614,21 @@ module.exports = {
         }
         next();
       },
+      // Register a source of documents that hold attachments, beyond the
+      // `aposDocs` collection, so that `recomputeAllDocReferences` counts
+      // them. `source(work)` is an async function that awaits `work(doc)`
+      // for each document it holds, one document at a time, never
+      // collecting them, so a large source runs in constant memory. Each
+      // `doc` carries the attachments where `all` finds them, an `_id`
+      // that `updateDocReferences` was given for it, and `archived` when
+      // it counts as an archived holder. A source registered again under
+      // the same name replaces the earlier one
+      addDocSource(name, source) {
+        self.docSources[name] = source;
+      },
       // Recompute the `docIds` and `archivedDocIds` arrays
-      // from scratch. Should only be needed by the
+      // from scratch, over `aposDocs` and every registered document
+      // source. Should only be needed by the
       // one-time migration that fixes these for older
       // databases, but can be run at any time via the
       // `apostrophe-attachments:recompute-doc-references`
@@ -1563,6 +1636,9 @@ module.exports = {
       async recomputeAllDocReferences() {
         const attachmentUpdates = {};
         await self.apos.migration.eachDoc({}, 5, addAttachmentUpdates);
+        for (const source of Object.values(self.docSources)) {
+          await source(addAttachmentUpdates);
+        }
         await attachments();
         await self.alterAttachments();
 
@@ -1625,10 +1701,12 @@ module.exports = {
                 }
               });
             } catch (e) {
-              console.error(e);
               // This condition shouldn't occur, but do warn the operator if it
               // does (possibly on input that is not really an SVG file at all)
-              self.apos.util.error(`Warning: unable to sanitize SVG file ${uploadfsPath}`);
+              self.logError('svg-sanitize-failed', `unable to sanitize SVG file ${uploadfsPath}`, {
+                path: uploadfsPath,
+                stack: e.stack
+              });
             }
           });
         });

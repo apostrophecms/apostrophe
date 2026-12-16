@@ -297,6 +297,8 @@ The module automatically provides an `/llms.txt` route to communicate your AI us
 
 Works seamlessly with `@apostrophecms/sitemap` to generate XML sitemaps that help search engines discover and index your content. The sitemap is automatically referenced in the `/llms.txt` file for AI crawlers.
 
+**Hreflang:** This module does not output `<link rel="alternate" hreflang="...">` tags. Generating them at render time requires fetching each locale's true URL, which is expensive. Google accepts hreflang via XML sitemap as an equivalent signal, and [`@apostrophecms/sitemap`](https://apostrophecms.com/extensions/sitemap) handles this without the per-request overhead.
+
 ### Performance Optimization
 
 **Critical Font Preloading** - Automatically preload critical fonts to improve Core Web Vitals scores and SEO performance:
@@ -377,6 +379,8 @@ apostrophe({
 
 Add your GTM container ID (e.g., `GTM-XXXXXXX`) in the global configuration.
 
+Only admins can see or change the Google Analytics and Google Tag Manager IDs. These IDs decide which remote script runs on every page of the site, including the login page, so they are protected with `viewPermission` and `editPermission` and do not appear for editors or contributors. Visitors and editors still get the tracking code on every page once an admin has set it.
+
 ### Google Site Verification
 
 Verify site ownership for Google Search Console:
@@ -403,7 +407,7 @@ Enter your verification meta tag content from Google Search Console in the globa
 ### Sitemap Installation
 
 > [!TIP]
-> Installations of the sitemap module is optional, but highly recommended for better search rankings
+> Installation of the sitemap module is optional, but highly recommended for better search rankings
 
 Install the companion sitemap module for XML sitemap generation:
 

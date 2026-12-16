@@ -21,6 +21,11 @@ const defaultLimits = {
 };
 const MIN_EXTRACTED_SIZE = 64 * 1024 * 1024;
 
+// `logDebug`, `logInfo`, `logWarn` and `logError` are not declared here:
+// `registerFormats` in `lib/methods/index.js` stamps them onto every format it
+// registers, so a format reports through the module that owns it without
+// carrying an apos context. They are absent when a format object is used
+// outside the module, hence the optional calls.
 module.exports = {
   label: 'gzip',
   extension: '.tar.gz',
@@ -42,12 +47,12 @@ module.exports = {
       try {
         await extract(filepath, exportPath, limits);
       } catch (error) {
-        await removeDirectory(exportPath);
+        await removeDirectory(exportPath, this);
         throw error;
       }
       extracted = true;
 
-      await remove(filepath);
+      await remove(filepath, this);
     }
 
     try {
@@ -73,6 +78,13 @@ module.exports = {
           typeof attachment.extension !== 'string'
         ) {
           throw new Error('Invalid attachment metadata in import archive: _id, name and extension must be strings');
+        }
+
+        // An attachment's files are stored as `<_id>-<name>`, and names
+        // contain hyphens. Attachment ids never do, so an id containing one
+        // could only serve to land on the files of another attachment.
+        if (!/^[A-Za-z0-9_]+$/.test(attachment._id)) {
+          throw new Error(`Invalid attachment id in import archive: ${attachment._id}`);
         }
 
         const filename = `${attachment._id}-${attachment.name}.${attachment.extension}`;
@@ -107,7 +119,7 @@ module.exports = {
     } catch (error) {
       // Nothing can be done with an extraction that cannot be read
       if (extracted) {
-        await removeDirectory(exportPath);
+        await removeDirectory(exportPath, this);
       }
       throw error;
     }
@@ -310,25 +322,31 @@ async function getExtractLimits(filepath, limits = {}) {
   };
 }
 
-async function removeDirectory(dirpath) {
+async function removeDirectory(dirpath, format) {
   try {
     await fsp.rm(dirpath, {
       recursive: true,
       force: true
     });
   } catch (error) {
-    console.error(error);
+    format?.logError?.('extraction-remove-failed', `Unable to remove the extracted archive: "${dirpath}"`, {
+      dirpath,
+      stack: error.stack
+    });
   }
 }
 
 // This independent function is designed for file removal.
 // Avoid invoking `self.remove` within this script,
 // as it should remain separate from the apos context.
-async function remove(filepath) {
+async function remove(filepath, format) {
   try {
     await fsp.unlink(filepath);
   } catch (error) {
-    console.error(error);
+    format?.logError?.('archive-remove-failed', `Unable to remove the archive: "${filepath}"`, {
+      filepath,
+      stack: error.stack
+    });
   }
 }
 

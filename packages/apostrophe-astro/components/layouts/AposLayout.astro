@@ -2,18 +2,22 @@
 import AposRunLayout from "./AposRunLayout.astro";
 import AposEditLayout from "./AposEditLayout.astro";
 import AposRefreshLayout from "./AposRefreshLayout.astro";
-import config from 'virtual:apostrophe-config';
+import config from 'apostrophe-astro-config/config';
+import { logWarn } from '../../lib/log.js';
 
 const { aposData } = Astro.props;
 
 // Forward Apostrophe response headers to Astro based on the config
 let headersToInclude = config.includeResponseHeaders;
 if (!headersToInclude && config.forwardHeaders) {
-  console.warn('forwardHeaders is deprecated. Please use includeResponseHeaders instead.');
+  logWarn('forwardHeaders is deprecated. Please use includeResponseHeaders instead.');
   headersToInclude = config.forwardHeaders;
 }
 
-if (headersToInclude && Array.isArray(headersToInclude)) {
+// Response headers are only meaningful in SSR — prerendered static pages
+// have no per-request HTTP response, and accessing Astro.response.headers
+// in that context triggers a warning in Astro v6.
+if (!config.staticBuild && headersToInclude && Array.isArray(headersToInclude)) {
   const headers = aposData.aposResponseHeaders;
   if (headers) {
     for (const header of headersToInclude) {
@@ -33,6 +37,8 @@ if (headersToInclude && Array.isArray(headersToInclude)) {
 
 if (aposData.errorFetchingPage) {
   Astro.response.status = 500;
+} else if (aposData.forbidden) {
+  Astro.response.status = 403;
 }
 
 const LayoutComponent = aposData.user 

@@ -5,6 +5,18 @@ const FormData = require('form-data');
 const fs = require('fs');
 const path = require('path');
 
+// Collects the parameters of an outgoing CAPTCHA verification request,
+// whether they were sent in the query string or a form-encoded body
+function verifyParams(url, options = {}) {
+  const params = new URLSearchParams(new URL(url).search);
+  if (options.body) {
+    for (const [ key, value ] of new URLSearchParams(String(options.body))) {
+      params.append(key, value);
+    }
+  }
+  return params;
+}
+
 describe('Forms module', function () {
   let apos;
 
@@ -728,6 +740,18 @@ describe('Forms module', function () {
     const formData = new FormData();
     formData.append('data', JSON.stringify(submission4));
 
+    // Answer Google's verification request locally
+    const post = apos3.http.post;
+    apos3.http.post = async (url, options) => {
+      if (url === 'https://www.google.com/recaptcha/api/siteverify') {
+        return {
+          success: true,
+          score: 0.9,
+          action: 'submit'
+        };
+      }
+      return post(url, options);
+    };
     try {
       await apos3.http.post(
         '/api/v1/@apostrophecms/form/submit?apikey=skeleton_key',
@@ -738,6 +762,8 @@ describe('Forms module', function () {
       assert('👍');
     } catch (error) {
       assert(!error);
+    } finally {
+      apos3.http.post = post;
     }
   });
 
@@ -777,6 +803,58 @@ describe('Forms module', function () {
     assert(emailSetTwo.indexOf('emailOne@example.net') > -1);
     assert(emailSetTwo.indexOf('emailTwo@example.net') > -1);
     assert(emailSetTwo.indexOf('emailThree@example.net') > -1);
+  });
+
+  // GHSA-44qr-rrjg-2cqq
+  it('URL-encodes the reCAPTCHA token in the verification request', async function () {
+    const forms = apos3.modules['@apostrophecms/form'];
+    const token = 'attacker_token&secret=INJECTED_SECRET&something=1 +%';
+    const calls = [];
+    const post = apos3.http.post;
+    apos3.http.post = async (...args) => {
+      calls.push(args);
+      return {
+        success: true,
+        score: 0.9,
+        action: 'submit'
+      };
+    };
+    const formErrors = [];
+    try {
+      await forms.checkRecaptcha(apos3.task.getReq(), { recaptcha: token }, formErrors);
+    } finally {
+      apos3.http.post = post;
+    }
+    assert.deepEqual(formErrors, []);
+
+    assert.equal(calls.length, 1);
+    const params = verifyParams(...calls[0]);
+    assert.deepEqual([ ...new Set(params.keys()) ].sort(), [ 'response', 'secret' ]);
+    assert.deepEqual(params.getAll('secret'), [ forms.options.recaptchaSecret ]);
+    assert.deepEqual(params.getAll('response'), [ token ]);
+  });
+
+  it('rejects a reCAPTCHA token that is not a string without verifying it', async function () {
+    const forms = apos3.modules['@apostrophecms/form'];
+    const calls = [];
+    const post = apos3.http.post;
+    apos3.http.post = async (...args) => {
+      calls.push(args);
+      return {
+        success: true,
+        score: 0.9,
+        action: 'submit'
+      };
+    };
+    const formErrors = [];
+    try {
+      await forms.checkRecaptcha(apos3.task.getReq(), { recaptcha: [ 'a', 'b' ] }, formErrors);
+    } finally {
+      apos3.http.post = post;
+    }
+    assert.equal(calls.length, 0);
+    assert.equal(formErrors.length, 1);
+    assert.equal(formErrors[0].error, 'recaptcha');
   });
 
   it('destroys the third instance', async function () {
@@ -909,9 +987,18 @@ describe('Forms module', function () {
     const output1 = {};
     const input1 = { fileField: [ fileId ] };
 
-    await fileWidgets.sanitizeFormField(widget, input1, output1);
+    await fileWidgets.sanitizeFormField(widget, input1, output1, {
+      attachmentIds: [ fileId ]
+    });
 
     assert(output1.fileField[0] === `/uploads/attachments/${fileId}-upload-test.txt`);
+
+    // An attachment not uploaded with this submission is ignored
+    const output3 = {};
+
+    await fileWidgets.sanitizeFormField(widget, input1, output3);
+
+    assert.deepEqual(output3.fileField, []);
 
     const input2 = { fileField: '8675309' };
     const output2 = {};
@@ -1121,6 +1208,92 @@ describe('Forms module', function () {
       assert(doc);
       assert.equal(doc.data.constructor.length, 1);
       assert.match(doc.data.constructor[0], /^\/uploads\/attachments\/\w+-upload-test\.txt$/);
+    });
+  });
+
+  describe('confirmation email', function () {
+    let _id;
+
+    before(async function () {
+      _id = 'confirmation-email-form:en:published';
+      await apos.doc.db.insertOne({
+        _id,
+        aposDocId: 'confirmation-email-form',
+        aposLocale: 'en:published',
+        aposMode: 'published',
+        archived: false,
+        visibility: 'public',
+        type: '@apostrophecms/form',
+        title: 'Confirmation email form',
+        slug: 'confirmation-email-form',
+        sendConfirmationEmail: true,
+        emailConfirmationField: 'email',
+        contents: {
+          _id: 'confirmationEmailContents',
+          metaType: 'area',
+          items: [
+            {
+              _id: 'confirmationEmailName',
+              type: '@apostrophecms/form-text-field',
+              fieldLabel: 'Name',
+              fieldName: 'name'
+            },
+            {
+              _id: 'confirmationEmailAddress',
+              type: '@apostrophecms/form-text-field',
+              fieldLabel: 'Email',
+              fieldName: 'email'
+            }
+          ]
+        }
+      });
+    });
+
+    it('accepts a submission from a visitor who enters an invalid confirmation address', async function () {
+      const jar = apos.http.jar();
+      // Pick up the CSRF cookie as an anonymous visitor
+      await apos.http.get('/', { jar });
+      await apos.http.post('/api/v1/@apostrophecms/form/submit', {
+        body: {
+          data: JSON.stringify({
+            _id,
+            name: 'Invalid confirmation address',
+            email: 'not an email address'
+          })
+        },
+        jar
+      });
+      const doc = await apos.db.collection('aposFormSubmissions').findOne({
+        'data.name': 'Invalid confirmation address'
+      });
+      assert(doc);
+      assert.equal(doc.data.email, 'not an email address');
+    });
+
+    it('notifies a logged-in user who enters an invalid confirmation address', async function () {
+      const notifications = [];
+      const notify = apos.notify;
+      apos.notify = async (req, message, options) => {
+        notifications.push({
+          message,
+          options
+        });
+      };
+      try {
+        await apos.http.post('/api/v1/@apostrophecms/form/submit?apikey=skeleton_key', {
+          body: {
+            data: JSON.stringify({
+              _id,
+              name: 'Invalid confirmation address, logged in',
+              email: 'still not an email address'
+            })
+          }
+        });
+      } finally {
+        apos.notify = notify;
+      }
+      assert.equal(notifications.length, 1);
+      assert.equal(notifications[0].message, 'aposForm:errorEmailConfirm');
     });
   });
 });

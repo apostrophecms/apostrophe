@@ -1,4 +1,5 @@
-// Direct use of console is appropriate in tasks. -Tom
+// Direct use of console is appropriate in tasks.
+/* eslint-disable no-console */
 
 const fs = require('fs');
 const sep = require('path').sep;
@@ -13,7 +14,6 @@ module.exports = function(self) {
     if (!argv.to) {
       throw 'You must specify a --to=directory argument';
     }
-    console.log(`Downloading all attachments to ${argv.to} (this takes time)`);
     const files = fs.readdirSync(argv.to);
     if ((files.length > 0) && (!argv.resume)) {
       throw `The directory ${argv.to} is not empty and --resume not specified, exiting`;
@@ -24,6 +24,7 @@ module.exports = function(self) {
     const total = await self.db.count();
     let n = 0;
     const parallel = argv.parallel ? parseInt(argv.parallel) : 1;
+    console.log(`Downloading all attachments to ${argv.to} (this takes time)`);
     await self.each({}, parallel, async function(file) {
       const isImage = [ 'jpg', 'png', 'gif', 'webp' ].includes(file.extension);
       const originalFile = filename(file);
@@ -72,5 +73,6 @@ module.exports = function(self) {
         return name;
       }
     });
+    console.log(`Downloaded ${n} of ${total} attachment(s)`);
   };
 };

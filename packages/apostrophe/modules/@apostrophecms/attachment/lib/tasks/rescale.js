@@ -1,4 +1,5 @@
-// Direct use of console is appropriate in tasks. -Tom
+// Direct use of console is appropriate in tasks.
+/* eslint-disable no-console */
 
 const _ = require('lodash');
 const fs = require('fs');
@@ -8,9 +9,9 @@ const Promise = require('bluebird');
 
 module.exports = function(self) {
   return async function(argv) {
-    console.log('Rescaling all images with latest uploadfs settings');
     const total = await self.db.count();
     let n = 0;
+    console.log('Rescaling all images with latest uploadfs settings');
     await self.each({}, argv.parallel || 1, async function(file) {
       if (!_.includes([ 'jpg', 'png', 'gif', 'webp' ], file.extension)) {
         n++;
@@ -48,7 +49,7 @@ module.exports = function(self) {
       try {
         await Promise.promisify(self.uploadfs.copyOut)(originalFile, tempFile);
       } catch (e) {
-        self.apos.util.error('WARNING: could not access ' + originalFile + ', perhaps it was deleted');
+        console.error('could not access ' + originalFile + ', perhaps it was deleted');
         return;
       }
       if (!argv['crop-only']) {
@@ -57,12 +58,13 @@ module.exports = function(self) {
             sizes: self.imageSizes
           });
         } catch (e) {
-          self.apos.util.error('WARNING: could not work with ' + tempFile + ' even though copyOut claims it is there');
+          console.error(
+            'could not work with ' + tempFile + ' even though copyOut claims it is there'
+          );
           return;
         }
       }
       for (const crop of file.crops || []) {
-        console.log('RECROPPING');
         const originalFile = '/attachments/' + file._id + '-' + file.name + '.' + crop.left + '.' + crop.top + '.' + crop.width + '.' + crop.height + '.' + file.extension;
         console.log('Cropping ' + tempFile + ' to ' + originalFile);
         try {
@@ -71,11 +73,12 @@ module.exports = function(self) {
             sizes: self.imageSizes
           });
         } catch (e) {
-          console.error('WARNING: problem copying image back into uploadfs:');
+          console.error('problem copying image back into uploadfs:');
           console.error(e);
         }
       }
       await (Promise.promisify(fs.unlink))(tempFile);
     });
+    console.log(`Rescaled ${n} of ${total} attachment(s)`);
   };
 };

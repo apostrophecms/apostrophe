@@ -69,18 +69,16 @@ module.exports = function() {
       }
 
       async function getProperties() {
-        // Parse identify output ourselves to avoid using unmaintained third party wrappers. -Tom
-        const { stdout } = await execFile('identify', [ '-verbose', path ], { encoding: 'utf8' });
-        const parsed = Object.fromEntries(stdout.split('\n').filter(line => line.trim().includes(': ')).map(line => {
-          const cat = line.indexOf(':');
-          return [ line.substring(0, cat).trim(), line.substring(cat + 1).trim() ];
-        }));
-        const format = parsed.Format.toLowerCase().split(' ')[0];
-        const geometry = parsed.Geometry.match(/^(\d+)x(\d+)/);
+        // Ask identify for just the properties we need, one line per frame.
+        // Its verbose output also prints metadata such as comments, which
+        // the file controls and which can contain newlines
+        const { stdout } = await execFile('identify', [ '-format', '%m %w %h %[orientation]\n', path ], { encoding: 'utf8' });
+        const [ magick, width, height, orientation ] = stdout.split('\n')[0].split(' ');
+        const format = magick.toLowerCase();
         const info = {
-          originalWidth: parseInt(geometry[1]),
-          originalHeight: parseInt(geometry[2]),
-          orientation: parsed.Orientation
+          originalWidth: parseInt(width),
+          originalHeight: parseInt(height),
+          orientation
         };
         if (format === 'jpeg') {
           info.extension = 'jpg';
@@ -198,7 +196,8 @@ module.exports = function() {
         function convertSize(size, callback) {
           const args = baseArgs.slice();
           args.push('--resize');
-          // "Largest that fits in the box" is not a built-in feature of gifsicle, so we do the math
+          // "Largest that fits in the box" is not a built-in feature of
+          // gifsicle, so we do the math
           const originalWidth = (crop && crop.width) || context.info.width;
           const originalHeight = (crop && crop.height) || context.info.height;
           let width = originalWidth;

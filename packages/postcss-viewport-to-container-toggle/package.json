@@ -16,11 +16,11 @@
   "author": "Apostrophe Technologies, Inc.",
   "license": "MIT",
   "devDependencies": {
-    "cssnano": "^7.0.6",
-    "eslint": "^9.39.1",
+    "cssnano": "^7.1.9",
+    "eslint": "^9.39.5",
     "eslint-config-apostrophe": "workspace:^",
     "mocha": "^12.0.3",
-    "postcss": "^8.4.47"
+    "postcss": "^8.5.27"
   },
   "apostropheTestConfig": {
     "requiresMongo": false

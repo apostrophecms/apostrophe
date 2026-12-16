@@ -289,9 +289,9 @@ module.exports = {
           return 'null';
         }
         data = JSON.stringify(data);
-        // , null, '  ');
-        data = data.replace(/<!--/g, '<\\!--');
-        data = data.replace(/<\/script>/gi, '<\\/script>');
+        // Escaping every `<` neutralizes `<!--` and all spellings of
+        // the script end tag (e.g. `</script >`) while keeping valid JSON
+        data = data.replace(/</g, '\\u003c');
         // unicode line separator and paragraph separator break JavaScript
         // parsing
         data = data.replace(/\u2028/g, '\\u2028');
@@ -603,7 +603,13 @@ module.exports = {
         // the text. All lower case to match jinja2's naming.
 
         env.addFilter('striptags', function (data) {
-          return data.replace(/(<([^>]+)>)/ig, '');
+          // A tag is "<", at least one character other than ">", then ">".
+          // Matching an unclosed "<" through to the end of the string keeps
+          // this linear; it is then left in place
+          return data.replace(
+            /<([^>]*)(>|$)/g,
+            (match, inner, end) => ((inner && end) ? '' : match)
+          );
         });
 
         // Convert newlines to <br /> tags.
@@ -1296,8 +1302,19 @@ module.exports = {
 
       async annotateDataForExternalFront(req, template, data, moduleName) {
         const docs = self.getDocsForExternalFront(req, template, data, moduleName);
+        // The docs overlap: `page` contains its own `_ancestors` and
+        // `_children`, which are also in the list, and below the home page
+        // `home` is the very same object as `_ancestors[0]`. Share one record
+        // of what was annotated so each object is annotated only once. (On
+        // the home page itself, `home` is a separate fetch with different
+        // builders, so it is a different object and is annotated on its own.)
+        const seen = self.newExternalFrontAnnotationState();
         for (const doc of docs) {
-          await self.annotateDocForExternalFront(doc, { scene: req.scene });
+          await self.annotateDocForExternalFront(doc, {
+            scene: req.scene,
+            req,
+            seen
+          });
         }
         data.aposBodyData = await self.getBodyData(req);
         // Already contains module name too
@@ -1349,8 +1366,23 @@ module.exports = {
         ].filter(doc => !!doc);
       },
 
-      async annotateDocForExternalFront(doc, { scene } = {}) {
-        const handled = new WeakSet();
+      // Records which objects have been annotated already, so that
+      // `annotateDocForExternalFront` can be called on several overlapping
+      // docs without annotating any object twice
+      newExternalFrontAnnotationState() {
+        return {
+          editable: new WeakSet(),
+          areas: new WeakSet(),
+          wysiwyg: new WeakSet()
+        };
+      },
+
+      // Pass the same `seen` (see `newExternalFrontAnnotationState`) when
+      // annotating docs that may share objects, to annotate each just once
+      async annotateDocForExternalFront(doc, {
+        scene, req, seen = self.newExternalFrontAnnotationState()
+      } = {}) {
+        const handled = seen.editable;
         const missingAreas = [];
         self.apos.doc.walk(doc, (o, k, v) => {
           if (o._edit === true && !handled.has(o)) {
@@ -1360,6 +1392,10 @@ module.exports = {
             }
           }
           if (v && v.metaType === 'area') {
+            if (seen.areas.has(v)) {
+              return;
+            }
+            seen.areas.add(v);
             // A missing manager here is expected (e.g. an area reached on a
             // container without a manager) and handled below, so suppress the
             // low-level per-call log and rely on the once-per-process warning.
@@ -1389,8 +1425,100 @@ module.exports = {
           const area = await self.apos.area.addMissingArea(o, field.name);
           area._edit = true;
           area._docId = o._docId ?? (o.metaType === 'doc' ? o._id : null);
+          seen.areas.add(area);
           self.annotateAreaForExternalFront(field, area, { scene });
         }
+        if (req) {
+          await self.annotateWysiwygFieldsForExternalFront(req, doc, {
+            handled: seen.wysiwyg
+          });
+        }
+      },
+
+      // Annotate every field of `root`, and of everything nested in it, that
+      // an external front may render in place with its `AposField` component.
+      // Used for whole docs, and by the `render-widget` route for a widget
+      // that was just added or edited, which would otherwise come back with
+      // nothing to edit in place until the page is refreshed.
+      //
+      // `handled` records the objects already done, for sharing across calls.
+      async annotateWysiwygFieldsForExternalFront(req, root, {
+        handled = new WeakSet()
+      } = {}) {
+        const wysiwygFields = [];
+        self.apos.doc.walk(root, (o) => {
+          if (!handled.has(o)) {
+            handled.add(o);
+            for (const field of self.wysiwygSchemaFields(o)) {
+              wysiwygFields.push([ o, field ]);
+            }
+          }
+        });
+        // After the walk, since rendering a value is asynchronous
+        for (const [ o, field ] of wysiwygFields) {
+          await self.annotateWysiwygFieldForExternalFront(req, o, field);
+        }
+      },
+
+      // Annotate one field of `object` that has an on-page editor, so that an
+      // external front such as Astro can render it in place with its own
+      // `AposField` component. See `apos.schema.wysiwygFieldData`, which is
+      // what the `{% field %}` tag renders from.
+      //
+      // The definition of the field is named by `fieldId` rather than sent:
+      // every doc type and widget type already ships its schema to the
+      // browser in `aposBodyData`, so a copy per field on the page would be
+      // the same bytes over again.
+      async annotateWysiwygFieldForExternalFront(req, object, field) {
+        const {
+          rendered, tag, classes, canEdit, fieldId, component, icon, docId, patchKey
+        } = await self.apos.schema.wysiwygFieldData(req, object, field);
+        // The template, not the server, decides how a field is presented, so
+        // the `with` clause of the front end has the last word on the tag and
+        // the classes. `tag` and `classes` here are what the field type asked
+        // for, which is the starting point.
+        //
+        // The value itself is already right here in `object`, in the form the
+        // editor wants it. `rendered` is the part the front end cannot work
+        // out for itself
+        object._wysiwygFields = object._wysiwygFields || {};
+        object._wysiwygFields[field.name] = canEdit
+          ? {
+            rendered,
+            tag,
+            classes,
+            canEdit,
+            component,
+            icon,
+            docId,
+            patchKey,
+            fieldId
+          }
+          // A visitor who cannot edit this field has no use for the editor to
+          // mount, the icon on its button or the key to patch it by, so a
+          // page served to the public carries none of it
+          : {
+            rendered,
+            tag,
+            classes
+          };
+      },
+
+      // The schema fields of `object` an external front may render in place:
+      // those with an on-page editor that asked for one with `wysiwyg: true`.
+      // Returns an empty array for anything without a schema manager.
+      //
+      // `{% field %}` and its JSX equivalent need no such flag, because they
+      // run inside Apostrophe and can work everything out when the template
+      // reaches the field. An external front is sent its data before its
+      // templates run, so it has to say in advance which fields it wants;
+      // otherwise every SEO, Open Graph and slug field of every document on
+      // the page would be annotated, which costs more than the page itself.
+      wysiwygSchemaFields(object) {
+        const schema = self.apos.util.getManagerOf(object, { log: false })?.schema ?? [];
+        return schema.filter(
+          field => field.wysiwyg && self.apos.schema.fieldTypes[field.type]?.wysiwyg
+        );
       },
 
       // Annotate an area for easy rendering by an external front end

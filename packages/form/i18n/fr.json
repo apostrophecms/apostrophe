@@ -76,6 +76,8 @@
   "recaptchaConfigError": "Le système de vérification reCAPTCHA peut être hors service ou mal configuré. Veuillez réessayer ou notifier le propriétaire du site.",
   "recaptchaEnable": "Activer reCAPTCHA sur le formulaire (prévention du spam)",
   "recaptchaEnableHelp": "Pour l'utiliser, un ID de site reCAPTCHA et une clé secrète doivent être configurés dans le code du site web ou les paramètres globaux du site.",
+  "recaptchaMinScore": "Score reCAPTCHA minimum",
+  "recaptchaMinScoreHelp": "De 0 (très probablement un robot) à 1 (très probablement un humain). Les soumissions ayant un score inférieur sont rejetées. 0,5 est la valeur de départ recommandée par Google ; la console d'administration reCAPTCHA affiche les scores de votre site.",
   "recaptchaSecret": "Clé secrète reCAPTCHA",
   "recaptchaSecretHelp": "Entrez la clé secrète d'un compte reCAPTCHA",
   "recaptchaSite": "Clé du site reCAPTCHA",

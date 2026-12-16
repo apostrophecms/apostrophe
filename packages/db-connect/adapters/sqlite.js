@@ -18,6 +18,7 @@ const {
   prefixUpperBound,
   validateInteger
 } = require('../lib/shared');
+const { TtlReaper, ttlIndexOptions } = require('../lib/ttl');
 const { AggregationCursor } = require('../lib/aggregation-cursor');
 
 // =============================================================================
@@ -795,10 +796,24 @@ class SqliteCursor {
   constructor(collection, query, options = {}) {
     this._collection = collection;
     this._query = query;
-    this._projection = options.projection || null;
+    this._projection = null;
     this._sort = null;
     this._limit = null;
     this._skip = null;
+    // As in MongoDB, the options may set what the chainable methods do,
+    // and are validated the same way
+    if (options.projection) {
+      this.project(options.projection);
+    }
+    if (options.sort) {
+      this.sort(options.sort);
+    }
+    if (options.limit != null) {
+      this.limit(options.limit);
+    }
+    if (options.skip != null) {
+      this.skip(options.skip);
+    }
     this._iterator = null;
     this._exhausted = false;
   }
@@ -1200,21 +1215,13 @@ class SqliteCollection {
     };
   }
 
+  // The first match, as `find()` would return it with the same options
   async findOne(query, options = {}) {
-    this._ensureTable();
-
-    const params = [];
-    const tableName = this._quotedTableName();
-    const whereClause = buildWhereClause(query, params, 'data', this._queryOptions());
-    const sql = `SELECT _id, data FROM ${tableName} WHERE ${whereClause} LIMIT 1`;
-
-    const row = this._db._sqlite.prepare(sql).get(...params);
-    if (!row) {
-      return null;
-    }
-
-    const doc = deserializeDocument(row.data, row._id);
-    return options.projection ? applyProjection(doc, options.projection) : doc;
+    const [ doc ] = await this.find(query, {
+      ...options,
+      limit: 1
+    }).toArray();
+    return doc || null;
   }
 
   find(query, options) {
@@ -1867,6 +1874,7 @@ class SqliteCollection {
   }
 
   async createIndex(keys, options = {}) {
+    options = ttlIndexOptions(keys, options);
     this._ensureTable();
 
     const keyEntries = Object.entries(keys);
@@ -1889,11 +1897,27 @@ class SqliteCollection {
 
     const mongoName = options.name || keyEntries.map(([ k, v ]) => `${k}_${v}`).join('_');
 
+    // Before TTL support, expireAfterSeconds was ignored, leaving a plain
+    // text index under the same name. CREATE INDEX IF NOT EXISTS would keep
+    // it, and the expiration query can't use it, so replace it once
+    if (options.expireAfterSeconds != null) {
+      const existing = this._db._sqlite.prepare(
+        'SELECT sql FROM sqlite_master WHERE type = \'index\' AND name = ?'
+      ).get(indexName);
+      if (existing && existing.sql && !existing.sql.includes('$date')) {
+        this._db._sqlite.exec(`DROP INDEX IF EXISTS "${escapeIdentifier(indexName)}"`);
+      }
+    }
+
     this._indexes.set(indexName, {
       keys,
       options,
       mongoName
     });
+
+    if (options.expireAfterSeconds != null) {
+      this._db._client._ttlReaper.start();
+    }
 
     const tableName = this._quotedTableName();
     const escapedIndexName = escapeIdentifier(indexName);
@@ -2036,7 +2060,10 @@ class SqliteCollection {
           key: storedIndex.keys,
           unique: storedIndex.options.unique || false,
           ...(storedIndex.options.sparse ? { sparse: true } : {}),
-          ...(storedIndex.options.type ? { type: storedIndex.options.type } : {})
+          ...(storedIndex.options.type ? { type: storedIndex.options.type } : {}),
+          ...(storedIndex.options.expireAfterSeconds != null
+            ? { expireAfterSeconds: storedIndex.options.expireAfterSeconds }
+            : {})
         });
       } else {
         indexes.push({
@@ -2055,7 +2082,10 @@ class SqliteCollection {
           key: storedIndex.keys,
           unique: storedIndex.options.unique || false,
           ...(storedIndex.options.sparse ? { sparse: true } : {}),
-          ...(storedIndex.options.type ? { type: storedIndex.options.type } : {})
+          ...(storedIndex.options.type ? { type: storedIndex.options.type } : {}),
+          ...(storedIndex.options.expireAfterSeconds != null
+            ? { expireAfterSeconds: storedIndex.options.expireAfterSeconds }
+            : {})
         });
       }
     }
@@ -2279,6 +2309,7 @@ class SqliteClient {
     this._ext = path.extname(dbPath) || '.sqlite';
     this._databases = new Map();
     this._siblingDbs = new Map();
+    this._ttlReaper = new TtlReaper(this);
   }
 
   db(name) {
@@ -2313,6 +2344,7 @@ class SqliteClient {
   async close() {
     if (!this._closed) {
       this._closed = true;
+      await this._ttlReaper.stop();
       this._sqlite.close();
       for (const [ , db ] of this._siblingDbs) {
         db.close();

@@ -31,8 +31,12 @@ module.exports = {
   },
   methods (self) {
     return {
-      async sanitizeFormField (widget, input, output) {
-        const fileIds = self.apos.launder.ids(input[widget.fieldName]);
+      // `attachmentIds` are the attachments stored from this submission's
+      // uploads. Any other attachment ID in the input is ignored, so a
+      // submission can't refer to someone else's existing files.
+      async sanitizeFormField (widget, input, output, { attachmentIds = [] } = {}) {
+        const fileIds = self.apos.launder.ids(input[widget.fieldName])
+          .filter(id => attachmentIds.includes(id));
 
         // File IDs are stored in an array to allow multiple-file uploads.
         output[widget.fieldName] = [];

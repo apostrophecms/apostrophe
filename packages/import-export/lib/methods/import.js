@@ -61,7 +61,10 @@ module.exports = self => {
       try {
         await util.promisify(self.apos.attachment.uploadfs.remove)(target);
       } catch (error) {
-        console.error(error, `Unable to remove uploadfs path: "${target}"`);
+        self.logError('uploadfs-remove-failed', `Unable to remove uploadfs path: "${target}"`, {
+          path: target,
+          stack: error.stack
+        });
       }
     }
   };
@@ -359,12 +362,6 @@ module.exports = self => {
     async instantiateJob(req, total, { ids, types }) {
       const jobManager = self.apos.modules['@apostrophecms/job'];
       const job = await jobManager.start({ userId: req.user._id });
-      // The job module of this version of apostrophe does not record the
-      // owner itself, and clean-export only ends the caller's own job
-      await jobManager.db.updateOne(
-        { _id: job._id },
-        { $set: { userId: req.user._id } }
-      );
 
       const { noteId } = await self.apos.notify(req, 'aposImportExport:importing', {
         icon: 'database-import-icon',
@@ -777,6 +774,7 @@ module.exports = self => {
         let modified = translate;
         if (translate) {
           modified = await self.translateDocument(req, docToInsert);
+          self.setTranslationSaveFlag(_req, docToInsert);
         }
         if (manager.options.autopublish === true) {
           modified = false;
@@ -841,6 +839,7 @@ module.exports = self => {
 
           if (translate) {
             await self.translateDocument(req, docToUpdate, { update: true });
+            self.setTranslationSaveFlag(_req, docToUpdate);
           }
 
           self.isPage(manager)
@@ -997,6 +996,7 @@ module.exports = self => {
         let modified = translate;
         if (translate) {
           modified = await self.translateDocument(req, docToInsert);
+          self.setTranslationSaveFlag(_req, docToInsert);
         }
         // If the piece is autopublished, the translation will be published
         // and we don't want to set the modified flag.
@@ -1037,6 +1037,7 @@ module.exports = self => {
         if (translate) {
           docToUpdate.__originalLocale = doc.__originalLocale;
           await self.translateDocument(req, docToUpdate, { update: true });
+          self.setTranslationSaveFlag(_req, docToUpdate);
         }
         if (self.isPage(manager)) {
           await importPage.update({
@@ -1103,6 +1104,17 @@ module.exports = self => {
         existing: update,
         silent: false
       });
+    },
+
+    // A translation provider marks the document it translated with the
+    // virtual `_ai` (see `apos.doc.setSaveFlags`). The document is saved
+    // with a request of its own, so carry the mark over to that request
+    // here. Only `_ai` is read: the imported data never sets save flags
+    setTranslationSaveFlag(req, doc) {
+      if (doc._ai === true) {
+        req.aposAi = true;
+      }
+      delete doc._ai;
     },
 
     canImport(req, docType) {

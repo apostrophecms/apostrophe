@@ -95,6 +95,12 @@ export default {
 > `match` option. If you want to automatically create users in Apostrophe,
 > see [creating users on demand](#creating-users-on-demand) below.
 
+> The `state` option is set to `true` for every strategy unless you set it
+> yourself. OAuth 2.0 strategies such as `passport-oauth2` then verify that
+> each callback completes a login or connection started in the same browser,
+> which prevents cross-site request forgery. Do not set `state: false` unless
+> your strategy protects the callback in some other way.
+
 ### Working with passport strategies that expect different arguments to the `verify` callback
 
 All passport strategies expect us to provide a `verify` callback. By default, `@apostrophecms/passport-bridge` passes its `findOrCreateUser` function as the `verify` callback, which works for many strategies including `passport-oauth2`, `passport-github2` and `passport-gitlab2`. For other strategies, you can pass an explicit `verify` option which will remap the strategy `verify` method to our `@apostrophecms/passport-bridge` `findOrCreateUser` method.
@@ -250,12 +256,16 @@ export default {
             const claims = tokens.claims();
 
             const profile = {
-              id: claims.sid,
+              // The stable identifier of the user at the provider
+              id: claims.sub,
               displayName: claims.name,
               firstName: claims.given_name,
               lastName: claims.family_name,
               email: claims.email,
-              username: claims.preferred_username
+              username: claims.preferred_username,
+              // Lets passport-bridge see the email_verified claim and refuse
+              // unverified email addresses
+              _json: claims
             };
             return fn(null, tokens.access_token, tokens.refresh_token, profile, callback);
           });
@@ -294,7 +304,7 @@ You can also determine the login URLs by invoking the `@apostrophecms/passport-b
 
 ### Using login links with headless ApostropheCMS and an Astro Frontend
 
-When using `@apostrophecms/passport-bridge` with an Astro frontend (via [`@apostrophecms/apostrophe-astro`](https://github.com/apostrophecms/apostrophe-astro)), the built-in `loginLinks` component won't work since Astro handles template rendering instead of Nunjucks.
+When using `@apostrophecms/passport-bridge` with an Astro frontend (via [`@apostrophecms/apostrophe-astro`](https://apostrophecms.com/extensions/apostrophe-astro)), the built-in `loginLinks` component won't work since Astro handles template rendering instead of Nunjucks.
 
 **1. Configure Astro Proxy Routes**
 
@@ -368,6 +378,10 @@ After successful authentication, users will be redirected to your Astro frontend
 ## Error Handling
 
 The `failureRedirect` configuration will send users to your specified error page (e.g., `/login?error=oauth_failed`) where you can display appropriate error messages based on URL parameters.
+
+### Right-to-left websites
+
+The error page shown when a login attempt is rejected follows the text direction of the current locale. Set the `direction` option of the `@apostrophecms/login` module to `ltr` or `rtl` to force a direction for it, as for the login page itself.
 
 ### Configuring your identity provider
 
@@ -629,6 +643,12 @@ On the other hand, IDs are a pain to work with if you are creating users in adva
 
 You can set the `match` option for any strategy to one of the following choices:
 
+> ⚠️ **Choose `match` with care.** It decides which existing Apostrophe account a person who logs in through the identity provider receives, including accounts with the `admin` role.
+>
+> * `username` matching, the default, trusts whoever holds that username at the identity provider. At a public provider such as GitHub or GitLab, anyone can register an unclaimed username, so anyone could claim the username of an existing Apostrophe user and log in as them. Apostrophe logs a warning at startup for each strategy that relies on this default. Set `match` explicitly to silence it.
+> * `email` matching trusts the identity provider to confirm that people own their email addresses. Addresses the provider explicitly marks as unverified are ignored (see below), but addresses without any verification information are accepted, because many strategies supply plain strings. Use it only with providers that verify every address they report, and consider `emailDomain` and `accept`.
+> * `id` matching is the safest choice for public identity providers. Use it together with the `create` option, or with [connection requests](#connecting-accounts-without-creating-a-second-account), so that only a person who is already logged in to an Apostrophe account can link their identity provider account to it.
+
 #### `id`
 
 Matches on the id of their profile as returned by the strategy module. This is most unique, however if you don't set `create`, then you'll need to find out the ids of users in advance and populate them in your database. You could do that by adding a string field to the `fields` configuration of the `@apostrophecms/user` module in your project.
@@ -641,9 +661,11 @@ To accommodate multiple strategies, If the strategy name is `google`, then the i
 
 This will match on any email the authentication provider indicates they own, whether it is an array in the `.emails` property of their profile containing objects with `.value` properties (as with Google), an array of strings in `.emails`, or just an `email` string property. *To minimize confusion you can also set `match` to `emails` which has the same effect. Either way it will check all three cases.*
 
+Email addresses the provider explicitly marks as unverified are never used: entries of `.emails` with `verified: false`, and the address of an OIDC `email_verified: false` claim, whether that claim is found in the profile's `_json` property (the raw claims, as many strategies provide them) or in the profile itself. Addresses without any verification information are used as-is, so only rely on email matching with providers that verify the addresses they report. If you write your own `factory` or `verify` function, pass the provider's verification information along, for instance as `_json`.
+
 #### `username`
 
-The default. Users are matched based on having the same username.
+The default. Users are matched based on having the same username. Do not use this with public identity providers, where anyone can register an unclaimed username (see the warning above). If a strategy relies on this default, a warning is logged at startup; set `match: 'username'` explicitly if the identity provider controls who receives each username, for instance a private directory.
 
 #### A function of your choice
 

@@ -19,13 +19,16 @@ module.exports = {
     // (null means "no opinion"). If set to `true` in your
     // subclass it is selected by default, if set to `false`
     // it is not offered at all
-    relatedDocument: null
+    relatedDocument: null,
     // By default there is no public REST API, but you can configure a
     // projection to enable one:
     // publicApiProjection: {
     //   title: 1,
     //   _url: 1,
     // },
+    // The largest `perPage` a request limited to the `publicApiProjection`
+    // may ask for. Larger values are reduced to this
+    publicApiMaxPerPage: 100
     // By default the manager modal only fetches these fields:
     // {
     //   _id: 1,
@@ -355,6 +358,7 @@ module.exports = {
       ],
       async post(req) {
         await self.publicApiCheckAsync(req);
+        self.apos.doc.setSaveFlags(req, req.body);
         if (req.body._newInstance) {
           const { _newInstance, ...body } = req.body;
           const newInstance = {
@@ -371,6 +375,7 @@ module.exports = {
       async put(req, _id) {
         _id = self.inferIdLocaleAndMode(req, _id);
         await self.publicApiCheckAsync(req);
+        self.apos.doc.setSaveFlags(req, req.body);
         return self.convertUpdateAndRefresh(req, req.body, _id);
       },
       async delete(req, _id) {
@@ -390,6 +395,7 @@ module.exports = {
       async patch(req, _id, { fetchRelationships = true } = {}) {
         _id = self.inferIdLocaleAndMode(req, _id);
         await self.publicApiCheckAsync(req);
+        self.apos.doc.setSaveFlags(req, req.body);
         return self.convertPatchAndRefresh(req, req.body, _id, { fetchRelationships });
       }
     };
@@ -1159,6 +1165,10 @@ module.exports = {
               cacheInvalidatedAt: 1
             });
             query.set('publicApiProjection', self.options.publicApiProjection);
+            const maxPerPage = self.options.publicApiMaxPerPage;
+            if (query.get('perPage') > maxPerPage) {
+              query.perPage(maxPerPage);
+            }
           }
         }
         return query;
@@ -1396,16 +1406,19 @@ module.exports = {
               throw new Error('Localized option not set to true, so the module cannot be localized.');
             }
 
-            console.log('Adding drafts and locales to documents');
-
             const locales = Object.keys(self.apos.i18n.locales);
             const lastPublishedAt = new Date();
             const inserts = [];
             const deletes = [];
+            let localized = 0;
+
+            // eslint-disable-next-line no-console
+            console.log('Adding drafts and locales to documents');
 
             await self.apos.migration.eachDoc({ type: self.name }, async doc => {
               if (doc.aposDocId && !doc._id.endsWith('published') && !doc._id.endsWith('draft')) {
                 deletes.push(doc._id);
+                localized++;
 
                 for (const locale of locales) {
                   const newDraft = {
@@ -1434,7 +1447,8 @@ module.exports = {
             await self.flushInsertsAndDeletes(inserts, deletes, { force: true });
             await self.apos.attachment.recomputeAllDocReferences();
 
-            console.log(`Done localizing module ${self.name}`);
+            // eslint-disable-next-line no-console
+            console.log(`Done localizing ${localized} document(s)`);
           }
         },
 
@@ -1453,13 +1467,16 @@ module.exports = {
             const mode = argv.mode || 'published';
             const inserts = [];
             const deletes = [];
+            let unlocalized = 0;
 
+            // eslint-disable-next-line no-console
             console.log(`Removing duplicated documents and updating ${mode} ones`);
 
             await self.apos.migration.eachDoc({ type: self.name }, async doc => {
               deletes.push(doc._id);
 
               if (doc.aposDocId && doc.aposLocale === `${locale}:${mode}` && doc.aposMode === mode) {
+                unlocalized++;
                 const newDoc = {
                   ...doc,
                   aposLocale: undefined,
@@ -1475,7 +1492,8 @@ module.exports = {
             await self.flushInsertsAndDeletes(inserts, deletes, { force: true });
             await self.apos.attachment.recomputeAllDocReferences();
 
-            console.log(`Done unlocalizing module ${self.name}`);
+            // eslint-disable-next-line no-console
+            console.log(`Done unlocalizing ${unlocalized} document(s)`);
           }
         },
 
@@ -1505,16 +1523,20 @@ module.exports = {
                   count++;
                 } catch (e) {
                   errCount++;
-                  self.apos.util.error(e);
+                  self.logError('touch-error', e.message, {
+                    _id: doc._id,
+                    stack: e.stack
+                  });
                 }
               }
             } catch (error) {
-              self.apos.util.error(error);
+              self.logError('touch-error', error.message, { stack: error.stack });
             } finally {
               if (cursor) {
                 await cursor.close();
               }
             }
+            // eslint-disable-next-line no-console
             console.log(`Touched ${count} doc(s) with ${errCount} error(s)`);
 
             // Return, useful for tests and internal API's

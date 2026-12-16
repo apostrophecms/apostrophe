@@ -88,6 +88,7 @@ module.exports = {
       robotsCustomText: {
         label: 'aposSeo:robotsCustomText',
         type: 'string',
+        extractable: false,
         textarea: true,
         required: true,
         if: {
@@ -140,12 +141,6 @@ module.exports = {
         type: 'string',
         textarea: true,
         help: 'aposSeo:siteDescriptionHelp'
-      },
-      seoSiteCanonicalUrl: {
-        label: 'aposSeo:siteCanonicalUrl',
-        type: 'url',
-        required: true,
-        help: 'aposSeo:siteCanonicalUrlHelp'
       },
       seoJsonLdOrganization: {
         label: 'aposSeo:organizationInfo',
@@ -204,7 +199,8 @@ module.exports = {
                 add: {
                   telephone: {
                     label: 'aposSeo:telephone',
-                    type: 'string'
+                    type: 'string',
+                    extractable: false
                   },
                   type: {
                     label: 'aposSeo:contactType',
@@ -317,6 +313,7 @@ module.exports = {
       seoSearchQueryParam: {
         label: 'aposSeo:searchQueryParam',
         type: 'string',
+        extractable: false,
         def: 'q',
         help: 'aposSeo:searchQueryParamHelp' // "The query parameter your site uses for search (e.g., 'q', 'search', 'query')"
       }
@@ -333,7 +330,6 @@ module.exports = {
           'llmsCustomText',
           'seoSiteName',
           'seoSiteDescription',
-          'seoSiteCanonicalUrl',
           'seoJsonLdOrganization',
           'seoSocialProfiles',
           'seoSearchQueryParam'
@@ -342,11 +338,20 @@ module.exports = {
       }
     };
 
+    // These fields choose which remote script runs on every page, including
+    // the login page, so only admins may see or change them
+    const trackingCodePermission = {
+      action: 'edit',
+      type: '@apostrophecms/user'
+    };
+
     if (options.seoGoogleTagManager) {
       add.seoGoogleTagManager = {
         label: 'aposSeo:gtmId',
         type: 'string',
-        help: 'aposSeo:gtmIdHelp'
+        help: 'aposSeo:gtmIdHelp',
+        viewPermission: trackingCodePermission,
+        editPermission: trackingCodePermission
       };
       group.seo.fields.push('seoGoogleTagManager');
     }
@@ -354,7 +359,9 @@ module.exports = {
       add.seoGoogleTrackingId = {
         label: 'aposSeo:gaId',
         type: 'string',
-        help: 'aposSeo:gaIdHelp'
+        help: 'aposSeo:gaIdHelp',
+        viewPermission: trackingCodePermission,
+        editPermission: trackingCodePermission
       };
       group.seo.fields.push('seoGoogleTrackingId');
     }
@@ -373,6 +380,17 @@ module.exports = {
         group
       }
       : null;
+  },
+
+  extendMethods(self) {
+    return {
+      async addGlobalToData(_super, req) {
+        await _super(req);
+        // For bc. Prefer self.apos.url.getBaseUrl(req) or the ._url
+        // property of the document in question.
+        req.data.global.seoSiteCanonicalUrl = self.apos.url.getBaseUrl(req);
+      }
+    };
   },
 
   handlers(self) {
@@ -408,6 +426,12 @@ module.exports = {
               sitemap: false
             });
           }
+        }
+      },
+      '@apostrophecms/url:getLiteralContentRoutes': {
+        addSeoRoutes(req, patterns) {
+          patterns.push('/robots.txt');
+          patterns.push('/llms.txt');
         }
       }
     };
@@ -527,7 +551,7 @@ Allow: /
             return global.llmsCustomText;
           }
 
-          const baseUrl = global?.seoSiteCanonicalUrl || req.absoluteUrl.split('/').slice(0, 3).join('/');
+          const baseUrl = self.apos.url.getBaseUrl(req);
 
           // Build the LLMS.txt content
           let content = `# ${global.seoSiteName || global.title || 'Website'}\n\n`;
@@ -604,7 +628,9 @@ Allow: /
               });
             }
           } catch (err) {
-            console.error('Error fetching pages for llms.txt:', err);
+            self.logError(req, 'llms-txt-pages-error', 'Error fetching pages for llms.txt', {
+              stack: err.stack
+            });
           }
 
           // Content Types Available
