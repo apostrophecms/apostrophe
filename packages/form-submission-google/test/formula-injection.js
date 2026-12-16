@@ -107,13 +107,22 @@ describe('Google Sheets submissions: formulas in answers', function () {
   });
 
   it('leaves numbers and dates for Google Sheets to type as before', async function () {
-    for (const value of [ '42', '-5', '+3.5', '2026-11-18' ]) {
+    for (const value of [ '42', '-5', '+3.5', '3.', '.5', '-.5', '007', '2026-11-18' ]) {
       const result = await submit(value);
       assert.deepEqual(result, {
         valueInputOption: 'USER_ENTERED',
         cell: value
       });
     }
+  });
+
+  it('checks a long answer that starts like a number in linear time', async function () {
+    const answer = `-${'0'.repeat(100000)}x`;
+    const start = Date.now();
+    const result = await submit(answer);
+    const elapsed = Date.now() - start;
+    assert(elapsed < 500, `took ${elapsed}ms`);
+    assert.equal(shown(result), answer);
   });
 
   it('neutralizes formulas in every column, including new ones', async function () {
