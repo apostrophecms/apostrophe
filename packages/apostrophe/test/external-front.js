@@ -19,10 +19,30 @@ describe('External Front', function() {
     apos = await t.create({
       root: module,
       modules: {
+        'test-widget': {
+          extend: '@apostrophecms/widget-type',
+          fields: {
+            add: {
+              heading: {
+                type: 'string',
+                label: 'Heading',
+                wysiwyg: true
+              },
+              text: {
+                type: 'richText',
+                label: 'Text',
+                wysiwyg: true
+              }
+            }
+          }
+        },
         product: {
           extend: '@apostrophecms/piece-type',
           options: {
-            alias: 'product'
+            alias: 'product',
+            // `title` comes from the base doc type, so there is no definition
+            // of it here to put `wysiwyg: true` on
+            wysiwygFields: [ 'title' ]
           },
           fields: {
             add: {
@@ -30,7 +50,8 @@ describe('External Front', function() {
                 type: 'area',
                 options: {
                   widgets: {
-                    '@apostrophecms/rich-text': {}
+                    '@apostrophecms/rich-text': {},
+                    test: {}
                   }
                 }
               },
@@ -41,8 +62,57 @@ describe('External Front', function() {
                     '@apostrophecms/rich-text': {}
                   }
                 }
+              },
+              body: {
+                type: 'richText',
+                label: 'Body',
+                wysiwyg: true
+              },
+              blurb: {
+                type: 'string',
+                label: 'Blurb',
+                wysiwyg: true
+              },
+              // A field type with an on-page editor, but the front end never
+              // renders this one in place, so it is not opted in
+              subtitle: {
+                type: 'string',
+                label: 'Subtitle'
+              },
+              wordCount: {
+                type: 'integer',
+                label: 'Word Count',
+                wysiwyg: true
+              },
+              sections: {
+                type: 'array',
+                label: 'Sections',
+                fields: {
+                  add: {
+                    caption: {
+                      type: 'string',
+                      label: 'Caption',
+                      wysiwyg: true
+                    }
+                  }
+                }
               }
             }
+          }
+        },
+        'product-page': {
+          extend: '@apostrophecms/piece-page-type'
+        },
+        '@apostrophecms/page': {
+          options: {
+            park: [
+              {
+                title: 'Products',
+                type: 'product-page',
+                slug: '/products',
+                parkedId: 'products'
+              }
+            ]
           }
         }
       }
@@ -441,6 +511,246 @@ describe('External Front', function() {
     assert.strictEqual(unsavedArea.metaType, 'area');
   });
 
+  // A doc with something in every kind of field an external front might
+  // render in place
+  function productWithFields() {
+    const doc = productMissingExtra();
+    doc.body = '<p>the body</p>';
+    doc.blurb = 'A blurb';
+    doc.subtitle = 'A subtitle';
+    doc.wordCount = 12;
+    doc.sections = [
+      {
+        metaType: 'arrayItem',
+        _arrayFieldId: 'doc.product.sections',
+        _id: 'section1',
+        caption: 'The first caption'
+      }
+    ];
+    return doc;
+  }
+
+  it('annotateDocForExternalFront renders the value of each opted in field', async function() {
+    const doc = productWithFields();
+    const req = apos.task.getAnonReq();
+
+    await apos.template.annotateDocForExternalFront(doc, { req });
+
+    const body = doc._wysiwygFields.body;
+    assert(body, 'the body field is annotated');
+    // Rendered on the server, because only the server can resolve the
+    // permalinks of rich text, and only the server knows what a field type
+    // added by a module makes of its value
+    assert.strictEqual(body.rendered, '<p>the body</p>');
+    assert.strictEqual(body.tag, 'div');
+    assert(body.classes.includes('apos-wysiwyg-field--richText'));
+
+    // A single line string is inline, and escaped, as it is on a page
+    const blurb = doc._wysiwygFields.blurb;
+    assert.strictEqual(blurb.tag, 'span');
+    assert.strictEqual(blurb.rendered, 'A blurb');
+
+    // Nobody is editing, so nothing to edit with: an anonymous visitor is
+    // sent what it takes to display the field and not a byte more
+    for (const field of [ body, blurb ]) {
+      assert.deepStrictEqual(
+        Object.keys(field).sort(),
+        [ 'classes', 'rendered', 'tag' ]
+      );
+    }
+
+    // Opting in a field type that has no on-page editor does nothing
+    assert.strictEqual(doc._wysiwygFields.wordCount, undefined);
+    assert.strictEqual(doc._wysiwygFields.main, undefined);
+  });
+
+  it('annotateDocForExternalFront annotates only the fields that opted in', async function() {
+    const doc = productWithFields();
+    const req = apos.task.getAnonReq();
+
+    await apos.template.annotateDocForExternalFront(doc, { req });
+
+    // A page of a real site has dozens of fields an external front will never
+    // render in place — every SEO and Open Graph field, every slug. Annotating
+    // them all costs more bytes than the page itself, so a field says so
+    assert.strictEqual(doc._wysiwygFields.subtitle, undefined);
+    assert.strictEqual(doc._wysiwygFields.slug, undefined);
+    // And the value is still right there to be displayed either way
+    assert.strictEqual(doc.subtitle, 'A subtitle');
+
+    // A field the module opted in by name is annotated even though nothing
+    // added a definition for it here
+    assert.strictEqual(doc._wysiwygFields.title.rendered, 'Product 1');
+    // ...without disturbing what it inherited
+    const title = apos.product.schema.find(field => field.name === 'title');
+    assert.strictEqual(title.required, true);
+  });
+
+  it('the wysiwygFields option rejects a name that is not in the schema', function() {
+    // A typo here would otherwise be silent: the field simply would not be
+    // editable in place, with nothing to say why
+    assert.throws(
+      () => apos.schema.compose(
+        {
+          addFields: [
+            {
+              name: 'real',
+              type: 'string',
+              label: 'Real'
+            }
+          ]
+        },
+        {
+          __meta: { name: 'nonsense' },
+          options: { wysiwygFields: [ 'noSuchField' ] }
+        }
+      ),
+      {
+        message: 'Module nonsense: the wysiwygFields option names noSuchField, which is not in the schema.'
+      }
+    );
+  });
+
+  it('annotateDocForExternalFront hands the editor what it needs when editing', async function() {
+    const doc = productWithFields();
+    doc._edit = true;
+    doc.sections[0]._edit = true;
+    doc.sections[0]._docId = doc._id;
+    const req = apos.task.getReq({ query: { aposEdit: '1' } });
+
+    await apos.template.annotateDocForExternalFront(doc, { req });
+
+    const body = doc._wysiwygFields.body;
+    assert.strictEqual(body.canEdit, true);
+    // Named, not shipped: the schema travels once, in aposBodyData
+    assert.strictEqual(body.fieldId, 'doc.product.body');
+    assert.strictEqual(body.field, undefined);
+    assert.strictEqual(body.component, 'AposWysiwygInputRichText');
+    assert.strictEqual(body.icon, 'format-text-icon');
+    assert.strictEqual(body.docId, doc._id);
+    assert.strictEqual(body.patchKey, 'body');
+
+    // A field of an array item is patched by its own key, so editing one
+    // caption leaves the rest of the document alone
+    const caption = doc.sections[0]._wysiwygFields.caption;
+    assert.strictEqual(caption.fieldId, 'doc.product.sections.caption');
+    assert.strictEqual(caption.patchKey, '@section1.caption');
+    assert.strictEqual(caption.docId, doc._id);
+    assert.strictEqual(caption.rendered, 'The first caption');
+    assert.strictEqual(caption.canEdit, true);
+  });
+
+  it('annotateDocForExternalFront sends the editor only for the document the page is about', async function() {
+    const context = productWithFields();
+    context._edit = true;
+    const other = productWithFields();
+    other._id = 'product2';
+    other._edit = true;
+
+    const req = apos.task.getReq({ query: { aposEdit: '1' } });
+    // Exactly one document is edited on a page. An index page renders fifty
+    // pieces and the user edits none of them there; each is edited on its own
+    // show page, where it is the context in its turn
+    req.data.piece = context;
+
+    await apos.template.annotateDocForExternalFront(context, { req });
+    await apos.template.annotateDocForExternalFront(other, { req });
+
+    assert.strictEqual(context._wysiwygFields.body.canEdit, true);
+    assert.strictEqual(context._wysiwygFields.body.patchKey, 'body');
+
+    // The value is still rendered for display, in the tag and with the classes
+    // the field type asked for, because only the server can resolve the
+    // permalinks of rich text. What the other forty nine pieces carry is that
+    // and nothing else
+    const body = other._wysiwygFields.body;
+    assert.strictEqual(body.rendered, '<p>the body</p>');
+    assert.deepStrictEqual(
+      Object.keys(body).sort(),
+      [ 'classes', 'rendered', 'tag' ]
+    );
+  });
+
+  it('annotateDocForExternalFront annotates the fields of a widget in an area', async function() {
+    const doc = productWithFields();
+    doc._edit = true;
+    doc.main.items = [
+      {
+        _id: 'testwidget1',
+        metaType: 'widget',
+        type: 'test',
+        heading: 'In a widget',
+        _edit: true,
+        _docId: doc._id
+      }
+    ];
+    const req = apos.task.getReq({ query: { aposEdit: '1' } });
+
+    await apos.template.annotateDocForExternalFront(doc, { req });
+
+    const heading = doc.main.items[0]._wysiwygFields.heading;
+    assert(heading, 'the widget field is annotated');
+    assert.strictEqual(heading.fieldId, 'widget.test.heading');
+    // A field of a widget is patched by its own key too, so editing it
+    // leaves the rest of the area alone
+    assert.strictEqual(heading.patchKey, '@testwidget1.heading');
+    assert.strictEqual(heading.docId, doc._id);
+    assert.strictEqual(heading.rendered, 'In a widget');
+  });
+
+  it('render-widget annotates the fields of a widget for the external front', async function() {
+    // The area editor asks for fresh markup for a widget that was just added,
+    // edited or previewed. Without the annotations the front end can neither
+    // render rich text as markup nor edit any field in place until the page
+    // is refreshed
+    await t.createAdmin(apos, { username: 'render-widget-admin' });
+    const jar = await t.loginAs(apos, 'render-widget-admin');
+    // The CSRF cookie
+    await apos.http.get('/', { jar });
+    // The CSRF cookie
+    await apos.http.get('/', { jar });
+    const areaFieldId = apos.product.schema.find(field => field.name === 'main')._id;
+    const result = await apos.http.post('/api/v1/@apostrophecms/area/render-widget?aposEdit=1&aposMode=draft', {
+      jar,
+      headers: {
+        'x-requested-with': 'AposExternalFront',
+        'apos-external-front-key': process.env.APOS_EXTERNAL_FRONT_KEY
+      },
+      body: {
+        _docId: 'product1:en:draft',
+        areaFieldId,
+        type: 'test',
+        widget: {
+          _id: 'testwidget2',
+          metaType: 'widget',
+          type: 'test',
+          heading: '',
+          text: '<p>Some <strong>rich</strong> text</p>'
+        }
+      }
+    });
+    const heading = result.widget._wysiwygFields.heading;
+    assert(heading, 'an empty field is annotated too');
+    assert.strictEqual(heading.canEdit, true);
+    assert.strictEqual(heading.patchKey, '@testwidget2.heading');
+    assert.strictEqual(heading.docId, 'product1:en:draft');
+    const text = result.widget._wysiwygFields.text;
+    assert.strictEqual(text.canEdit, true);
+    assert(text.rendered.includes('<strong>rich</strong>'), text.rendered);
+  });
+
+  it('annotateDocForExternalFront leaves fields alone without a req', async function() {
+    const doc = productWithFields();
+
+    // The rendering of a value is a request-time question: rich text
+    // permalinks are resolved for the visitor asking. No req, no fields
+    await apos.template.annotateDocForExternalFront(doc);
+
+    assert.strictEqual(doc._wysiwygFields, undefined);
+    // Areas are annotated as they always were
+    assert(doc.main.field && doc.main.field.name === 'main');
+  });
+
   it('fetch home with external front', async function() {
     const data = await await apos.http.get('/', {
       headers: {
@@ -455,9 +765,85 @@ describe('External Front', function() {
     assert(data.page.slug === '/');
   });
 
+  it('does not send bestPage to the external front for a page', async function() {
+    const data = await apos.http.get('/products', {
+      headers: externalFrontHeaders()
+    });
+    assert.strictEqual(data.bestPage, undefined);
+    assert.strictEqual(data.page.slug, '/products');
+    assert.strictEqual(data.page.type, 'product-page');
+  });
+
+  it('does not send bestPage to the external front for a piece page', async function() {
+    await apos.product.insert(apos.task.getReq(), {
+      title: 'Shown Product',
+      slug: 'shown-product'
+    });
+    const data = await apos.http.get('/products/shown-product', {
+      headers: externalFrontHeaders()
+    });
+    assert.strictEqual(data.bestPage, undefined);
+    assert.strictEqual(data.page.slug, '/products');
+    assert.strictEqual(data.piece.slug, 'shown-product');
+  });
+
+  it('does not send bestPage to the external front for a missing page', async function() {
+    try {
+      await apos.http.get('/no-such-page', {
+        headers: externalFrontHeaders()
+      });
+      assert.fail('should have thrown 404 error');
+    } catch (e) {
+      assert.strictEqual(e.status, 404);
+      assert.strictEqual(e.body.bestPage, undefined);
+      assert.strictEqual(e.body.page, null);
+      assert.strictEqual(e.body.home.slug, '/');
+    }
+  });
+
+  it('does not send bestPage to the external front for a missing piece', async function() {
+    try {
+      await apos.http.get('/products/no-such-product', {
+        headers: externalFrontHeaders()
+      });
+      assert.fail('should have thrown 404 error');
+    } catch (e) {
+      assert.strictEqual(e.status, 404);
+      assert.strictEqual(e.body.bestPage, undefined);
+      assert.strictEqual(e.body.piece, undefined);
+    }
+  });
+
+  it('literal-routes declares a global scope by default', async function() {
+    const data = await apos.http.get('/api/v1/@apostrophecms/url/literal-routes', {
+      headers: externalFrontHeaders()
+    });
+    assert(Array.isArray(data.patterns));
+    assert.strictEqual(data.scope, 'global');
+  });
+
+  it('literal-routes declares the configured scope', async function() {
+    apos.url.options.literalRoutesScope = 'host';
+    try {
+      const data = await apos.http.get('/api/v1/@apostrophecms/url/literal-routes', {
+        headers: externalFrontHeaders()
+      });
+      assert.strictEqual(data.scope, 'host');
+    } finally {
+      apos.url.options.literalRoutesScope = 'global';
+    }
+  });
+
   it('fetch home normally', async function() {
     const data = await await apos.http.get('/', {});
     assert.strictEqual(typeof data, 'string');
     assert(data.includes('Home Page Template'));
   });
+
+  function externalFrontHeaders() {
+    return {
+      'x-requested-with': 'AposExternalFront',
+      'apos-external-front-key': process.env.APOS_EXTERNAL_FRONT_KEY
+    };
+  }
 });

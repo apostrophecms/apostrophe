@@ -508,6 +508,7 @@ module.exports = {
       // pages.
       async post(req) {
         await self.publicApiCheckAsync(req);
+        self.apos.doc.setSaveFlags(req, req.body);
         let targetId = self.apos.launder.string(req.body._targetId);
         let position = self.apos.launder.string(req.body._position || 'lastChild');
         // Here we have to normalize before calling insert because we
@@ -610,6 +611,7 @@ module.exports = {
       async put(req, _id) {
         _id = self.inferIdLocaleAndMode(req, _id);
         await self.publicApiCheckAsync(req);
+        self.apos.doc.setSaveFlags(req, req.body);
 
         return self.withLock(req, async () => {
           const page = await self.findForEditing(req, { _id }).toObject();
@@ -677,6 +679,7 @@ module.exports = {
       async patch(req, _id) {
         _id = self.inferIdLocaleAndMode(req, _id);
         await self.publicApiCheckAsync(req);
+        self.apos.doc.setSaveFlags(req, req.body);
         return self.patch(req, _id);
       }
     };
@@ -1073,7 +1076,9 @@ a module of that name that extends @apostrophecms/piece-type or
 @apostrophecms/page-type, or remove these documents from the
 database.`);
               self.apos.doc.managers[type] = {
-                // Do-nothing placeholder manager
+                // Do-nothing placeholder manager. `orphan` lets code that
+                // needs a real doc type module treat it as missing
+                orphan: true,
                 schema: [],
                 options: {
                   editRole: 'admin',
@@ -1085,7 +1090,10 @@ database.`);
                 },
                 isLocalized() {
                   return false;
-                }
+                },
+                // Called on every doc in a REST API response. There is no
+                // schema, so no `viewPermission` to apply
+                removeForbiddenFields(req, doc) {}
               };
             }
           }
@@ -1387,6 +1395,7 @@ database.`);
         browserOptions.quickCreate = self.options.quickCreate && self.apos.permission.can(req, 'create', '@apostrophecms/any-page-type', 'draft');
         browserOptions.localized = true;
         browserOptions.autopublish = false;
+        browserOptions.versions = self.apos.docVersions.hasVersions(self.options);
         // A list of all valid page types, including parked pages etc. This is
         // not a menu of choices for creating a page manually
         browserOptions.validPageTypes = self.apos.instancesOf('@apostrophecms/page-type').map(module => module.__meta.name);
@@ -1681,7 +1690,11 @@ database.`);
           }
           const manager = self.apos.doc.getManager(moved.type);
           await manager.emit('beforeMove', req, moved, target, position);
-          determineRankAndNewParent();
+          const redirected = determineRankAndNewParent();
+          if (redirected) {
+            // Moved before the archive instead, that move did the work
+            return redirected;
+          }
           // Simple check to see if we are moving the page beneath itself
           if (parent.path.split('/').includes(moved.aposDocId)) {
             throw self.apos.error('forbidden', 'Cannot move a page under itself');
@@ -1734,7 +1747,7 @@ database.`);
           // Do not report the additional changes to the event - BC.
           // Concatenate all changes to one unique array.
           changed = Object.values(
-            [ movedChange, ...peersChange, changed ]
+            [ movedChange, ...peersChange, ...changed ]
               .reduce((acc, change) => {
                 acc[change._id] = {
                   ...acc[change._id] || {},
@@ -1774,6 +1787,9 @@ database.`);
             }
             return moved;
           }
+          // Sets `parent` and `rank`. Returns the promise of the move it
+          // delegates to when the page is sent to the last child of the home
+          // page, where the archive must stay last
           function determineRankAndNewParent() {
             if (position === 'firstChild') {
               parent = target;
@@ -2753,6 +2769,7 @@ database.`);
             ]
           });
           if (!page) {
+            // eslint-disable-next-line no-console
             console.log(`No page with that slug or _id was found in ${req.locale}:${req.mode}.`);
           } else {
             const rank = (await self.apos.doc.db.find({
@@ -2778,6 +2795,7 @@ database.`);
             }, {
               $set
             });
+            // eslint-disable-next-line no-console
             console.log(`Reattached as the last child of the home page in ${req.locale}:${req.mode}.`);
           }
         }
@@ -3212,8 +3230,7 @@ database.`);
           const names = Object.keys(self.apos.i18n.locales);
           const locales = [
             ...names.map(locale => `${locale}:draft`),
-            ...names.map(locale => `${locale}:published`),
-            ...names.map(locale => `${locale}:previous`)
+            ...names.map(locale => `${locale}:published`)
           ];
           let changes = 0;
           const winners = new Map();
@@ -3263,7 +3280,7 @@ database.`);
       },
       async deduplicateRanks2Migration() {
         for (const locale of Object.keys(self.apos.i18n.locales)) {
-          for (const mode of [ 'previous', 'draft', 'published' ]) {
+          for (const mode of [ 'draft', 'published' ]) {
             const pages = await self.apos.doc.db.find({
               slug: /^\//,
               aposLocale: `${locale}:${mode}`

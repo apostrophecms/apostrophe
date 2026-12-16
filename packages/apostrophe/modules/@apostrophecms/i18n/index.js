@@ -43,6 +43,9 @@ const path = require('path');
 const crypto = require('crypto');
 const { verifyLocales } = require('../../../lib/locales');
 
+// One progress line per this many documents, rather than one per document.
+const PROGRESS_EVERY = 100;
+
 // Cache namespace of the single-use tokens that move a session to a locale
 // served from another hostname, and their lifetime in seconds. The browser
 // is redirected immediately, so the token is normally redeemed within
@@ -778,10 +781,16 @@ module.exports = {
           return `${id}:${locale}:${mode}`;
         }
       },
-      getBrowserData(req) {
-        const adminLocale = req.user?.adminLocale === ''
+      // The locale of the admin UI for this request: the user's choice when
+      // they made one, otherwise `defaultAdminLocale`, otherwise the request
+      // locale.
+      getAdminLocale(req) {
+        return req.user?.adminLocale === ''
           ? req.locale
           : req.user?.adminLocale || self.defaultAdminLocale || req.locale;
+      },
+      getBrowserData(req) {
+        const adminLocale = self.getAdminLocale(req);
         const i18n = {
           [adminLocale]: self.getBrowserBundles(adminLocale)
         };
@@ -963,9 +972,14 @@ module.exports = {
         } = await self.apos.doc.changeDocIds(ids.map(doc => [ doc._id, doc._id.replace(`:${oldLocale}`, `:${newLocale}`) ]), {
           keep: (keep === oldLocale) ? 'old' : (keep === newLocale) ? 'new' : false
         }));
+        const versions = await self.apos.docVersions.renameLocale(
+          oldLocale,
+          newLocale,
+          { keep }
+        );
         return {
-          renamed,
-          kept
+          renamed: renamed + versions.renamed,
+          kept: kept + versions.kept
         };
       },
       // Localize a batch of documents.
@@ -1048,7 +1062,7 @@ module.exports = {
               {
                 id,
                 error: e.message,
-                stack: e.stack.split('\n').slice(1).map(line => line.trim())
+                stack: e.stack
               }
             );
             continue;
@@ -1182,7 +1196,7 @@ module.exports = {
                   type: doc.type,
                   title: doc.title,
                   error: e.message,
-                  stack: e.stack.split('\n').slice(1).map(line => line.trim())
+                  stack: e.stack
                 }
               );
               if (reporting) {
@@ -1238,7 +1252,7 @@ module.exports = {
                   ...payload,
                   error: e.message,
                   reason: e.name,
-                  stack: e.stack.split('\n').slice(1).map(line => line.trim())
+                  stack: e.stack
                 });
               }
             }
@@ -1378,8 +1392,10 @@ module.exports = {
             renamed,
             kept
           } = await self.rename(oldLocale, newLocale, { keep });
+          // eslint-disable-next-line no-console
           console.log(`Renamed ${renamed} documents from ${oldLocale} to ${newLocale}`);
           if (keep) {
+            // eslint-disable-next-line no-console
             console.log(`Due to conflicts, kept ${kept} documents from ${keep}`);
           }
         }
@@ -1387,16 +1403,31 @@ module.exports = {
       'strip-slug-accents': {
         usage: 'Remove Latin accent characters from all document slugs. Usage: node app @apostrophecms/i18n:strip-slug-accents',
         async task() {
+          let examined = 0;
           let docChanged = 0;
-          const docErrors = [];
+          let docFailed = 0;
           if (!self.shouldStripAccents()) {
-            self.apos.util.log('The option `stripUrlAccents` is not enabled. Aborting.');
+            self.logWarn(
+              'strip-slug-accents-disabled',
+              'The stripUrlAccents option is not enabled, aborting'
+            );
             return;
           }
+          self.logInfo(
+            'strip-slug-accents-start',
+            'Removing Latin accent characters from all document slugs'
+          );
 
           await self.apos.migration.eachDoc({}, 5, async doc => {
             const oldSlug = doc.slug;
             const newSlug = _.deburr(doc.slug);
+            examined++;
+            if (examined % PROGRESS_EVERY === 0) {
+              self.logInfo('strip-slug-accents-progress', `${examined} documents examined`, {
+                examined,
+                changed: docChanged
+              });
+            }
 
             try {
               if (oldSlug === newSlug) {
@@ -1407,38 +1438,47 @@ module.exports = {
                 { $set: { slug: newSlug } }
               );
               docChanged++;
-              self.apos.util.log(`[${doc.type}] [${doc.aposLocale}] "${oldSlug}" -> "${newSlug}"`);
+              self.logDebug('strip-slug-accents-doc', `"${oldSlug}" -> "${newSlug}"`, {
+                docId: doc._id,
+                docType: doc.type,
+                aposLocale: doc.aposLocale,
+                oldSlug,
+                newSlug
+              });
             } catch (e) {
+              docFailed++;
               const isUniqueIndexError = (e && e.code === 11000) || /E11000/.test(e?.message || '');
-              const message = isUniqueIndexError
-                ? `[ERROR] Duplicate slug "${newSlug}"`
-                : `[ERROR] Failed "${newSlug}" slug update: ${e.message}`;
-              docErrors.push({
-                message,
-                data: {
+              if (isUniqueIndexError) {
+                // The stack says nothing a duplicate key does not already say.
+                self.logError('strip-slug-accents-duplicate', 'Duplicate slug', {
                   docId: doc._id,
                   oldSlug,
                   newSlug
-                },
-                stack: isUniqueIndexError
-                  ? ''
-                  : e.stack.split('\n').slice(1).map(line => line.trim())
+                });
+                return;
+              }
+              self.logError('strip-slug-accents-error', 'Error updating a slug', {
+                docId: doc._id,
+                oldSlug,
+                newSlug,
+                error: e.message,
+                stack: e.stack
               });
             }
           });
 
-          if (docErrors.length) {
-            for (const err of docErrors) {
-              self.apos.util.error(err.message, err.data, err.stack);
+          self.logInfo(
+            'strip-slug-accents-complete',
+            `${docChanged} updated, ${docFailed} failed`,
+            {
+              examined,
+              changed: docChanged,
+              failed: docFailed
             }
-          }
-
-          self.apos.util.log(
-            `${docChanged} updated, ${docErrors.length} failed.`
           );
 
           // Ensure proper exit code for the task runner
-          if (docErrors.length) {
+          if (docFailed) {
             throw new Error('Some documents failed to update their slugs.');
           }
         }
