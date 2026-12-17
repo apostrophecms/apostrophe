@@ -307,7 +307,7 @@ Please ensure your changes:
 
 ### ApostropheCMS Documentation
 - [Main Documentation](https://docs.apostrophecms.org/)
-- [REST API Guide](https://docs.apostrophecms.org/guide/rest-api.html)
+- [REST API Guide](https://docs.apostrophecms.org/reference/api/rest-api-reference.html)
 - [Headless CMS Guide](https://docs.apostrophecms.org/guide/headless.html)
 - [Main Repository](https://github.com/apostrophecms/apostrophe)
 
