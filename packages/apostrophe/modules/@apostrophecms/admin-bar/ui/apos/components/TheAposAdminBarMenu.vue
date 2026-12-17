@@ -230,7 +230,7 @@ export default {
 }
 
 :deep(.apos-admin-bar__create) {
-  margin-left: 10px;
+  margin-inline-start: 10px;
 
   .apos-context-menu__btn {
     width: 21px;
@@ -251,7 +251,7 @@ export default {
 }
 
 .apos-admin-bar__tray-items {
-  margin-left: auto;
+  margin-inline-start: auto;
   padding: 4px;
 }
 

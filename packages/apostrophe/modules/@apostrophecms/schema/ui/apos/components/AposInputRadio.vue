@@ -129,7 +129,7 @@ export default {
     gap: 0;
 
     .apos-choice-label-icon {
-      margin-left: 0;
+      margin-inline-start: 0;
     }
 
     .apos-choice-label-text {
@@ -137,24 +137,30 @@ export default {
     }
 
     .apos-choice-label-icon + .apos-choice-label-text {
-      margin-left: $spacing-half
+      margin-inline-start: $spacing-half
     }
 
     .apos-choice-label:first-of-type {
-      border-radius: var(--a-border-radius) 0 0 var(--a-border-radius);
-      border-left: 1px solid var(--a-base-8);
+      border-start-start-radius: var(--a-border-radius);
+      border-end-start-radius: var(--a-border-radius);
+      border-start-end-radius: 0;
+      border-end-end-radius: 0;
+      border-inline-start: 1px solid var(--a-base-8);
     }
 
     .apos-choice-label:last-of-type {
-      border-radius: 0 var(--a-border-radius) var(--a-border-radius) 0;
-      border-right: 1px solid var(--a-base-8);
+      border-start-start-radius: 0;
+      border-end-start-radius: 0;
+      border-start-end-radius: var(--a-border-radius);
+      border-end-end-radius: var(--a-border-radius);
+      border-inline-end: 1px solid var(--a-base-8);
     }
 
     .apos-choice-label + .apos-choice-label {
       &::before {
         content: '';
         position: absolute;
-        left: -0.5px;
+        inset-inline-start: -0.5px;
         width: 1px;
         height: 50%;
         background-color: var(--a-base-7);

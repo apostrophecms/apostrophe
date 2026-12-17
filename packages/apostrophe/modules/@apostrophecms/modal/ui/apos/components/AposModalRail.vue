@@ -92,7 +92,7 @@ const toggleLabel = computed(() => {
       z-index: $z-index-default;
       position: absolute;
       top: 18px;
-      right: 0;
+      inset-inline-end: 0;
       display: inline-flex;
       box-sizing: border-box;
       align-items: center;
@@ -124,5 +124,15 @@ const toggleLabel = computed(() => {
       outline: 2px solid var(--a-base-6);
       outline-offset: 1px;
     }
+  }
+  // The toggle sits on the content side of the rail, which is the end side
+  // of a left rail, so in RTL it moves to the other side
+  :global(.apos-rtl .apos-modal__rail-toggle) {
+    transform: translateX(-50%);
+  }
+
+  // The chevron points the way the rail collapses, so it mirrors in RTL
+  :global(.apos-rtl .apos-modal__rail-toggle .material-design-icon__svg) {
+    transform: scaleX(-1);
   }
 </style>

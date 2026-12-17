@@ -898,3 +898,85 @@ describe('aposLocale query parameter', function() {
     assert.strictEqual(response.status, 200);
   });
 });
+
+describe('admin UI direction', function() {
+  let apos;
+
+  afterEach(async function() {
+    await t.destroy(apos);
+  });
+
+  it('should stay left-to-right when no admin locale is offered', async function() {
+    apos = await t.create({
+      root: module,
+      modules: {
+        '@apostrophecms/i18n': {
+          options: {
+            locales: {
+              en: {},
+              ar: {
+                prefix: '/ar',
+                direction: 'rtl'
+              }
+            }
+          }
+        }
+      }
+    });
+    const browserData = apos.i18n.getBrowserData(apos.task.getReq({
+      locale: 'ar'
+    }));
+    assert.strictEqual(browserData.locale, 'ar');
+    assert.strictEqual(browserData.adminDirection, 'ltr');
+  });
+
+  it('should follow the direction of the admin locale when admin locales are offered', async function() {
+    apos = await t.create({
+      root: module,
+      modules: {
+        '@apostrophecms/i18n': {
+          options: {
+            locales: {
+              en: {},
+              ar: {
+                prefix: '/ar',
+                direction: 'rtl'
+              }
+            },
+            adminLocales: [
+              {
+                label: 'English',
+                value: 'en'
+              },
+              {
+                label: 'Arabic',
+                value: 'ar'
+              }
+            ]
+          }
+        }
+      }
+    });
+    {
+      const browserData = apos.i18n.getBrowserData(apos.task.getReq({
+        locale: 'en',
+        user: {
+          adminLocale: 'ar'
+        }
+      }));
+      assert.strictEqual(browserData.locale, 'en');
+      assert.strictEqual(browserData.adminLocale, 'ar');
+      assert.strictEqual(browserData.adminDirection, 'rtl');
+    }
+    {
+      const browserData = apos.i18n.getBrowserData(apos.task.getReq({
+        locale: 'ar',
+        user: {
+          adminLocale: 'en'
+        }
+      }));
+      assert.strictEqual(browserData.adminLocale, 'en');
+      assert.strictEqual(browserData.adminDirection, 'ltr');
+    }
+  });
+});

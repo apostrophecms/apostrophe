@@ -145,14 +145,13 @@ export default {
     & > .apos-field__wrapper {
       flex-basis: 50%;
       flex-grow: 1;
-      padding-right: 20px;
-      border-right: 1px solid var(--a-base-9);
+      padding-inline-end: 20px;
+      border-inline-end: 1px solid var(--a-base-9);
     }
 
     & > .apos-field__wrapper + .apos-field__wrapper {
-      padding-right: 0;
-      padding-left: 20px;
-      border-right: none;
+      padding-inline: 20px 0;
+      border-inline-end: none;
     }
 
     & .apos-field__label {
