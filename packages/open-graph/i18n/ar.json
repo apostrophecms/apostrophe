@@ -1,0 +1,10 @@
+{
+  "title": "عنوان Open Graph",
+  "titleHelp": "عنوان المحتوى بدون أي علامات تجارية، مثل اسم موقعك.",
+  "description": "وصف Open Graph",
+  "descriptionHelp": "وصف موجز للمحتوى، يتراوح عادةً بين جملتين وأربع جمل. وسيُعرض أسفل عنوان المنشور.",
+  "type": "نوع Open Graph",
+  "typeHelp": "نوع الوسائط في المحتوى. راجع <a href=\"https://ogp.me/#types\" target=\"_blank\">https://ogp.me/#types</a>.",
+  "image": "صورة Open Graph",
+  "group": "Open Graph"
+}

@@ -1,0 +1,21 @@
+{
+  "generateImage": "توليد صورة",
+  "generateTextLabel": "توليد نص",
+  "generateTextDescription": "توليد نص باستخدام الذكاء الاصطناعي",
+  "imagePlaceholderText": "صف الصورة التي تريد إنشاءها.",
+  "textPromptLabel": "أدخل موجّهًا لتوليد النص. مثال: «100 كلمة عن الجبن، مع عناوين فرعية»",
+  "variations": "المتغيرات",
+  "select": "تحديد",
+  "delete": "حذف",
+  "generateTextAction": "توليد",
+  "rateLimitExceeded": "تم تجاوز حد الاستخدام، يرجى المحاولة لاحقًا.",
+  "utilityOperationLabel": "توليد صورة باستخدام الذكاء الاصطناعي",
+  "errorMessage": "حدث خطأ ما.",
+  "generateVariant": "توليد متغيّر",
+  "variantPromptLabel": "كيف ينبغي أن تختلف هذه الصورة؟",
+  "variantPromptPlaceholder": "صف طريقة تعديل الصورة (اختياري)",
+  "generationFailed": "تعذّر التوليد بالذكاء الاصطناعي. يرجى المحاولة مرة أخرى.",
+  "invalidRequest": "طلب غير صالح، يرجى التحقق من الموجّه والمحاولة مرة أخرى.",
+  "contentPolicyViolation": "انتهاك لسياسة المحتوى. يرجى تجربة موجّه آخر.",
+  "serviceUnavailable": "خدمة الذكاء الاصطناعي غير متاحة مؤقتًا. يرجى المحاولة مرة أخرى بعد قليل."
+}
