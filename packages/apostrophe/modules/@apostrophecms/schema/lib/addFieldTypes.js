@@ -7,6 +7,40 @@ const { finalize, consultProbe } = require('./extract.js');
 const { dropPathOf, relationshipIds } = require('./drops.js');
 
 const dateRegex = /^\d{4}-(0[1-9]|1[012])-(0[1-9]|[12][0-9]|3[01])$/;
+// An ISO date and time, captured as its day and the rest
+const dayAndTimeRegex = /^(\d{4}-\d{1,2}-\d{1,2})([T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)$/;
+
+function isBlank(value) {
+  return (value == null) || (value === false) || (value === '');
+}
+
+// True for a real YYYY-MM-DD calendar date. `launder.date` pads and
+// reorders but doesn't check that the day exists, so 2027-02-31 passes it.
+function isCalendarDate(value) {
+  if ((typeof value !== 'string') || !dateRegex.test(value)) {
+    return false;
+  }
+  const [ year, month, day ] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (date.getUTCFullYear() === year) &&
+    (date.getUTCMonth() === month - 1) &&
+    (date.getUTCDate() === day);
+}
+
+// True for HH:mm:ss within a 24-hour clock, as `launder.time` returns it
+function isClockTime(value) {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const match = value.match(/^(\d{2}):(\d{2}):(\d{2})$/);
+  return !!match && (match[1] < 24) && (match[2] < 60) && (match[3] < 60);
+}
+
+// What a date or time field left blank becomes: its default if the field was
+// never set, otherwise empty, so that clearing it is respected
+function blankValue(field, destination) {
+  return destination[field.name] === undefined ? (field.def || null) : null;
+}
 
 module.exports = (self) => {
   self.addFieldType({
@@ -913,27 +947,27 @@ module.exports = (self) => {
     name: 'date',
     vueComponent: 'AposInputString',
     async convert(req, field, data, destination) {
-      const newDateVal = data[field.name];
-      if (!newDateVal && destination[field.name]) {
-        // Allow date fields to be unset.
-        destination[field.name] = null;
+      if (isBlank(data[field.name])) {
+        if (field.required) {
+          throw self.apos.error('required');
+        }
+        destination[field.name] = blankValue(field, destination);
         return;
       }
-      if (!newDateVal && !field.def) {
-        // If no inputted date or default date, leave as empty
-        destination[field.name] = null;
-        return;
+      // A value that can't be read is refused, not replaced with today
+      const date = self.apos.launder.date(data[field.name], null);
+      if (!isCalendarDate(date)) {
+        throw self.apos.error('invalid');
       }
-      if (field.min && newDateVal && (newDateVal < field.min)) {
+      if (field.min && (date < field.min)) {
         // If the min requirement isn't met, leave as-is.
         return;
       }
-      if (field.max && newDateVal && (newDateVal > field.max)) {
+      if (field.max && (date > field.max)) {
         // If the max requirement isn't met, leave as-is.
         return;
       }
-
-      destination[field.name] = self.apos.launder.date(newDateVal);
+      destination[field.name] = date;
     },
     validate: function (field, options, warn, fail) {
       if (field.direction && !_.includes([ 'ltr', 'rtl' ], field.direction)) {
@@ -992,7 +1026,19 @@ module.exports = (self) => {
     name: 'time',
     vueComponent: 'AposInputString',
     async convert(req, field, data, destination) {
-      destination[field.name] = self.apos.launder.time(data[field.name]);
+      if (isBlank(data[field.name])) {
+        if (field.required) {
+          throw self.apos.error('required');
+        }
+        destination[field.name] = blankValue(field, destination);
+        return;
+      }
+      // A value that can't be read is refused, not replaced with now
+      const time = self.apos.launder.time(data[field.name], null);
+      if (!isClockTime(time)) {
+        throw self.apos.error('invalid');
+      }
+      destination[field.name] = time;
     }
   });
 
@@ -1000,9 +1046,22 @@ module.exports = (self) => {
     name: 'dateAndTime',
     vueComponent: 'AposInputDateAndTime',
     convert (req, field, data, destination) {
-      destination[field.name] = data[field.name]
-        ? self.apos.launder.date(data[field.name])
-        : null;
+      if (!data[field.name]) {
+        destination[field.name] = null;
+        return;
+      }
+      // A value that can't be read is refused, not replaced with today.
+      // `launder.date` splits on hyphens, so it is given the day alone:
+      // the hyphen of a negative UTC offset would make it refuse the value
+      const value = data[field.name];
+      const [ , day, time ] = ((typeof value === 'string') && value.match(dayAndTimeRegex)) || [];
+      const date = day
+        ? self.apos.launder.date(day, null) + time
+        : self.apos.launder.date(value, null);
+      if (!date || !isCalendarDate(date.slice(0, 10)) || isNaN(new Date(date))) {
+        throw self.apos.error('invalid');
+      }
+      destination[field.name] = date;
     },
     validate: function (field, options, warn, fail) {
       if (field.direction && !_.includes([ 'ltr', 'rtl' ], field.direction)) {
