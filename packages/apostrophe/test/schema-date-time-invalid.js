@@ -168,6 +168,14 @@ describe('Schema - unreadable dates and times', function() {
     assert.equal(result.publishAt, '2027-01-16T16:00:00.000Z');
   });
 
+  it('stores a date and time with a negative UTC offset as given', async function() {
+    const result = await convert({
+      ...valid,
+      publishAt: '2027-01-16T16:00:00-05:00'
+    });
+    assert.equal(result.publishAt, '2027-01-16T16:00:00-05:00');
+  });
+
   it('refuses a date and time that is neither', async function() {
     assert.deepEqual(await refusal({
       ...valid,
@@ -179,6 +187,13 @@ describe('Schema - unreadable dates and times', function() {
     assert.deepEqual(await refusal({
       ...valid,
       publishAt: '2027-02-31T16:00:00.000Z'
+    }), [ 'publishAt:invalid' ]);
+  });
+
+  it('refuses a day that does not exist with a negative UTC offset', async function() {
+    assert.deepEqual(await refusal({
+      ...valid,
+      publishAt: '2027-02-31T16:00:00-05:00'
     }), [ 'publishAt:invalid' ]);
   });
 });

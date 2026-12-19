@@ -7,6 +7,8 @@ const { finalize, consultProbe } = require('./extract.js');
 const { dropPathOf, relationshipIds } = require('./drops.js');
 
 const dateRegex = /^\d{4}-(0[1-9]|1[012])-(0[1-9]|[12][0-9]|3[01])$/;
+// An ISO date and time, captured as its day and the rest
+const dayAndTimeRegex = /^(\d{4}-\d{1,2}-\d{1,2})([T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)$/;
 
 function isBlank(value) {
   return (value == null) || (value === false) || (value === '');
@@ -1049,8 +1051,13 @@ module.exports = (self) => {
         return;
       }
       // A value that can't be read is refused, not replaced with today.
-      // `launder.date` leaves the time of an ISO string in place
-      const date = self.apos.launder.date(data[field.name], null);
+      // `launder.date` splits on hyphens, so it is given the day alone:
+      // the hyphen of a negative UTC offset would make it refuse the value
+      const value = data[field.name];
+      const [ , day, time ] = ((typeof value === 'string') && value.match(dayAndTimeRegex)) || [];
+      const date = day
+        ? self.apos.launder.date(day, null) + time
+        : self.apos.launder.date(value, null);
       if (!date || !isCalendarDate(date.slice(0, 10)) || isNaN(new Date(date))) {
         throw self.apos.error('invalid');
       }
