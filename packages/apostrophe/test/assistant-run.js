@@ -423,14 +423,16 @@ describe('Assistant: chats and the run', function () {
     it('runs a request on the harness through the assistant door and stores its end', async function () {
       const req = userReq(editor);
       const chat = await apos.aposAssistant.createChat(req);
-      script = sequence([
+      // Held, so the run cannot end before the send answers
+      const gate = holdModel(sequence([
         toolTurn('t_door', {}),
         { text: 'All done.' }
-      ]);
+      ]));
       const sent = await send(req, chat, 'tab-1', 'Look around');
       assert.equal(sent.status, 'running');
       assert.equal(sent.tabId, 'tab-1');
       assert.equal(sent.sequence, 1);
+      gate.release();
       const request = await waitForEnd(req, chat);
 
       assert.equal(request.status, 'completed');
