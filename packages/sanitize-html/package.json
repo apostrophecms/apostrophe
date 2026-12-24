@@ -4,6 +4,9 @@
   "description": "Clean up user-submitted HTML, preserving allowlisted elements and allowlisted attributes on a per-element basis",
   "sideEffects": false,
   "main": "index.js",
+  "browser": {
+    "./lib/parse-style.js": "./lib/parse-style.browser.js"
+  },
   "files": [
     "index.js",
     "lib"

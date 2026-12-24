@@ -2,7 +2,7 @@ const htmlparser = require('htmlparser2');
 const escapeStringRegexp = require('escape-string-regexp');
 const { isPlainObject } = require('is-plain-object');
 const parseSrcset = require('./lib/parse-srcset');
-const { parse: postcssParse } = require('postcss');
+const parseStyle = require('./lib/parse-style');
 const { naughtyHref: launderNaughtyHref } = require('launder');
 // Tags that can conceivably represent stand-alone media.
 const mediaTags = [
@@ -664,7 +664,7 @@ function sanitizeHtml(html, options, _fallback) {
             if (lowerA === 'style') {
               if (options.parseStyleAttributes) {
                 try {
-                  const abstractSyntaxTree = postcssParse(name + ' {' + value + '}', { map: false });
+                  const abstractSyntaxTree = parseStyle(name + ' {' + value + '}');
                   const filteredAST = filterCss(
                     abstractSyntaxTree,
                     options.allowedStyles
@@ -679,12 +679,10 @@ function sanitizeHtml(html, options, _fallback) {
                 } catch (e) {
                   if (typeof window !== 'undefined') {
                     logger.warn(
-                      `Failed to parse "${name} {${value}}". If you are ` +
-                      'running this in a browser, we recommend disabling ' +
-                      'style parsing with the parseStyleAttributes option, ' +
-                      'since it only works in a node environment due to a ' +
-                      'postcss dependency. More info: ' +
-                      'https://github.com/apostrophecms/sanitize-html/issues/547'
+                      `Failed to parse "${name} {${value}}", so the ` +
+                      'style attribute was removed. To keep style attributes ' +
+                      'without parsing them, set the parseStyleAttributes ' +
+                      'option to false.'
                     );
                   }
                   delete frame.attribs[a];
