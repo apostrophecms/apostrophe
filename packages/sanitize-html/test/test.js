@@ -545,6 +545,76 @@ describe('sanitizeHtml', function() {
     );
   });
 
+  it('should preserve preceding output when exclusiveFilter returns true for an escaped tag', function () {
+    assert.strictEqual(
+      sanitizeHtml('<strong>hello</strong> <wiggly>there. <em>General Kenobi</em></wiggly>!', {
+        disallowedTagsMode: 'escape',
+        exclusiveFilter: function (frame) {
+          return frame.tag === 'wiggly';
+        }
+      }),
+      '<strong>hello</strong> !'
+    );
+  });
+
+  it('should preserve preceding output when exclusiveFilter returns true in recursiveEscape mode', function () {
+    assert.strictEqual(
+      sanitizeHtml('<p>Intro</p><wiggly>before <a></a> after</wiggly>', {
+        disallowedTagsMode: 'recursiveEscape',
+        exclusiveFilter: function (frame) {
+          return frame.tag === 'a' && !frame.text.trim();
+        }
+      }),
+      '<p>Intro</p>&lt;wiggly&gt;before  after&lt;/wiggly&gt;'
+    );
+    assert.strictEqual(
+      sanitizeHtml('<p>Before</p><wiggly><p>drop me</p></wiggly><p>After</p>', {
+        disallowedTagsMode: 'recursiveEscape',
+        exclusiveFilter: function (frame) {
+          return frame.tag === 'wiggly';
+        }
+      }),
+      '<p>Before</p><p>After</p>'
+    );
+  });
+
+  it('should preserve preceding output when exclusiveFilter returns true for self-closing or unclosed escaped tags', function () {
+    assert.strictEqual(
+      sanitizeHtml('<p>Before</p><input><p>After</p>', {
+        disallowedTagsMode: 'escape',
+        exclusiveFilter: function (frame) {
+          return frame.tag === 'input';
+        }
+      }),
+      '<p>Before</p><p>After</p>'
+    );
+    assert.strictEqual(
+      sanitizeHtml('<p>Before</p><wiggly>drop', {
+        disallowedTagsMode: 'escape',
+        exclusiveFilter: function (frame) {
+          return frame.tag === 'wiggly';
+        }
+      }),
+      '<p>Before</p>'
+    );
+  });
+
+  it('should preserve surrounding parent content and exclude filtered text when exclusiveFilter returns true for a nested escaped tag', function () {
+    assert.strictEqual(
+      sanitizeHtml('<p>Before <wiggly>drop</wiggly> after</p>', {
+        disallowedTagsMode: 'escape',
+        exclusiveFilter: function (frame) {
+          if (frame.tag === 'p') {
+            assert.strictEqual(frame.text, 'Before  after');
+            return false;
+          }
+          return frame.tag === 'wiggly';
+        }
+      }),
+      '<p>Before  after</p>'
+    );
+  });
+
   it('should disallow data URLs with default allowedSchemes', function() {
     assert.equal(
       sanitizeHtml(
