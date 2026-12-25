@@ -800,7 +800,7 @@ When you disable parsing of the style attribute (`parseStyleAttributes: false`) 
 
 we recommend sanitizing content server-side in a Node.js environment, as you cannot trust a browser to sanitize things anyway. Consider what a malicious user could do via the network panel, 
 the browser console, or just by writing scripts that submit content similar to what your JavaScript submits. But if you really need to run it on the client in the browser, 
-you may find you need to disable parseStyleAttributes. This is subject to change as it is [an upstream issue with postcss](https://github.com/postcss/postcss/issues/1727), not sanitize-html itself.
+style attributes are parsed and filtered there as well. Bundlers that respect the `browser` field of `package.json`, as Vite, webpack and esbuild do by default, pick a style parser that doesn't depend on Node.js modules.
 
 ### Restricting deep nesting
 

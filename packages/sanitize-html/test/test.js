@@ -1,4 +1,7 @@
 const assert = require('assert');
+const { execFileSync } = require('child_process');
+const { isBuiltin } = require('module');
+const path = require('path');
 const sinon = require('sinon');
 
 describe('sanitizeHtml', function() {
@@ -3712,6 +3715,100 @@ describe('sanitizeHtml', function() {
       ].forEach(([ src, options ]) => {
         assert.strictEqual(sanitizeHtml(script(src), options), script(src), src);
       });
+    });
+  });
+
+  describe('style parser for browsers', function() {
+    const parseStyle = require('../lib/parse-style.js');
+    const parseStyleInBrowser = require('../lib/parse-style.browser.js');
+
+    // The parts of the syntax tree that end up in the output
+    function summarize(parse, css) {
+      let root;
+      try {
+        root = parse(css);
+      } catch (e) {
+        return 'error';
+      }
+      const describeNode = ({
+        type, selector, prop, value, important, nodes
+      }) => ({
+        type,
+        selector,
+        prop,
+        value,
+        important,
+        nodes: nodes && nodes.map(describeNode)
+      });
+      return describeNode(root);
+    }
+
+    const styles = [
+      '',
+      ';',
+      'color: red',
+      'color:red;;text-align : center ;',
+      'color: red !important; width: 1px ! important',
+      'COLOR: Red',
+      '--custom: { a: b }; --empty:;',
+      'background: url(data:image/png;base64,AAAA) no-repeat, url("a;b}c.png")',
+      'font-family: "Open Sans", \'x\\\'y\'; content: "\\201C"',
+      'color: red /* one */; /* two */ width: /* three */ 1px',
+      'color: red;\n\twidth: 1px;\r\n',
+      'color: red} b {color: blue',
+      'color: red; b {color: blue}',
+      '@media print {color: red}',
+      '*zoom: 1; _height: 1px; $var: 2',
+      'color: red /*# sourceMappingURL=data:application/json;base64,e30= */',
+      '\u00e9: 1; color: \u{1F600}; \\63olor: red',
+      // Not valid
+      'color',
+      'color red',
+      ': red',
+      'color: "red',
+      'color: url(\'red',
+      'color: rgb(1, 2',
+      'color: red /* open',
+      'color: red {',
+      'color: red}}'
+    ];
+
+    it('should give the same result as the parser for Node.js', function() {
+      const results = styles.map(style => summarize(parseStyle, `p {${style}}`));
+      assert(results.includes('error'));
+      assert(results.some(result => result !== 'error'));
+      styles.forEach((style, i) => {
+        assert.deepStrictEqual(summarize(parseStyleInBrowser, `p {${style}}`), results[i], style);
+      });
+    });
+
+    it('should not load modules that only exist in Node.js', function() {
+      // In a process of its own, because postcss is already loaded in this one
+      const script = `
+        const Module = require('module');
+        const load = Module._load;
+        const loaded = [];
+        Module._load = function(request) {
+          loaded.push(request);
+          return load.apply(this, arguments);
+        };
+        require('./lib/parse-style.browser.js')('p {color: red}');
+        console.log(JSON.stringify(loaded));
+      `;
+      const loaded = JSON.parse(execFileSync(process.execPath, [ '-e', script ], {
+        cwd: path.join(__dirname, '..'),
+        encoding: 'utf8'
+      }));
+      assert(loaded.includes('postcss/lib/parser'));
+      assert.deepStrictEqual(
+        loaded.filter(name => isBuiltin(name) || [ 'source-map-js', 'nanoid/non-secure' ].includes(name)),
+        []
+      );
+    });
+
+    it('should be selected by bundlers through the "browser" field', function() {
+      const { browser } = require('../package.json');
+      assert.strictEqual(browser['./lib/parse-style.js'], './lib/parse-style.browser.js');
     });
   });
 });
