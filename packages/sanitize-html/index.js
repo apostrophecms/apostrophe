@@ -897,18 +897,11 @@ function sanitizeHtml(html, options, _fallback) {
           frame.updateParentNodeText();
           return;
         }
-        tempResult = result;
-        result = '';
       }
 
       if (options.exclusiveFilter) {
         const filterResult = options.exclusiveFilter(frame);
         if (filterResult === 'excludeTag') {
-          if (skip) {
-            // no longer escaping the tag since it's not added at all
-            result = tempResult;
-            tempResult = '';
-          }
           // remove the opening tag from the result
           result = result.substring(0, frame.tagPosition) +
             result.substring(frame.tagPosition + frame.openingTagLength);
@@ -928,18 +921,10 @@ function sanitizeHtml(html, options, _fallback) {
         // Escaped tag, closing tag is implied
         (isImplied && !tagAllowed(name) && [ 'escape', 'recursiveEscape' ].indexOf(options.disallowedTagsMode) >= 0)
       ) {
-        if (skip) {
-          result = tempResult;
-          tempResult = '';
-        }
         return;
       }
 
-      result += '</' + name + '>';
-      if (skip) {
-        result = tempResult + escapeHtml(result);
-        tempResult = '';
-      }
+      result += skip ? escapeHtml('</' + name + '>') : '</' + name + '>';
       addedText = false;
     }
   };
