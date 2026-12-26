@@ -105,7 +105,7 @@ export default {
 :deep(.apos-context-menu) {
   position: absolute;
   top: 10px;
-  right: 0;
+  inset-inline-end: 0;
 
   svg {
     width: 20px;
@@ -207,14 +207,16 @@ export default {
     padding: 25px 10px;
     border-bottom: 1px solid var(--a-base-7);
     color: var(--a-text-primary);
-    text-align: left;
+    text-align: start;
     transition: all 200ms ease;
     background-color: var(--a-base-9);
     cursor: pointer;
   }
 
   @include media-up(lap) {
-    padding: 25px 10px 25px 20px;
+    padding-block: 25px;
+    padding-inline: 10px;
+    padding-inline-start: 20px;
   }
 
   &::before {
@@ -222,7 +224,7 @@ export default {
     position: absolute;
     top: 0;
     bottom: 0;
-    left: 0;
+    inset-inline-start: 0;
     width: 0;
     background-color: var(--a-primary);
     transition: width 250ms cubic-bezier(0, 1.61, 1, 1.23);
@@ -231,7 +233,7 @@ export default {
   &[aria-selected='true'],
   &[aria-selected='true']:hover,
   &[aria-selected='true']:focus {
-    padding-left: 15px;
+    padding-inline-start: 15px;
     background-color: var(--a-background-primary);
 
     &::before {
@@ -272,8 +274,7 @@ export default {
 }
 
 .apos-modal-tabs__ai-mark {
-  margin-right: 8px;
-  margin-left: auto;
+  margin-inline: auto 8px;
 }
 
 .apos-modal-tabs__ai-mark-enter-active {

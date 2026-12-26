@@ -53,10 +53,11 @@ export default {
   }
 
   .apos-input-object:not(.apos-input-object--flat) {
-    border-left: 1px solid var(--a-base-9);
+    border-inline-start: 1px solid var(--a-base-9);
 
     .apos-input-wrapper {
-      margin: 20px 0 0 19px;
+      margin: 20px 0 0;
+      margin-inline-start: 19px;
     }
   }
 

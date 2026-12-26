@@ -125,6 +125,11 @@ export const useModalStore = defineStore('modal', () => {
       return 'apos-rtl';
     }
 
+    // An RTL admin UI would otherwise flip LTR content, so keep it LTR
+    if (isAdminUiRtl()) {
+      return 'apos-ltr';
+    }
+
     return null;
   }
 
@@ -144,20 +149,37 @@ export const useModalStore = defineStore('modal', () => {
     return null;
   }
 
-  // Only force RTL, the input fields are already LTR by default
-  // (because the admin UI is always LTR)
-  function getAdminFieldDirectionClass(overrideDirection) {
-    const direction = getActiveDirection() || 'ltr';
+  // The direction of the admin UI itself, which follows the admin UI locale
+  // (`adminLocale`) and can differ from the content locale. Set by the i18n
+  // module, see `getAdminDirection` there
+  function isAdminUiRtl() {
+    return apos.i18n.adminDirection === 'rtl';
+  }
 
-    if (overrideDirection) {
-      return overrideDirection === 'rtl' ? 'apos-rtl' : null;
+  // Admin UI chrome (top admin bar, context bar, modals and their rails,
+  // tabs, buttons and breadcrumbs, menus and notifications) mirrors when the
+  // admin UI locale is RTL, whatever the content locale is. Otherwise it
+  // follows the content locale, see `getAdminDirectionClass` above.
+  function getAdminChromeDirectionClass() {
+    if (isAdminUiRtl()) {
+      return 'apos-rtl';
     }
+
+    return getAdminDirectionClass();
+  }
+
+  // Content inputs (text, select, rich text and so on) keep following the
+  // direction of the content locale, as they always have. When the admin UI
+  // is RTL, an input without RTL content is forced LTR, so that what is typed
+  // in it is not flipped by the chrome around it.
+  function getAdminFieldDirectionClass(overrideDirection) {
+    const direction = overrideDirection || getActiveDirection() || 'ltr';
 
     if (direction === 'rtl') {
       return 'apos-rtl';
     }
 
-    return null;
+    return isAdminUiRtl() ? 'apos-ltr' : null;
   }
 
   function get(id) {
@@ -381,6 +403,7 @@ export const useModalStore = defineStore('modal', () => {
     getActiveLocale,
     getActiveDirection,
     getAdminDirectionClass,
+    getAdminChromeDirectionClass,
     getAdminContentDirectionClass,
     getAdminFieldDirectionClass,
     add,
