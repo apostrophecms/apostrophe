@@ -1,0 +1,9 @@
+{
+  "activateGoogleSubmit": "إرسال إلى جداول بيانات Google",
+  "googleSheetId": "معرّف جدول بيانات Google",
+  "googleSheetIdHtmlHelp": "<a href=\"https://developers.google.com/sheets/api/guides/concepts#spreadsheet_id\">يوجد المعرّف في رابط جدول البيانات</a>: https://docs.google.com/spreadsheets/d/<strong>spreadsheetId</strong>/edit#gid=0",
+  "googleSheetName": "اسم الورقة في جدول بيانات Google",
+  "googleSheetNameHelp": "اسم علامة التبويب في جدول بيانات Google التي تريد إلحاق الإرسال بها. إن لم يُحدَّد، فستُستخدم الورقة الأولى في الجدول.",
+  "googleSheetRetrievalError": "تعذّر استرجاع معلومات جدول بيانات Google. يرجى التحقق من معرّف الجدول وإعدادات مشاركته.",
+  "googleSheetSubmissionError": "تعذّر الإرسال إلى جداول بيانات Google."
+}
