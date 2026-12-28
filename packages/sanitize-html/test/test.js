@@ -3714,4 +3714,22 @@ describe('sanitizeHtml', function() {
       });
     });
   });
+
+  it('should drop comments, at-rules and nested rules from style attributes', function() {
+    const options = {
+      allowedAttributes: { p: [ 'style' ] }
+    };
+    assert.strictEqual(
+      sanitizeHtml('<p style="color: red; /* note */">a</p>', options),
+      '<p style="color:red">a</p>'
+    );
+    assert.strictEqual(
+      sanitizeHtml('<p style="a { b: c }; color: red; @media print {}">a</p>', options),
+      '<p style="color:red">a</p>'
+    );
+    assert.strictEqual(
+      sanitizeHtml('<p style="/* note */">a</p>', options),
+      '<p>a</p>'
+    );
+  });
 });

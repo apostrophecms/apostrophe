@@ -1257,6 +1257,9 @@ function sanitizeHtml(html, options, _fallback) {
    */
   function stringifyStyleAttributes(filteredAST) {
     return filteredAST.nodes[0].nodes
+      // A style attribute can only hold declarations, so drop comments,
+      // at-rules and nested rules
+      .filter(node => node.type === 'decl')
       .reduce(function(extractedAttributes, attrObject) {
         extractedAttributes.push(
           `${attrObject.prop}:${attrObject.value}${attrObject.important ? ' !important' : ''}`
