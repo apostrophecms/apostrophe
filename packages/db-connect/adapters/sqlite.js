@@ -434,7 +434,8 @@ function buildOperatorClause(field, operators, params, isIdField = false) {
                 return `${jsonExtract} = ?`;
               } else if (typeof serialized === 'object' && serialized !== null) {
                 params.push(JSON.stringify(serialized));
-                return `json(${jsonExtract}) = json(?)`;
+                // json() throws on a plain string, so only compare objects and arrays
+                return `(CASE WHEN json_type(data, ${jsonExtractPath}) IN ('object', 'array') THEN json(${jsonExtract}) = json(?) ELSE 0 END)`;
               } else {
                 params.push(serialized);
                 return `${jsonExtract} = ?`;
@@ -448,7 +449,7 @@ function buildOperatorClause(field, operators, params, isIdField = false) {
                 return `EXISTS(SELECT 1 FROM json_each(${jsonExtract}) WHERE value = ?)`;
               } else if (typeof serialized === 'object' && serialized !== null) {
                 params.push(JSON.stringify(serialized));
-                return `EXISTS(SELECT 1 FROM json_each(${jsonExtract}) WHERE json(value) = json(?))`;
+                return `EXISTS(SELECT 1 FROM json_each(${jsonExtract}) WHERE CASE WHEN type IN ('object', 'array') THEN json(value) = json(?) ELSE 0 END)`;
               } else {
                 params.push(serialized);
                 return `EXISTS(SELECT 1 FROM json_each(${jsonExtract}) WHERE value = ?)`;
@@ -480,31 +481,11 @@ function buildOperatorClause(field, operators, params, isIdField = false) {
           });
           conditions.push(`(_id IS NULL OR _id NOT IN (${placeholders.join(', ')}))`);
         } else {
-          const hasNull = opValue.includes(null);
-          const nonNullValues = opValue.filter(v => v !== null);
-          const parts = [];
-          if (nonNullValues.length > 0) {
-            const valueParts = nonNullValues.map(v => {
-              const serialized = serializeValue(v);
-              if (typeof serialized === 'boolean') {
-                params.push(serialized ? 1 : 0);
-                return `${jsonExtract} != ?`;
-              } else if (typeof serialized === 'object' && serialized !== null) {
-                params.push(JSON.stringify(serialized));
-                return `json(${jsonExtract}) != json(?)`;
-              } else {
-                params.push(serialized);
-                return `${jsonExtract} != ?`;
-              }
-            });
-            parts.push(`(${jsonExtract} IS NULL OR (${valueParts.join(' AND ')}))`);
-          }
-          if (hasNull) {
-            parts.push(`(${jsonExtract} IS NOT NULL AND json_type(data, ${jsonExtractPath}) != 'null')`);
-          } else if (nonNullValues.length === 0) {
-            parts.push(`${jsonExtract} IS NULL`);
-          }
-          conditions.push(`(${parts.join(hasNull ? ' AND ' : ' OR ')})`);
+          // $nin is the opposite of $in, including matches on array
+          // elements. COALESCE so that a missing field (SQL NULL) is
+          // kept unless null is one of the values
+          const inClause = buildOperatorClause(field, { $in: opValue }, params);
+          conditions.push(`NOT COALESCE((${inClause}), 0)`);
         }
         break;
 
@@ -527,9 +508,20 @@ function buildOperatorClause(field, operators, params, isIdField = false) {
           throw new Error('$not requires an object');
         }
         const negatedClause = buildOperatorClause(
-          field, opValue, params, isIdField
+          field,
+          opValue instanceof RegExp
+            ? {
+              $regex: opValue,
+              $options: opValue.flags
+            }
+            : opValue,
+          params,
+          isIdField
         );
-        conditions.push(`NOT (${negatedClause})`);
+        // A missing or null field makes the clause SQL NULL, and
+        // NOT NULL is NULL. MongoDB matches such documents, so treat
+        // NULL as "did not match" before negating
+        conditions.push(`NOT COALESCE((${negatedClause}), 0)`);
         break;
       }
 
