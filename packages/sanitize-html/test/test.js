@@ -3714,4 +3714,24 @@ describe('sanitizeHtml', function() {
       });
     });
   });
+
+  it('should replace the text returned by a "*" transform', function() {
+    const options = {
+      transformTags: {
+        '*': (tagName, attribs) => ({
+          tagName,
+          attribs,
+          text: 'Some <text>'
+        })
+      }
+    };
+    assert.strictEqual(
+      sanitizeHtml('<p>old</p>', options),
+      '<p>Some &lt;text&gt;</p>'
+    );
+    assert.strictEqual(
+      sanitizeHtml('<p></p>', options),
+      '<p>Some &lt;text&gt;</p>'
+    );
+  });
 });
