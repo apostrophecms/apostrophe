@@ -5,6 +5,7 @@ import { klona } from 'klona';
 import sluggo from 'sluggo';
 import { deburr } from 'apostrophe/lib/beneath.js';
 import { debounceAsync } from 'Modules/@apostrophecms/ui/utils';
+import { getSlugCaret } from 'Modules/@apostrophecms/schema/lib/slugCaret.js';
 import AposInputMixin from 'Modules/@apostrophecms/schema/mixins/AposInputMixin.js';
 import AposFieldDirectionMixin from 'Modules/@apostrophecms/schema/mixins/AposFieldDirection.js';
 
@@ -150,9 +151,28 @@ export default {
         : slug.split('/').slice(0, -1).join('/');
     },
     async watchNext() {
-      this.next = this.slugify(this.next);
+      const slug = this.slugify(this.next);
+      if (slug !== this.next) {
+        this.keepCaret(this.next, slug);
+      }
+      this.next = slug;
       this.validateAndEmit();
       await this.debouncedCheckConflict();
+    },
+    // The browser moves the caret to the end when the text of the input is
+    // replaced, so put it back when correcting what the user is typing
+    keepCaret(raw, slug) {
+      const input = this.$refs.input;
+      if (!input || document.activeElement !== input || input.value !== raw) {
+        return;
+      }
+      const caret = getSlugCaret({
+        raw,
+        caret: input.selectionStart,
+        slug,
+        slugify: this.slugify
+      });
+      this.$nextTick(() => input.setSelectionRange(caret, caret));
     },
     validate(value) {
       if (this.conflict) {
