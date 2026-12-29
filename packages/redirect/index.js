@@ -387,7 +387,7 @@ module.exports = {
               return redirect(status, target._newPage[0]._url + qs);
             } else if (target.urlType === 'external' && target.externalUrl.length) {
               const externalUrl = isWildcardMatch && target.externalUrl.includes('*')
-                ? target.externalUrl.replace('*', foundTarget.wildcardMatch)
+                ? target.externalUrl.replace('*', () => encodeDelimiters(foundTarget.wildcardMatch))
                 : target.externalUrl;
 
               return redirect(status, externalUrl + qs);
@@ -397,6 +397,12 @@ module.exports = {
           } catch (e) {
             self.apos.util.error(e);
             return res.status(500).send('error');
+          }
+
+          // The wildcard match was decoded, so a literal `%`, `?` or `#` must be
+          // escaped again or it would change the meaning of the destination URL
+          function encodeDelimiters(path) {
+            return path.replace(/[%?#]/g, encodeURIComponent);
           }
 
           async function redirect(status, url, redirectMethod = 'rawRedirect') {
