@@ -1,6 +1,6 @@
 # `@apostrophecms/scale`
 
-<a href="https://apostrophecms.com/"><img src="https://raw.githubusercontent.com/apostrophecms/apostrophe/main/packages/scale/logos/logo-box-madefor.png" align="right" /></a>
+<a href="https://apostrophecms.com/"><img src="https://raw.githubusercontent.com/apostrophecms/apostrophe/main/logo.svg" alt="ApostropheCMS logo" width="80" height="80" align="right" /></a>
 
 ## Purpose
 
