@@ -308,6 +308,35 @@ describe('@apostrophecms/redirect', function () {
     assert.equal(redirected, '<title>cl600</title>\n');
   });
 
+  it('should keep special characters of the wildcard match in the external url', async function() {
+    const req = apos.task.getReq();
+    await redirectModule.insert(req, {
+      ...redirectModule.newInstance(),
+      title: 'wildcard redirect',
+      urlType: 'external',
+      redirectSlug: '/old/*',
+      externalUrl: 'https://example.com/new/*'
+    });
+
+    const paths = [
+      'what-is-apostrophe%3F',
+      'c%23/intro',
+      '50%25-off',
+      'escaped%2523',
+      'caf%C3%A9%20menu',
+      'a$$b',
+      'a$&b'
+    ];
+    for (const path of paths) {
+      const response = await fetch(
+        `http://localhost:${server.address().port}/old/${path}`,
+        { redirect: 'manual' }
+      );
+      assert.equal(response.status, 302);
+      assert.equal(response.headers.get('location'), `https://example.com/new/${path}`);
+    }
+  });
+
   it('should prioritize exact matches over wildcard matches', async function() {
     const req = apos.task.getReq();
     const instance = redirectModule.newInstance();
