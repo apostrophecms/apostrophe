@@ -156,6 +156,7 @@ import AposEditorMixin from 'Modules/@apostrophecms/modal/mixins/AposEditorMixin
 import AposOutsideMixin from 'Modules/@apostrophecms/modal/mixins/AposOutsideMixin';
 import AposAdvisoryLockMixin from 'Modules/@apostrophecms/ui/mixins/AposAdvisoryLockMixin';
 import AposModifiedMixin from 'Modules/@apostrophecms/ui/mixins/AposModifiedMixin';
+import { uploadAttachment } from 'Modules/@apostrophecms/attachment/lib/upload.js';
 import { detectDocChange } from 'Modules/@apostrophecms/schema/lib/detectChange';
 import { klona } from 'klona';
 import dayjs from 'dayjs';
@@ -550,11 +551,7 @@ export default {
             name: file.name
           }
         });
-        const formData = new window.FormData();
-        formData.append('file', file);
-        const attachment = await apos.http.post('/api/v1/@apostrophecms/attachment/upload', {
-          body: formData
-        });
+        const attachment = await uploadAttachment(file);
         await apos.notify('apostrophe:uploaded', {
           type: 'success',
           dismiss: true,

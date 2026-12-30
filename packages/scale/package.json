@@ -1,0 +1,39 @@
+{
+  "name": "@apostrophecms/scale",
+  "version": "1.0.0",
+  "description": "Scale an image file in the browser before uploading it to your server",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "eslint": "eslint .",
+    "lint": "npm run eslint",
+    "mocha": "mocha",
+    "test": "npm run lint && npm run mocha"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/apostrophecms/apostrophe.git",
+    "directory": "packages/scale"
+  },
+  "homepage": "https://github.com/apostrophecms/apostrophe/tree/main/packages/scale#readme",
+  "keywords": [
+    "scale",
+    "image",
+    "resize",
+    "browser",
+    "upload"
+  ],
+  "author": "Apostrophe Technologies, Inc.",
+  "license": "MIT",
+  "devDependencies": {
+    "eslint": "^9.39.5",
+    "eslint-config-apostrophe": "workspace:^",
+    "mocha": "^12.0.3"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "apostropheTestConfig": {
+    "requiresMongo": false
+  }
+}
