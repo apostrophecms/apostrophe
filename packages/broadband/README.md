@@ -2,7 +2,7 @@
 =========
 [![CircleCI](https://circleci.com/gh/apostrophecms/broadband/tree/master.svg?style=svg)](https://circleci.com/gh/apostrophecms/broadband/tree/master)
 
-<a href="https://apostrophecms.org/"><img src="https://raw.githubusercontent.com/boutell/broadband/master/logos/logo-box-madefor.png" align="right" /></a>
+<a href="https://apostrophecms.com/"><img src="https://raw.githubusercontent.com/apostrophecms/apostrophe/main/logo.svg" alt="ApostropheCMS logo" width="80" height="80" align="right" /></a>
 
 Given a MongoDB query cursor, process the results in parallel, up to the specified limit.
 
@@ -46,8 +46,6 @@ You can pass any object with a `nextObject` method as the "cursor." That method 
 ## Support
 
 Feel free to open issues on [github](http://github.com/apostrophecms/broadband).
-
-<a href="https://punkave.com/"><img src="https://raw.githubusercontent.com/boutell/broadband/master/logos/logo-box-builtby.png" /></a>
 
 ## Changelog
 

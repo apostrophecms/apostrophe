@@ -1,6 +1,6 @@
 # express-cache-on-demand
 
-<a href="http://apostrophenow.org/"><img src="https://raw.githubusercontent.com/punkave/express-cache-on-demand/master/logos/logo-box-madefor.png" align="right" /></a>
+<a href="https://apostrophecms.com/"><img src="https://raw.githubusercontent.com/apostrophecms/apostrophe/main/logo.svg" alt="ApostropheCMS logo" width="80" height="80" align="right" /></a>
 
 Express middleware providing "on demand" caching that kicks in only when requests arrive simultaneously.
 
@@ -106,8 +106,6 @@ This module is an Express middleware wrapper for our [cache-on-demand](https://g
 ## Support
 
 Feel free to open issues on [github](http://github.com/punkave/express-cache-on-demand).
-
-<a href="http://punkave.com/"><img src="https://raw.githubusercontent.com/punkave/express-cache-on-demand/master/logos/logo-box-builtby.png" /></a>
 
 ## Changelog
 
