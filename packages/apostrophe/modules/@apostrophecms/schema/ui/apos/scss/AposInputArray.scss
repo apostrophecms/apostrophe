@@ -389,6 +389,13 @@
     margin: 0 $spacing-double;
     transition: background-color 300ms ease;
 
+    &.apos-input-array-inline-table-row {
+      display: table-row;
+      flex-direction: unset;
+      gap: 0;
+      margin: 0;
+    }
+
     .apos-field,
     .apos-field.apos-field--small,
     .apos-field.apos-field--micro,
