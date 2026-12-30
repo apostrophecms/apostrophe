@@ -348,6 +348,10 @@ export default {
     saveLabel() {
       if (this.restoreOnly) {
         return 'apostrophe:restore';
+      }
+      const scheduledPublish = this.docFields.data.scheduledPublish;
+      if (scheduledPublish && new Date(scheduledPublish).getTime() > Date.now()) {
+        return 'apostrophe:schedule';
       } else if (this.manuallyPublished) {
         if (this.canPublish) {
           if (this.copyOfId) {
@@ -416,6 +420,9 @@ export default {
     },
     original(newVal) {
       this.originalDoc.ref = newVal;
+      this.saveMenu = this.computeSaveMenu();
+    },
+    'docFields.data.scheduledPublish'() {
       this.saveMenu = this.computeSaveMenu();
     }
   },
@@ -696,6 +703,19 @@ export default {
     async onSave({
       navigate = false, keepOpen = false, andPublish = null
     } = {}) {
+      const scheduledPublish = this.docFields.data.scheduledPublish;
+      const isScheduled = scheduledPublish &&
+        new Date(scheduledPublish).getTime() > Date.now();
+
+      if (isScheduled) {
+        return this.save({
+          andPublish: false,
+          draft: true,
+          navigate,
+          keepOpen
+        });
+      }
+
       if (this.canPublish || !this.manuallyPublished) {
         return this.save({
           andPublish: andPublish ?? this.manuallyPublished,
