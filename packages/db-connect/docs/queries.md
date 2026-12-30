@@ -84,6 +84,8 @@ Matches documents where the field's value is *not* any of the values in the give
 
 An empty array matches everything. If the array contains `null`, documents with missing fields are *excluded*. If the array does not contain `null`, documents with missing fields *are* included.
 
+**Array fields:** If the document field is an array, the document is excluded if *any element* of the field is in the `$nin` array.
+
 ## Logical Operators
 
 ### $and
@@ -122,6 +124,12 @@ Negates a single operator expression. Applied to a specific field.
 
 ```js
 { price: { $not: { $gt: 100 } } }
+```
+
+As in MongoDB, documents where the field is missing or `null` match `$not` whenever the inner condition does not match them, so the example above also returns documents with no `price`. The value may also be a regular expression:
+
+```js
+{ slug: { $not: /^draft-/ } }
 ```
 
 ## Element Operators

@@ -788,11 +788,17 @@ function buildOperatorClause(field, operators, params, isIdField = false) {
           const parts = [];
           if (nonNullValues.length > 0) {
             params.push(nonNullValues.map(v => JSON.stringify(serializeValue(v))));
-            parts.push(`NOT ${jsonPath} @> ANY($${params.length}::jsonb[])`);
+            const scalarParam = params.length;
+            // An array only "contains" a bare primitive, so also test
+            // each value wrapped in an array, for objects such as
+            // { $date } stored inside an array
+            params.push(nonNullValues.map(v => JSON.stringify([ serializeValue(v) ])));
+            parts.push(`NOT (${jsonPath} @> ANY($${scalarParam}::jsonb[]) OR ${jsonPath} @> ANY($${params.length}::jsonb[]))`);
           }
           if (hasNull) {
-            // $nin with null means exclude docs where field is null/missing
-            parts.push(`${jsonPath} IS NOT NULL`);
+            // $nin with null means exclude docs where field is null/missing,
+            // including a stored JSON null, which is not SQL NULL
+            parts.push(`(${jsonPath} IS NOT NULL AND jsonb_typeof(${jsonPath}) <> 'null')`);
           } else {
             // When null is NOT in $nin, still allow null/missing fields through
             parts.push(`${jsonPath} IS NULL`);
@@ -814,9 +820,20 @@ function buildOperatorClause(field, operators, params, isIdField = false) {
           throw new Error('$not requires an object');
         }
         const negatedClause = buildOperatorClause(
-          field, opValue, params, isIdField
+          field,
+          opValue instanceof RegExp
+            ? {
+              $regex: opValue,
+              $options: opValue.flags
+            }
+            : opValue,
+          params,
+          isIdField
         );
-        conditions.push(`NOT (${negatedClause})`);
+        // A missing or null field makes the clause SQL NULL, and
+        // NOT NULL is NULL. MongoDB matches such documents, so treat
+        // NULL as "did not match" before negating
+        conditions.push(`NOT COALESCE((${negatedClause}), FALSE)`);
         break;
       }
 

@@ -1163,6 +1163,123 @@ describe(`Database Adapter (${ADAPTER})`, function() {
     });
   });
 
+  // Expected results are what MongoDB returns: a negated condition
+  // matches documents where the field is missing or null, and $nin
+  // is the exact opposite of $in, including array elements
+  describe('Negated queries', function() {
+    const dateA = new Date('2024-01-01T00:00:00.000Z');
+    const dateB = new Date('2024-06-01T00:00:00.000Z');
+
+    beforeEach(async function() {
+      await db.collection('test').insertMany([
+        {
+          _id: 'n1',
+          name: 'xavier',
+          price: 5,
+          tags: [ 'news', 'a' ],
+          items: [ 1, 2 ],
+          when: [ dateA ],
+          flags: [ true ],
+          note: null
+        },
+        {
+          _id: 'n2',
+          name: 'yolanda',
+          price: 500,
+          tags: [ 'b' ],
+          items: [ 1 ],
+          when: dateB,
+          flags: [ false ],
+          note: 'x'
+        },
+        {
+          _id: 'n3',
+          name: 'zed',
+          price: null,
+          tags: 'news'
+        },
+        { _id: 'xn4' }
+      ]);
+    });
+
+    async function ids(criteria) {
+      const docs = await db.collection('test').find(criteria).toArray();
+      return docs.map(d => d._id).sort();
+    }
+
+    it('$not with $gt includes missing and null fields', async function() {
+      expect(await ids({ price: { $not: { $gt: 100 } } }))
+        .to.deep.equal([ 'n1', 'n3', 'xn4' ]);
+    });
+
+    it('$not with $lt includes missing and null fields', async function() {
+      expect(await ids({ price: { $not: { $lt: 100 } } }))
+        .to.deep.equal([ 'n2', 'n3', 'xn4' ]);
+    });
+
+    it('$not with $eq includes missing and null fields', async function() {
+      expect(await ids({ price: { $not: { $eq: 5 } } }))
+        .to.deep.equal([ 'n2', 'n3', 'xn4' ]);
+    });
+
+    it('$not with $in includes missing and null fields', async function() {
+      expect(await ids({ price: { $not: { $in: [ 5 ] } } }))
+        .to.deep.equal([ 'n2', 'n3', 'xn4' ]);
+    });
+
+    it('$not with $size includes missing fields', async function() {
+      expect(await ids({ items: { $not: { $size: 1 } } }))
+        .to.deep.equal([ 'n1', 'n3', 'xn4' ]);
+    });
+
+    it('$not with $size accepts fields that hold strings', async function() {
+      expect(await ids({ tags: { $not: { $size: 0 } } }))
+        .to.deep.equal([ 'n1', 'n2', 'n3', 'xn4' ]);
+    });
+
+    it('$not with a RegExp', async function() {
+      expect(await ids({ name: { $not: /^x/ } }))
+        .to.deep.equal([ 'n2', 'n3', 'xn4' ]);
+    });
+
+    it('$not with a case-insensitive RegExp', async function() {
+      expect(await ids({ name: { $not: /^Y/i } }))
+        .to.deep.equal([ 'n1', 'n3', 'xn4' ]);
+    });
+
+    it('$not with a RegExp on _id', async function() {
+      expect(await ids({ _id: { $not: /^x/ } }))
+        .to.deep.equal([ 'n1', 'n2', 'n3' ]);
+    });
+
+    it('$nin excludes arrays containing a value, keeps missing fields', async function() {
+      expect(await ids({ tags: { $nin: [ 'news' ] } }))
+        .to.deep.equal([ 'n2', 'xn4' ]);
+    });
+
+    it('$nin excludes arrays containing a date', async function() {
+      expect(await ids({ when: { $nin: [ dateA ] } }))
+        .to.deep.equal([ 'n2', 'n3', 'xn4' ]);
+    });
+
+    it('$nin with a date accepts fields that hold strings', async function() {
+      expect(await ids({ tags: { $nin: [ dateA ] } }))
+        .to.deep.equal([ 'n1', 'n2', 'n3', 'xn4' ]);
+    });
+
+    it('$nin excludes arrays containing a boolean', async function() {
+      expect(await ids({ flags: { $nin: [ true ] } }))
+        .to.deep.equal([ 'n2', 'n3', 'xn4' ]);
+    });
+
+    it('$nin with null excludes stored nulls and missing fields', async function() {
+      expect(await ids({ note: { $nin: [ null ] } }))
+        .to.deep.equal([ 'n2' ]);
+      expect(await ids({ tags: { $nin: [ 'news', null ] } }))
+        .to.deep.equal([ 'n2' ]);
+    });
+  });
+
   // ============================================
   // SECTION 3: Update Operators
   // ============================================
