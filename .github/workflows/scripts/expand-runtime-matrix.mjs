@@ -8,10 +8,11 @@
 //   - mongodbOnly packages are grouped into "ecosystem-mongodb".
 //   - Non-database packages are grouped into "standalone".
 //
-// For groups that need a database, three adapter variants are emitted:
-//   1. mongodb  – all Node versions × all MongoDB versions
-//   2. postgres – latest LTS Node only, no MongoDB
-//   3. sqlite   – latest LTS Node only, no MongoDB
+// For groups that need a database, four adapter variants are emitted:
+//   1. mongodb       – all Node versions × all MongoDB versions
+//   2. postgres      – latest LTS Node only, no MongoDB
+//   3. multipostgres – latest LTS Node only, no MongoDB
+//   4. sqlite        – latest LTS Node only, no MongoDB
 //
 // The latest LTS Node version is the highest even-numbered entry in
 // NODE_VERSIONS_JSON.
@@ -107,18 +108,21 @@ function emitGroup(group, pkgs) {
       });
     }
   }
-  // postgres and sqlite: latest LTS only, skip for mongodb-only groups
+  // postgres, multipostgres and sqlite: latest LTS only, skip for
+  // mongodb-only groups
   if (!mongodbOnly) {
-    include.push({
-      group,
-      packages: packageNames,
-      nodeVersion: latestLts,
-      mongodbVersion: '',
-      adapter: 'postgres',
-      needsMongo: false,
-      needsPostgres: true,
-      needsRedis
-    });
+    for (const adapter of [ 'postgres', 'multipostgres' ]) {
+      include.push({
+        group,
+        packages: packageNames,
+        nodeVersion: latestLts,
+        mongodbVersion: '',
+        adapter,
+        needsMongo: false,
+        needsPostgres: true,
+        needsRedis
+      });
+    }
     include.push({
       group,
       packages: packageNames,

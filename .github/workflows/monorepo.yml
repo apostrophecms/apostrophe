@@ -350,7 +350,7 @@ jobs:
           # but only when the deploy key is available (not on fork PRs).
           TEST_WITH_PRO: ${{ env.HAS_PRO_KEY == 'true' && '1' || '' }}
           APOS_AUTOMATIC_TRANSLATION_REF: ${{ inputs.automatic-translation-ref || env.APOS_AUTOMATIC_TRANSLATION_REF }}
-          # Adapter selection: mongodb (default), postgres, or sqlite.
+          # Adapter selection: mongodb (default), postgres, multipostgres, or sqlite.
           # ADAPTER is used by db-connect tests, APOS_TEST_DB_PROTOCOL by apostrophe tests.
           ADAPTER: ${{ matrix.adapter }}
           APOS_TEST_DB_PROTOCOL: ${{ matrix.adapter }}
