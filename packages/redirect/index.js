@@ -387,7 +387,7 @@ module.exports = {
               return redirect(status, target._newPage[0]._url + qs);
             } else if (target.urlType === 'external' && target.externalUrl.length) {
               const externalUrl = isWildcardMatch && target.externalUrl.includes('*')
-                ? target.externalUrl.replace('*', () => encodeDelimiters(foundTarget.wildcardMatch))
+                ? substituteWildcard(target.externalUrl, foundTarget.wildcardMatch)
                 : target.externalUrl;
 
               return redirect(status, externalUrl + qs);
@@ -397,6 +397,15 @@ module.exports = {
           } catch (e) {
             self.apos.util.error(e);
             return res.status(500).send('error');
+          }
+
+          function substituteWildcard(externalUrl, wildcardMatch) {
+            const url = externalUrl.replace('*', () => encodeDelimiters(wildcardMatch));
+            // Browsers treat a URL starting with `//` or `/\` as the address of
+            // another site, so a destination on this site must start with one slash
+            return externalUrl.match(/^\/(?![/\\])/)
+              ? url.replace(/^[/\\]+/, '/')
+              : url;
           }
 
           // The wildcard match was decoded, so a literal `%`, `?` or `#` must be

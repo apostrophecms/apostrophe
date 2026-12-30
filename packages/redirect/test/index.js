@@ -337,6 +337,52 @@ describe('@apostrophecms/redirect', function () {
     }
   });
 
+  it('should stay on the site when a wildcard redirects to the site root', async function() {
+    const req = apos.task.getReq();
+    await redirectModule.insert(req, {
+      ...redirectModule.newInstance(),
+      title: 'wildcard redirect',
+      urlType: 'external',
+      redirectSlug: '/old/*',
+      externalUrl: '/*'
+    });
+
+    const expected = {
+      'example.com': '/example.com',
+      '/example.com': '/example.com',
+      '//example.com/a//b': '/example.com/a//b',
+      '%2Fexample.com': '/example.com',
+      '%5Cexample.com': '/example.com',
+      '/%5C%2Fexample.com': '/example.com'
+    };
+    for (const [ path, location ] of Object.entries(expected)) {
+      const response = await fetch(
+        `http://localhost:${server.address().port}/old/${path}`,
+        { redirect: 'manual' }
+      );
+      assert.equal(response.status, 302);
+      assert.equal(response.headers.get('location'), location);
+    }
+  });
+
+  it('should not alter a protocol-relative wildcard destination', async function() {
+    const req = apos.task.getReq();
+    await redirectModule.insert(req, {
+      ...redirectModule.newInstance(),
+      title: 'wildcard redirect',
+      urlType: 'external',
+      redirectSlug: '/old/*',
+      externalUrl: '//example.com/*'
+    });
+
+    const response = await fetch(
+      `http://localhost:${server.address().port}/old/page`,
+      { redirect: 'manual' }
+    );
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get('location'), '//example.com/page');
+  });
+
   it('should prioritize exact matches over wildcard matches', async function() {
     const req = apos.task.getReq();
     const instance = redirectModule.newInstance();
