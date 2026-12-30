@@ -482,10 +482,10 @@ function buildOperatorClause(field, operators, params, isIdField = false) {
           conditions.push(`(_id IS NULL OR _id NOT IN (${placeholders.join(', ')}))`);
         } else {
           // $nin is the opposite of $in, including matches on array
-          // elements. COALESCE so that a missing field (SQL NULL) is
-          // kept unless null is one of the values
+          // elements. CASE treats a missing field (SQL NULL) as not
+          // matched, so it is kept unless null is one of the values
           const inClause = buildOperatorClause(field, { $in: opValue }, params);
-          conditions.push(`NOT COALESCE((${inClause}), 0)`);
+          conditions.push(`(CASE WHEN (${inClause}) THEN 0 ELSE 1 END)`);
         }
         break;
 
@@ -520,8 +520,10 @@ function buildOperatorClause(field, operators, params, isIdField = false) {
         );
         // A missing or null field makes the clause SQL NULL, and
         // NOT NULL is NULL. MongoDB matches such documents, so treat
-        // NULL as "did not match" before negating
-        conditions.push(`NOT COALESCE((${negatedClause}), 0)`);
+        // NULL as "did not match". CASE rather than COALESCE, because
+        // SQLite evaluates both sides of an AND inside COALESCE, and
+        // json_array_length throws on a plain string
+        conditions.push(`(CASE WHEN (${negatedClause}) THEN 0 ELSE 1 END)`);
         break;
       }
 

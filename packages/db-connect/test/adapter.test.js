@@ -1232,6 +1232,11 @@ describe(`Database Adapter (${ADAPTER})`, function() {
         .to.deep.equal([ 'n1', 'n3', 'xn4' ]);
     });
 
+    it('$not with $size accepts fields that hold strings', async function() {
+      expect(await ids({ tags: { $not: { $size: 0 } } }))
+        .to.deep.equal([ 'n1', 'n2', 'n3', 'xn4' ]);
+    });
+
     it('$not with a RegExp', async function() {
       expect(await ids({ name: { $not: /^x/ } }))
         .to.deep.equal([ 'n2', 'n3', 'xn4' ]);
