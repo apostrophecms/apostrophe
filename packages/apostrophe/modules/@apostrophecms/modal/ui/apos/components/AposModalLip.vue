@@ -145,7 +145,7 @@ export default {
 <style lang="scss" scoped>
   .apos-modal-lip {
     position: fixed;
-    right: 0;
+    inset-inline-end: 0;
     bottom: 0;
     box-sizing: border-box;
     width: $modal-rail-right-w;

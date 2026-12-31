@@ -100,7 +100,7 @@ const process = computed(() => {
 
 const classList = computed(() => {
   const classes = [ 'apos-notification' ];
-  const directionClass = modalStore.getAdminDirectionClass();
+  const directionClass = modalStore.getAdminChromeDirectionClass();
 
   if (Array.isArray(props.notification.classes) && props.notification.classes.length) {
     classes.push(...props.notification.classes);
@@ -188,7 +188,8 @@ function localize(s) {
     display: inline-flex;
     overflow: hidden;
     align-items: center;
-    padding: 8px 35px 8px 8px;
+    padding-block: 8px;
+    padding-inline: 8px 35px;
     color: var(--a-text-inverted);
     background: var(--a-background-inverted);
     pointer-events: auto;
@@ -218,7 +219,7 @@ function localize(s) {
 .apos-notification__indicator {
   position: relative;
   display: inline-flex;
-  margin-right: 10px;
+  margin-inline-end: 10px;
   padding: 5px;
   color: var(--a-base-1);
   border-radius: 50%;
@@ -246,7 +247,7 @@ function localize(s) {
 
   & {
     position: absolute;
-    right: 2px;
+    inset-inline-end: 2px;
     display: flex;
     box-sizing: border-box;
     align-items: center;
@@ -292,7 +293,7 @@ function localize(s) {
 .apos-notification__progress-bar {
   width: 70px;
   height: 4px;
-  margin-left: 20px;
+  margin-inline-start: 20px;
   border-width: 0;
   background-color: var(--a-progress-bg);
 }
@@ -312,6 +313,6 @@ function localize(s) {
 }
 
 .apos-notification__progress-value {
-  margin-left: 20px;
+  margin-inline-start: 20px;
 }
 </style>

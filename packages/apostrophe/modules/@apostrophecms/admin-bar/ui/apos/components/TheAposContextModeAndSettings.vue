@@ -211,7 +211,7 @@ export default {
   justify-content: flex-end;
 
   &:deep(.apos-button) {
-    margin-left: 4px;
+    margin-inline-start: 4px;
   }
 }
 

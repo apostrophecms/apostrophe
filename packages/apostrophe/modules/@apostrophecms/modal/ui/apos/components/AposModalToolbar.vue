@@ -48,10 +48,10 @@ export default {
   }
 
   .apos-toolbar__group--left > :deep(*) {
-    margin-right: 7.5px;
+    margin-inline-end: 7.5px;
   }
 
   .apos-toolbar__group--right > :deep(*) {
-    margin-left: 20px;
+    margin-inline-start: 20px;
   }
 </style>

@@ -121,7 +121,7 @@ export default {
     .apos-input-relationship__button {
       position: absolute;
       top: 0;
-      right: 0;
+      inset-inline-end: 0;
       padding: ($input-padding - 5px) $input-padding;
 
       &:hover:not([disabled]),

@@ -121,4 +121,9 @@ export default {
     margin: 0 4px;
     color: var(--a-base-2);
   }
+
+  // The separators point forward, so they mirror in RTL
+  :global(.apos-rtl .apos-breadcrumb__chevron) {
+    transform: scaleX(-1);
+  }
 </style>

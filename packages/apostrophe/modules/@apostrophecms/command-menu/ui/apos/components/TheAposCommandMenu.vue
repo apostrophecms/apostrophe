@@ -31,9 +31,9 @@ export default {
     };
   },
   computed: {
-    ...mapState(useModalStore, [ 'stack', 'getAdminDirectionClass' ]),
+    ...mapState(useModalStore, [ 'stack', 'getAdminChromeDirectionClass' ]),
     classes() {
-      const directionClass = this.getAdminDirectionClass();
+      const directionClass = this.getAdminChromeDirectionClass();
       const classes = this.themeClass;
       classes.push('apos-command-menu');
       if (directionClass) {

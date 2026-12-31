@@ -249,7 +249,7 @@ export default {
 }
 
 .apos-share-draft__toggle {
-  margin-right: 12px;
+  margin-inline-end: 12px;
 }
 
 .apos-share-draft__toggle-label {

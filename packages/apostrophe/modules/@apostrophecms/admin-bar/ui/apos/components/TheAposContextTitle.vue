@@ -195,11 +195,11 @@ export default {
 }
 
 .apos-admin-bar__title-context-label  {
-  margin-left: 5px;
+  margin-inline-start: 5px;
 }
 
 .apos-admin-bar__title__indicator {
-  margin-right: 5px;
+  margin-inline-end: 5px;
   color: var(--a-text-primary);
 }
 </style>

@@ -339,7 +339,7 @@ export default {
   display: flex;
   gap: $spacing-one-quarter;
   align-items: center;
-  margin-left: $spacing-base;
+  margin-inline-start: $spacing-base;
 
   &:not(&--no-dropdown) .apos-admin-bar__breakpoint-preview-mode-shortcuts {
     display: none;
@@ -371,11 +371,11 @@ export default {
     }
 
     .apos-button__icon {
-      margin-left: $spacing-base;
+      margin-inline-start: $spacing-base;
     }
 
     .apos-button__second-icon {
-      margin-right: $spacing-three-quarters;
+      margin-inline-end: $spacing-three-quarters;
     }
 
     .apos-button__label {
@@ -384,7 +384,7 @@ export default {
   }
 
   :deep(.apos-admin-bar__breakpoint-preview-mode-dropdown-btn--inactive .apos-button) {
-    padding-left: $spacing-base;
+    padding-inline-start: $spacing-base;
     font-style: italic;
     color: var(--a-base-2);
   }

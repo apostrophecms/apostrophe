@@ -358,7 +358,7 @@ export default {
     };
   },
   computed: {
-    ...mapState(useModalStore, [ 'getAdminDirectionClass' ]),
+    ...mapState(useModalStore, [ 'getAdminChromeDirectionClass' ]),
     // Inside the versions modal: read only, with the marks of what changed
     isVersionView() {
       return useDocVersionMarkersStore().has(unref(this.aposGraphKey));
@@ -444,7 +444,7 @@ export default {
     },
     // Note that context menu class-list expects a string
     contextMenuClasses() {
-      const directionClass = this.getAdminDirectionClass();
+      const directionClass = this.getAdminChromeDirectionClass();
       const classes = [ 'apos-rich-text-toolbar' ];
       if (directionClass) {
         classes.push(directionClass);
@@ -452,7 +452,7 @@ export default {
       return classes.join(' ');
     },
     insertMenuClasses() {
-      const directionClass = this.getAdminDirectionClass();
+      const directionClass = this.getAdminChromeDirectionClass();
       return {
         'apos-rich-text-insert-menu': true,
         'apos-is-detached': !!this.aposMenusRoot,

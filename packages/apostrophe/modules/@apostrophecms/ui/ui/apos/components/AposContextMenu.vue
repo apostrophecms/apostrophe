@@ -294,7 +294,7 @@ defineExpose({
 });
 
 const rootClasses = computed(() => {
-  const directionClass = modalStore.getAdminDirectionClass();
+  const directionClass = modalStore.getAdminChromeDirectionClass();
   return {
     'apos-context-menu': true,
     [directionClass]: !!directionClass
@@ -302,7 +302,7 @@ const rootClasses = computed(() => {
 });
 
 const popoverClass = computed(() => {
-  const directionClass = modalStore.getAdminDirectionClass();
+  const directionClass = modalStore.getAdminChromeDirectionClass();
   const classes = [ 'apos-popover' ].concat(themeClass.value);
   props.popoverModifiers.forEach(m => {
     classes.push(`apos-popover--${m}`);
@@ -316,7 +316,7 @@ const popoverClass = computed(() => {
 const classList = computed(() => {
   const classes = [];
   const baseClass = 'apos-context-menu__popup';
-  const directionClass = modalStore.getAdminDirectionClass();
+  const directionClass = modalStore.getAdminChromeDirectionClass();
   classes.push(`${baseClass}--tip-alignment-${props.menuPlacement}`);
   if (props.modifiers) {
     props.modifiers.forEach((m) => {

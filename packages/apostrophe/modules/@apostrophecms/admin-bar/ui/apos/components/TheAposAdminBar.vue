@@ -49,7 +49,7 @@ export default {
     }
   },
   computed: {
-    ...mapState(useModalStore, [ 'getAdminDirectionClass' ]),
+    ...mapState(useModalStore, [ 'getAdminChromeDirectionClass' ]),
     menuItems() {
       return this.items.filter(item => !item.options?.user);
     },
@@ -63,7 +63,7 @@ export default {
       return this.moduleOptions.bars;
     },
     classes() {
-      const directionClass = this.getAdminDirectionClass();
+      const directionClass = this.getAdminChromeDirectionClass();
       return {
         'apos-admin-bar': true,
         [directionClass]: !!directionClass
@@ -113,7 +113,7 @@ export default {
 .apos-admin-bar__logo {
   display: inline-block;
   height: 26px;
-  margin-right: 10px;
+  margin-inline-end: 10px;
 }
 
 :deep(.apos-admin-bar__control-set) {
@@ -127,7 +127,7 @@ export default {
 }
 
 .apos-admin-bar__user {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 :deep(.flip-enter) { // to the ground
