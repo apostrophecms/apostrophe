@@ -1163,6 +1163,95 @@ describe(`Database Adapter (${ADAPTER})`, function() {
     });
   });
 
+  // Expected results are what MongoDB returns. Documents may hold a plain
+  // string where the query has a date, an array or an object
+  describe('Queries on fields that hold different types', function() {
+    const date = new Date('2024-01-01T00:00:00.000Z');
+
+    beforeEach(async function() {
+      await db.collection('test').insertMany([
+        {
+          _id: 't1',
+          value: 'news',
+          list: 'news'
+        },
+        {
+          _id: 't2',
+          value: date,
+          list: [ date, 'news' ]
+        },
+        {
+          _id: 't3',
+          value: [ 'news', 'a' ],
+          list: [ 'news', 'a' ]
+        },
+        {
+          _id: 't4',
+          value: { a: 1 },
+          list: [ { a: 1 }, 5 ]
+        },
+        {
+          _id: 't5',
+          value: null,
+          list: [ true ]
+        },
+        { _id: 't6' }
+      ]);
+    });
+
+    async function ids(criteria) {
+      const docs = await db.collection('test').find(criteria).toArray();
+      return docs.map(d => d._id).sort();
+    }
+
+    it('equality with a date', async function() {
+      expect(await ids({ value: date })).to.deep.equal([ 't2' ]);
+      expect(await ids({ value: { $eq: date } })).to.deep.equal([ 't2' ]);
+    });
+
+    it('equality with an array', async function() {
+      expect(await ids({ value: [ 'news', 'a' ] })).to.deep.equal([ 't3' ]);
+      expect(await ids({ value: { $eq: [ 'news', 'a' ] } })).to.deep.equal([ 't3' ]);
+    });
+
+    it('equality with an object', async function() {
+      expect(await ids({ value: { $eq: { a: 1 } } })).to.deep.equal([ 't4' ]);
+    });
+
+    it('equality with a boolean in an array', async function() {
+      expect(await ids({ list: true })).to.deep.equal([ 't5' ]);
+    });
+
+    it('$ne with a date, an array or an object', async function() {
+      expect(await ids({ value: { $ne: date } }))
+        .to.deep.equal([ 't1', 't3', 't4', 't5', 't6' ]);
+      expect(await ids({ value: { $ne: [ 'news', 'a' ] } }))
+        .to.deep.equal([ 't1', 't2', 't4', 't5', 't6' ]);
+      expect(await ids({ value: { $ne: { a: 1 } } }))
+        .to.deep.equal([ 't1', 't2', 't3', 't5', 't6' ]);
+    });
+
+    it('$all with strings', async function() {
+      expect(await ids({ list: { $all: [ 'news', 'a' ] } })).to.deep.equal([ 't3' ]);
+    });
+
+    it('$all with a date', async function() {
+      expect(await ids({ list: { $all: [ date ] } })).to.deep.equal([ 't2' ]);
+    });
+
+    it('$all with an object', async function() {
+      expect(await ids({ list: { $all: [ { a: 1 } ] } })).to.deep.equal([ 't4' ]);
+    });
+
+    it('$all with a boolean', async function() {
+      expect(await ids({ list: { $all: [ true ] } })).to.deep.equal([ 't5' ]);
+    });
+
+    it('$all with an empty array matches nothing', async function() {
+      expect(await ids({ list: { $all: [] } })).to.deep.equal([]);
+    });
+  });
+
   // Expected results are what MongoDB returns: a negated condition
   // matches documents where the field is missing or null, and $nin
   // is the exact opposite of $in, including array elements

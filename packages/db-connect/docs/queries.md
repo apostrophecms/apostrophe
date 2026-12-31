@@ -202,7 +202,7 @@ Matches documents where an array field contains *all* of the specified values.
 { tags: { $all: ['javascript', 'tutorial'] } }
 ```
 
-The array must contain every value in the `$all` array, but may contain additional values.
+The array must contain every value in the `$all` array, but may contain additional values. An empty `$all` array matches nothing.
 
 ### $size
 

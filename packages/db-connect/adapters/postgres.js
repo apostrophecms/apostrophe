@@ -869,8 +869,14 @@ function buildOperatorClause(field, operators, params, isIdField = false) {
         if (!Array.isArray(opValue)) {
           throw new Error('$all requires an array');
         }
-        params.push(JSON.stringify(opValue));
-        conditions.push(`${jsonPath} @> $${params.length}::jsonb`);
+        if (opValue.length === 0) {
+          // As in MongoDB, an empty $all matches nothing. Without this,
+          // every array would contain it
+          conditions.push('FALSE');
+        } else {
+          params.push(JSON.stringify(opValue.map(serializeValue)));
+          conditions.push(`${jsonPath} @> $${params.length}::jsonb`);
+        }
         break;
 
       case '$size':
