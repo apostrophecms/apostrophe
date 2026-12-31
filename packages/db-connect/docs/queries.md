@@ -26,17 +26,18 @@ Nested fields are accessed with dot notation:
 
 ### $eq
 
-Matches documents where the field equals the given value. This is the default when a plain value is used.
+Matches documents where the field equals the given value. A plain value is a shorthand for equality.
 
 ```js
-// These are equivalent:
 { status: 'active' }
 { status: { $eq: 'active' } }
 ```
 
+These are equivalent unless the field contains an array, see below.
+
 **Null matching:** `{ field: null }` matches documents where the field is `null` *and* documents where the field is missing entirely.
 
-**Array matching:** When the field contains an array, `$eq` matches if *any element* of the array equals the value. `{ tags: 'news' }` matches `{ tags: ['news', 'featured'] }`.
+**Array fields:** The plain value form also matches if *any element* of an array equals the value: `{ tags: 'news' }` matches `{ tags: ['news', 'featured'] }`. On PostgreSQL and SQLite, an explicit `$eq` does not look inside arrays. It compares the entire field value, which allows it to use an index. MongoDB looks inside arrays in both cases. To match array elements on every database, use the plain value form or `$in`.
 
 ### $ne
 
@@ -45,6 +46,8 @@ Matches documents where the field does *not* equal the given value. Documents wh
 ```js
 { status: { $ne: 'archived' } }
 ```
+
+**Array fields:** Like `$eq`, on PostgreSQL and SQLite `$ne` does not look inside arrays: `{ tags: { $ne: 'news' } }` matches `{ tags: ['news', 'featured'] }`. MongoDB does not match that document. To exclude documents with an array element on every database, use `$nin`: `{ tags: { $nin: ['news'] } }`.
 
 ### $gt / $gte / $lt / $lte
 
@@ -196,7 +199,7 @@ Without a `$meta: 'textScore'` sort, results are returned in unspecified order â
 
 ### $all
 
-Matches documents where an array field contains *all* of the specified values.
+Matches documents where an array field contains *all* of the specified values. Use `$all` only with array fields: on PostgreSQL and SQLite it never matches a field that holds a single value, although MongoDB treats that value like an array with one element. `$in` and `$nin` work with both.
 
 ```js
 { tags: { $all: ['javascript', 'tutorial'] } }
@@ -227,6 +230,8 @@ Array fields are queried transparently. A scalar match against an array field su
 { tags: { $regex: '^new' } }             // matches (element matches pattern)
 { tags: { $all: ['news', 'featured'] } } // matches (all elements present)
 ```
+
+The exceptions are explicit `$eq` and `$ne`, which do not look inside arrays on PostgreSQL and SQLite.
 
 ### Array Matching and Index Usage
 
