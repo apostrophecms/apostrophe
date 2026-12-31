@@ -202,6 +202,41 @@ function buildRegexMatchSql(textExpr, regex, params) {
   return parts.length > 1 ? `(${parts.join(' AND ')})` : parts[0];
 }
 
+// Build a SQL condition that is true when the field equals one of `values`,
+// or is an array with an element that does. `values` are returned by
+// serializeValue() and must not include null. MUTATES `params`.
+//
+// Pass each list as a single JSON parameter. One condition per value would
+// exceed SQLite's limit on the depth of an expression with 1,000 values
+function buildInSql(field, values, params) {
+  const jsonExtract = buildJsonExtract(field);
+  const path = buildJsonExtractPath(field);
+  const inList = '(SELECT value FROM json_each(?) WHERE value IS NOT NULL)';
+  // SQLite json_extract and json_each return 1/0 for boolean
+  const scalars = values
+    .filter(v => typeof v !== 'object')
+    .map(v => typeof v === 'boolean' ? Number(v) : v);
+  const objects = values
+    .filter(v => typeof v === 'object')
+    .map(v => JSON.stringify(v));
+  const valueParts = [];
+  const elementParts = [];
+  if (scalars.length > 0) {
+    valueParts.push(`${jsonExtract} IN ${inList}`);
+    elementParts.push(`value IN ${inList}`);
+  }
+  if (objects.length > 0) {
+    // json() throws on a plain string, so only compare objects and arrays
+    valueParts.push(`CASE WHEN json_type(data, ${path}) IN ('object', 'array') THEN json(${jsonExtract}) IN ${inList} ELSE 0 END`);
+    elementParts.push(`CASE WHEN type IN ('object', 'array') THEN json(value) IN ${inList} ELSE 0 END`);
+  }
+  const lists = [ scalars, objects ]
+    .filter(list => list.length > 0)
+    .map(list => JSON.stringify(list));
+  params.push(...lists, ...lists);
+  return `(${valueParts.join(' OR ')} OR (json_type(data, ${path}) = 'array' AND EXISTS(SELECT 1 FROM json_each(data, ${path}) WHERE ${elementParts.join(' OR ')})))`;
+}
+
 function buildWhereClause(query, params, prefix = 'data', options = {}) {
   const conditions = [];
 
@@ -436,37 +471,7 @@ function buildOperatorClause(field, operators, params, isIdField = false) {
           const nonNullValues = opValue.filter(v => v !== null && !(v instanceof RegExp));
           const parts = [];
           if (nonNullValues.length > 0) {
-            // For each value, check if the field equals it
-            // OR (if field is array) contains it
-            const valueParts = nonNullValues.map(v => {
-              const serialized = serializeValue(v);
-              if (typeof serialized === 'boolean') {
-                params.push(serialized ? 1 : 0);
-                return `${jsonExtract} = ?`;
-              } else if (typeof serialized === 'object' && serialized !== null) {
-                params.push(JSON.stringify(serialized));
-                // json() throws on a plain string, so only compare objects and arrays
-                return `(CASE WHEN json_type(data, ${jsonExtractPath}) IN ('object', 'array') THEN json(${jsonExtract}) = json(?) ELSE 0 END)`;
-              } else {
-                params.push(serialized);
-                return `${jsonExtract} = ?`;
-              }
-            });
-            // Also check if field is an array containing any of the values
-            const arrayParts = nonNullValues.map(v => {
-              const serialized = serializeValue(v);
-              if (typeof serialized === 'boolean') {
-                params.push(serialized ? 1 : 0);
-                return `EXISTS(SELECT 1 FROM json_each(${jsonExtract}) WHERE value = ?)`;
-              } else if (typeof serialized === 'object' && serialized !== null) {
-                params.push(JSON.stringify(serialized));
-                return `EXISTS(SELECT 1 FROM json_each(${jsonExtract}) WHERE CASE WHEN type IN ('object', 'array') THEN json(value) = json(?) ELSE 0 END)`;
-              } else {
-                params.push(serialized);
-                return `EXISTS(SELECT 1 FROM json_each(${jsonExtract}) WHERE value = ?)`;
-              }
-            });
-            parts.push(`(${valueParts.join(' OR ')} OR (json_type(data, ${jsonExtractPath}) = 'array' AND (${arrayParts.join(' OR ')})))`);
+            parts.push(buildInSql(field, nonNullValues.map(serializeValue), params));
           }
           if (hasNull) {
             parts.push(`(${jsonExtract} IS NULL OR json_type(data, ${jsonExtractPath}) = 'null')`);
