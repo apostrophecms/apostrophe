@@ -1,0 +1,19 @@
+{
+  "missingSecret": "يجب توفير سر مكوّن من 10 أحرف في إعدادات وحدة @apostrophecms/login.",
+  "badSecretSize": "يجب أن يكون السر مكوّنًا من 10 أحرف.",
+  "invalidToken": "رمز التحقق غير صالح، حاول مرة أخرى.",
+  "updateError": "حدث خطأ أثناء إعداد حساب TOTP.",
+  "verify": "التحقق",
+  "loginTitleSetup": "تفعيل دعم تطبيق المصادقة",
+  "loginTitle": "أدخل الرمز المكوّن من ستة أرقام من تطبيق المصادقة.",
+  "setupText1": "ثبّت تطبيق Google Authenticator أو أي تطبيق TOTP مشابه، ثم",
+  "setupText2": "امسح رمز QR هذا",
+  "setupText3": "أو أدخل هذا المفتاح يدويًا",
+  "loginText": "ثم أدخل رمز التحقق من تطبيق المصادقة.",
+  "copyKey": "نسخ المفتاح",
+  "successMessage": "تم بنجاح! جارٍ إكمال تسجيل الدخول...",
+  "notConfigured": "غير مُهيّأ، حدّث صفحة تسجيل الدخول لإعداد TOTP.",
+  "resetTotpLabel": "إعادة تعيين TOTP",
+  "resetTotpHelp": "حدّد هذا الخيار واحفظ لإعادة تعيين إعداد TOTP (Google Authenticator) للمستخدم مرة واحدة، ليتمكن من إعداده مجددًا.",
+  "totpLabel": "TOTP"
+}

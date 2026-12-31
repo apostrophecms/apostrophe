@@ -1,0 +1,15 @@
+{
+  "label": "عبارة ثابتة لـ i18n",
+  "pluralLabel": "عبارات ثابتة لـ i18n",
+  "locale": "اللغة",
+  "key": "المفتاح",
+  "namespace": "مساحة الأسماء",
+  "valueSingular": "المفرد",
+  "valuePlural": "الجمع",
+  "valueZero": "الصفر",
+  "valuePluralTwo": "صيغة المثنى (\"two\")",
+  "valuePluralFew": "صيغة جمع القلة (\"few\")",
+  "valuePluralMany": "صيغة جمع الكثرة (\"many\")",
+  "localeSpecificsForms": "صيغ خاصة باللغة",
+  "ifApplicableInThisLocale": "إذا كانت منطبقة على هذه اللغة"
+}

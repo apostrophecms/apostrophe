@@ -54,7 +54,7 @@ describe('@apostrophecms/font-size', function () {
   });
 
   it('ships translations for all supported locales', function () {
-    const locales = [ 'en', 'de', 'fr', 'es', 'it', 'pt-BR', 'sk' ];
+    const locales = [ 'en', 'de', 'fr', 'es', 'it', 'pt-BR', 'sk', 'ar' ];
     for (const locale of locales) {
       const bundle = apos.i18n.i18next.getResourceBundle(locale, 'aposFontSize');
       assert(bundle, `expected an aposFontSize bundle for "${locale}"`);
