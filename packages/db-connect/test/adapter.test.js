@@ -3805,6 +3805,59 @@ describe(`Database Adapter (${ADAPTER})`, function() {
     });
   });
 
+  describe('$in and $nin with thousands of values', function() {
+    const date = new Date('2024-01-01T00:00:00.000Z');
+    const docs = [
+      {
+        _id: 'text',
+        ref: 'ref2500'
+      },
+      {
+        _id: 'array',
+        ref: [ 'other', 'ref2500' ]
+      },
+      {
+        _id: 'number',
+        ref: 2500
+      },
+      {
+        _id: 'date',
+        ref: date
+      },
+      {
+        _id: 'other',
+        ref: 'other'
+      },
+      { _id: 'missing' }
+    ];
+
+    async function ids(criteria) {
+      const found = await db.collection('test').find(criteria).toArray();
+      return found.map(d => d._id).sort();
+    }
+
+    beforeEach(async function() {
+      await db.collection('test').insertMany(docs);
+    });
+
+    it('should match strings', async function() {
+      const values = Array.from({ length: 3000 }, (_, i) => `ref${i}`);
+      expect(await ids({ ref: { $in: values } })).to.deep.equal([ 'array', 'text' ]);
+      expect(await ids({ ref: { $nin: values } }))
+        .to.deep.equal([ 'date', 'missing', 'number', 'other' ]);
+    });
+
+    it('should match numbers and null', async function() {
+      const values = [ null, ...Array.from({ length: 3000 }, (_, i) => i) ];
+      expect(await ids({ ref: { $in: values } })).to.deep.equal([ 'missing', 'number' ]);
+    });
+
+    it('should match dates', async function() {
+      const values = Array.from({ length: 3000 }, (_, i) => new Date(date.getTime() + i));
+      expect(await ids({ ref: { $in: values } })).to.deep.equal([ 'date' ]);
+    });
+  });
+
   // ============================================
   // SECTION 23: $in on _id Field
   // ============================================
