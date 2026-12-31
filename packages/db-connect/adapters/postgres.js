@@ -615,6 +615,24 @@ function buildWhereClause(query, params, prefix = 'data', options = {}) {
 }
 
 /**
+ * Build a SQL condition that is true when the field equals `value`, or is an
+ * array with an element that does.
+ *
+ * MUTATES `params` by pushing the value.
+ */
+function buildEqualitySql(jsonPath, value, params) {
+  const serialized = serializeValue(value);
+  params.push(JSON.stringify(serialized));
+  const param = `$${params.length}::jsonb`;
+  if (serialized === null || typeof serialized !== 'object') {
+    // For a primitive, @> matches both the value itself and an array element
+    return `${jsonPath} @> ${param}`;
+  }
+  // For an object or array, @> would also match larger ones that contain it
+  return `(${jsonPath} = ${param} OR CASE WHEN jsonb_typeof(${jsonPath}) = 'array' THEN EXISTS(SELECT 1 FROM jsonb_array_elements(${jsonPath}) elem WHERE elem = ${param}) ELSE FALSE END)`;
+}
+
+/**
  * Build SQL conditions for MongoDB query operators ($eq, $gt, $in, etc.).
  *
  * MUTATES `params` by pushing values for parameterized query placeholders.
@@ -647,8 +665,7 @@ function buildOperatorClause(field, operators, params, isIdField = false) {
             // $eq: null matches both missing fields and explicit null values
             conditions.push(`(${jsonPath} IS NULL OR ${jsonPath} = 'null'::jsonb)`);
           } else {
-            params.push(JSON.stringify(serializeValue(opValue)));
-            conditions.push(`${jsonPath} = $${params.length}::jsonb`);
+            conditions.push(buildEqualitySql(jsonPath, opValue, params));
           }
         }
         break;
@@ -667,8 +684,8 @@ function buildOperatorClause(field, operators, params, isIdField = false) {
             // Must exclude both missing fields (IS NULL) and JSON null values
             conditions.push(`(${jsonPath} IS NOT NULL AND ${jsonPath} != 'null'::jsonb)`);
           } else {
-            params.push(JSON.stringify(serializeValue(opValue)));
-            conditions.push(`(${jsonPath} IS NULL OR ${jsonPath} != $${params.length}::jsonb)`);
+            const match = buildEqualitySql(jsonPath, opValue, params);
+            conditions.push(`(${jsonPath} IS NULL OR NOT (${match}))`);
           }
         }
         break;
@@ -870,12 +887,12 @@ function buildOperatorClause(field, operators, params, isIdField = false) {
           throw new Error('$all requires an array');
         }
         if (opValue.length === 0) {
-          // As in MongoDB, an empty $all matches nothing. Without this,
-          // every array would contain it
+          // As in MongoDB, an empty $all matches nothing
           conditions.push('FALSE');
-        } else {
-          params.push(JSON.stringify(opValue.map(serializeValue)));
-          conditions.push(`${jsonPath} @> $${params.length}::jsonb`);
+        }
+        // The field must match each value in the $all array
+        for (const item of opValue) {
+          conditions.push(buildEqualitySql(jsonPath, item, params));
         }
         break;
 

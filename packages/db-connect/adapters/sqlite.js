@@ -157,18 +157,32 @@ function buildValueMatchSql(field, serialized, params, prefix = 'data') {
 // Does not match null. MUTATES `params`.
 function buildElementMatchSql(field, serialized, params, prefix = 'data') {
   const path = buildJsonExtractPath(field);
-  let match = 'value = ?';
+  // json_each() returns booleans as 1/0 and objects as text, so check the
+  // type of the element too
+  let match;
   if (typeof serialized === 'boolean') {
-    params.push(serialized ? 1 : 0);
+    match = `type = '${serialized}'`;
   } else if (typeof serialized === 'object') {
     params.push(JSON.stringify(serialized));
     match = 'CASE WHEN type IN (\'object\', \'array\') THEN json(value) = json(?) ELSE 0 END';
   } else {
     params.push(serialized);
+    match = typeof serialized === 'number'
+      ? 'type IN (\'integer\', \'real\') AND value = ?'
+      : 'type = \'text\' AND value = ?';
   }
   // Pass the path to json_each() rather than the extracted value, because
   // it throws on a plain string
   return `(json_type(${prefix}, ${path}) = 'array' AND EXISTS(SELECT 1 FROM json_each(${prefix}, ${path}) WHERE ${match}))`;
+}
+
+// Build a SQL condition that is true when the field equals `serialized`, or
+// is an array with an element that does. Does not match null.
+// MUTATES `params`.
+function buildEqualitySql(field, serialized, params, prefix = 'data') {
+  const valueMatch = buildValueMatchSql(field, serialized, params, prefix);
+  const elementMatch = buildElementMatchSql(field, serialized, params, prefix);
+  return `(${valueMatch} OR ${elementMatch})`;
 }
 
 /**
@@ -293,10 +307,7 @@ function buildWhereClause(query, params, prefix = 'data', options = {}) {
       conditions.push(`(${jsonExtract} IS NULL OR json_type(${prefix}, ${buildJsonExtractPath(key)}) = 'null')`);
     } else {
       // Simple equality: handle both scalar equality AND array-contains-scalar
-      const serialized = serializeValue(value);
-      const valueMatch = buildValueMatchSql(key, serialized, params, prefix);
-      const elementMatch = buildElementMatchSql(key, serialized, params, prefix);
-      conditions.push(`(${valueMatch} OR ${elementMatch})`);
+      conditions.push(buildEqualitySql(key, serializeValue(value), params, prefix));
     }
   }
 
@@ -328,7 +339,7 @@ function buildOperatorClause(field, operators, params, isIdField = false) {
             // SQL: = NULL is always false, must use IS NULL
             conditions.push(`(${jsonExtract} IS NULL OR json_type(data, ${jsonExtractPath}) = 'null')`);
           } else {
-            conditions.push(buildValueMatchSql(field, serialized, params));
+            conditions.push(buildEqualitySql(field, serialized, params));
           }
         }
         break;
@@ -348,8 +359,8 @@ function buildOperatorClause(field, operators, params, isIdField = false) {
             // SQL: != NULL is always false, must use IS NOT NULL
             conditions.push(`(${jsonExtract} IS NOT NULL AND json_type(data, ${jsonExtractPath}) != 'null')`);
           } else {
-            const valueMatch = buildValueMatchSql(field, serialized, params);
-            conditions.push(`(${jsonExtract} IS NULL OR NOT ${valueMatch})`);
+            const match = buildEqualitySql(field, serialized, params);
+            conditions.push(`(${jsonExtract} IS NULL OR NOT ${match})`);
           }
         }
         break;
@@ -574,9 +585,9 @@ function buildOperatorClause(field, operators, params, isIdField = false) {
           // As in MongoDB, an empty $all matches nothing
           conditions.push('0');
         }
-        // Each value in the $all array must exist in the array field
+        // The field must match each value in the $all array
         for (const item of opValue) {
-          conditions.push(buildElementMatchSql(field, serializeValue(item), params));
+          conditions.push(buildEqualitySql(field, serializeValue(item), params));
         }
         break;
 

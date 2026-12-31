@@ -37,7 +37,7 @@ await collection.createIndex({ email: 1, tenant: 1 }, { unique: true });
 
 ## Index Types
 
-By default, indexed values are extracted from the JSON document as text. This works correctly for equality checks (`$eq`, `$in`) and pattern matching (`$regex`), but **not** for range comparisons on numbers or dates, because text comparison produces incorrect ordering (e.g., `"9"` sorts after `"10"`).
+By default, indexed values are extracted from the JSON document as text. This works correctly for text comparisons and pattern matching (`$regex`), but **not** for range comparisons on numbers or dates, because text comparison produces incorrect ordering (e.g., `"9"` sorts after `"10"`).
 
 ### Numeric Indexes
 

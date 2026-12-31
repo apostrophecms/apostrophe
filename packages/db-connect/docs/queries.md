@@ -36,7 +36,7 @@ Matches documents where the field equals the given value. This is the default wh
 
 **Null matching:** `{ field: null }` matches documents where the field is `null` *and* documents where the field is missing entirely.
 
-**Array matching:** When the field contains an array, `$eq` matches if *any element* of the array equals the value. `{ tags: 'news' }` matches `{ tags: ['news', 'featured'] }`.
+**Array fields:** When the field contains an array, `$eq` matches if *any element* of the array equals the value. `{ tags: 'news' }` matches `{ tags: ['news', 'featured'] }`.
 
 ### $ne
 
@@ -45,6 +45,8 @@ Matches documents where the field does *not* equal the given value. Documents wh
 ```js
 { status: { $ne: 'archived' } }
 ```
+
+**Array fields:** If the document field is an array, the document is excluded if *any element* of the array equals the value. `{ tags: { $ne: 'news' } }` does not match `{ tags: ['news', 'featured'] }`.
 
 ### $gt / $gte / $lt / $lte
 
@@ -202,7 +204,7 @@ Matches documents where an array field contains *all* of the specified values.
 { tags: { $all: ['javascript', 'tutorial'] } }
 ```
 
-The array must contain every value in the `$all` array, but may contain additional values. An empty `$all` array matches nothing.
+The array must contain every value in the `$all` array, but may contain additional values. An empty `$all` array matches nothing. A field that holds a single value is treated like an array with one element, so `{ tags: { $all: ['news'] } }` also matches `{ tags: 'news' }`.
 
 ### $size
 
@@ -230,12 +232,6 @@ Array fields are queried transparently. A scalar match against an array field su
 
 ### Array Matching and Index Usage
 
-In PostgreSQL and SQLite, there is a trade-off between transparent array matching and index usage.
+In PostgreSQL and SQLite, conditions that look inside arrays do not use an index on the field. This applies to plain values like `{ tags: 'news' }`, `$eq`, `$ne`, `$in`, `$nin` and `$all`, even if the field never holds an array.
 
-Simple equality queries like `{ tags: 'news' }` use PostgreSQL's `@>` (jsonb containment) operator, which transparently matches both scalar values and array elements. However, `@>` does not use standard btree indexes.
-
-Explicit operator queries like `{ tags: { $eq: 'news' } }` use strict equality (`=`), which can use btree indexes but does *not* match array elements — it only matches if the entire field value is the scalar `'news'`.
-
-The same applies to `$in`: simple `$in` uses containment (array-aware, not indexed by btree), while indexed fields are more efficient with direct equality lookups.
-
-For fields that are always arrays and need indexed queries, consider using `$all` or restructuring the query. For fields that are always scalars, `$eq` and btree indexes work as expected.
+To keep such a query fast on a large collection, combine it with a condition that can use an index, such as `_id`, or a range on an indexed field.

@@ -1252,6 +1252,83 @@ describe(`Database Adapter (${ADAPTER})`, function() {
     });
   });
 
+  // Expected results are what MongoDB returns: $eq, $ne and $all treat a
+  // single value and an array element alike
+  describe('$eq, $ne and $all on single values and arrays', function() {
+    const date = new Date('2024-01-01T00:00:00.000Z');
+    const values = {
+      news: 'news',
+      newsArray: [ 'news', 'a' ],
+      nested: [ [ 'news', 'a' ] ],
+      five: 5,
+      fiveArray: [ 5, 'x' ],
+      one: [ 1 ],
+      yes: true,
+      yesArray: [ true ],
+      date,
+      dateArray: [ date, 'x' ],
+      object: { a: 1 },
+      objectArray: [ { a: 1 }, 'x' ],
+      largerObjectArray: [ {
+        a: 1,
+        b: 2
+      } ],
+      json: [ '{"a":1}' ],
+      empty: [],
+      nothing: null
+    };
+    const allIds = [ ...Object.keys(values), 'missing' ].sort();
+
+    beforeEach(async function() {
+      await db.collection('test').insertMany([
+        ...Object.entries(values).map(([ _id, value ]) => ({
+          _id,
+          value
+        })),
+        { _id: 'missing' }
+      ]);
+    });
+
+    async function ids(criteria) {
+      const docs = await db.collection('test').find(criteria).toArray();
+      return docs.map(d => d._id).sort();
+    }
+
+    const cases = {
+      'a string': [ 'news', [ 'news', 'newsArray' ] ],
+      'a number': [ 5, [ 'five', 'fiveArray' ] ],
+      'a boolean': [ true, [ 'yes', 'yesArray' ] ],
+      'a date': [ date, [ 'date', 'dateArray' ] ],
+      'an object': [ { a: 1 }, [ 'object', 'objectArray' ] ],
+      'an array': [ [ 'news', 'a' ], [ 'nested', 'newsArray' ] ]
+    };
+
+    for (const [ label, [ operand, expected ] ] of Object.entries(cases)) {
+      const others = allIds.filter(id => !expected.includes(id));
+
+      it(`$eq with ${label}`, async function() {
+        expect(await ids({ value: { $eq: operand } })).to.deep.equal(expected);
+        expect(await ids({ value: { $not: { $eq: operand } } })).to.deep.equal(others);
+      });
+
+      it(`$ne with ${label}`, async function() {
+        expect(await ids({ value: { $ne: operand } })).to.deep.equal(others);
+      });
+
+      it(`$all with ${label}`, async function() {
+        expect(await ids({ value: { $all: [ operand ] } })).to.deep.equal(expected);
+        expect(await ids({ value: { $not: { $all: [ operand ] } } }))
+          .to.deep.equal(others);
+      });
+    }
+
+    it('$all with several values needs all of them', async function() {
+      expect(await ids({ value: { $all: [ 'news', 'a' ] } })).to.deep.equal([ 'newsArray' ]);
+      expect(await ids({ value: { $all: [ 'news', 'news' ] } }))
+        .to.deep.equal([ 'news', 'newsArray' ]);
+    });
+  });
+
   // Expected results are what MongoDB returns: a negated condition
   // matches documents where the field is missing or null, and $nin
   // is the exact opposite of $in, including array elements
