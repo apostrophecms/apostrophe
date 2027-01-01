@@ -7,7 +7,12 @@ const { Worker } = require('node:worker_threads');
 module.exports = {
   options: {
     alias: 'attachment',
-    label: 'apostrophe:attachment'
+    label: 'apostrophe:attachment',
+    // If true, the admin UI scales each file of the "images" group,
+    // except GIF, SVG and animated WebP, to fit within the largest of
+    // `imageSizes` before uploading it. The full size original never reaches
+    // the server
+    scaleInBrowser: false
   },
   cascades: [ 'imageSizes' ],
   imageSizes: {
@@ -1620,6 +1625,7 @@ module.exports = {
           croppable: self.croppable,
           sized: self.sized,
           maxSize: self.options.maxSize,
+          scaleInBrowser: self.options.scaleInBrowser === true,
           imageSizes: self.imageSizes
         };
       },

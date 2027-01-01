@@ -1,6 +1,6 @@
 # uploadfs
 
-<a href="https://apostrophecms.com/"><img src="https://raw.github.com/apostrophecms/uploadfs/master/logos/logo-box-madefor.png" align="right" /></a>
+<a href="https://apostrophecms.com/"><img src="https://raw.githubusercontent.com/apostrophecms/apostrophe/main/logo.svg" alt="ApostropheCMS logo" width="80" height="80" align="right" /></a>
 
 uploadfs copies files to a web-accessible location and provides a consistent way to get the URLs that correspond to those files. uploadfs can also resize, crop and autorotate uploaded images. uploadfs includes S3-based, Azure-based, GCS-based and local filesystem-based backends and you may supply others. The API offers the same conveniences with both backends, avoiding the most frustrating features of each:
 
@@ -535,5 +535,3 @@ If you wish to run the unit tests of this module, you will need to copy the vari
 ## Support
 
 Feel free to open issues on [github](http://github.com/apostrophecms/uploadfs).
-
-<a href="https://punkave.com/"><img src="https://raw.github.com/apostrophecms/uploadfs/master/logos/logo-box-builtby.png" /></a>

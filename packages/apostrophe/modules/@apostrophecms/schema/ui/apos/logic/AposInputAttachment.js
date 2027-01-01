@@ -1,5 +1,6 @@
 
 import AposInputMixin from 'Modules/@apostrophecms/schema/mixins/AposInputMixin.js';
+import { uploadAttachment } from 'Modules/@apostrophecms/attachment/lib/upload.js';
 
 export default {
   name: 'AposInputAttachment',
@@ -45,11 +46,7 @@ export default {
             }
           });
 
-          const formData = new window.FormData();
-          formData.append('file', file);
-          const attachment = await apos.http.post('/api/v1/@apostrophecms/attachment/upload', {
-            body: formData
-          });
+          const attachment = await uploadAttachment(file);
 
           await apos.notify('apostrophe:uploaded', {
             type: 'success',

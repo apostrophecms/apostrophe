@@ -45,6 +45,7 @@
 
 <script>
 import { createId } from 'apostrophe/lib/beneath.js';
+import { uploadAttachment } from 'Modules/@apostrophecms/attachment/lib/upload.js';
 
 export default {
   name: 'AposMediaUploader',
@@ -187,15 +188,7 @@ export default {
       });
     },
     async insertImage(file, emptyDoc) {
-      const formData = new window.FormData();
-
-      formData.append('file', file);
-
-      // Make an async request to upload the image.
-      const attachment = await apos.http.post('/api/v1/@apostrophecms/attachment/upload', {
-        busy: true,
-        body: formData
-      });
+      const attachment = await uploadAttachment(file, { busy: true });
 
       const imageData = Object.assign(emptyDoc, {
         title: attachment.title,

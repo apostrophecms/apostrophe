@@ -28,6 +28,7 @@ import {
 import { useAposWidget } from 'Modules/@apostrophecms/widget-type/composables/AposWidget.js';
 import aposWidgetProps from 'Modules/@apostrophecms/widget-type/composables/AposWidgetProps.js';
 import { postprocessRelationships } from 'Modules/@apostrophecms/piece-type/lib/postprocessRelationships.js';
+import { uploadAttachment } from 'Modules/@apostrophecms/attachment/lib/upload.js';
 import { computeMinSizes } from 'apostrophe/lib/image.js';
 
 const props = defineProps(aposWidgetProps);
@@ -180,14 +181,7 @@ async function upload(files = []) {
       },
       draft: true
     });
-    const formData = new FormData();
-    formData.append('file', file);
-
-    // Make an async request to upload the image.
-    const attachment = await apos.http.post('/api/v1/@apostrophecms/attachment/upload', {
-      busy: true,
-      body: formData
-    });
+    const attachment = await uploadAttachment(file, { busy: true });
     const imageData = Object.assign(emptyDoc, {
       title: attachment.title,
       attachment

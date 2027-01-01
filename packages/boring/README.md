@@ -1,6 +1,6 @@
 # Boring
 
-<a href="https://apostrophecms.com/"><img src="https://raw.github.com/apostrophecms/boring/master/logos/logo-box-madefor.png" align="right" alt="Made for ApostropheCMS"/></a>
+<a href="https://apostrophecms.com/"><img src="https://raw.githubusercontent.com/apostrophecms/apostrophe/main/logo.svg" alt="ApostropheCMS logo" width="80" height="80" align="right" /></a>
 
 A command line argument parser without pirates
 
@@ -100,5 +100,3 @@ Boring was created for use in ApostropheCMS, an open-source content management s
 ## Support
 
 Feel free to open issues on [github](http://github.com/apostrophecms/boring).
-
-<a href="http://apostrophecms.com/"><img src="https://raw.github.com/apostrophecms/boring/master/logos/logo-box-builtby.png" /></a>
