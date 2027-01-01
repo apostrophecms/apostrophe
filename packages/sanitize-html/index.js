@@ -328,7 +328,9 @@ function sanitizeHtml(html, options, _fallback) {
   let rawTextEnd;
   let skipRawText;
   let rawTextFrame;
-  let addedText = false;
+  // The outermost open element whose text was replaced by `transformTags`. The
+  // new text was output when it opened, so text is dropped until it closes.
+  let replacedTextFrame;
   // Number of elements the parser has open, and whether we stopped it
   // because that number exceeded `MAX_PARSER_DEPTH`
   let parserDepth = 0;
@@ -432,7 +434,7 @@ function sanitizeHtml(html, options, _fallback) {
             } else {
               result += escaped;
             }
-            addedText = true;
+            replacedTextFrame = replacedTextFrame || frame;
           }
           return;
         }
@@ -714,7 +716,7 @@ function sanitizeHtml(html, options, _fallback) {
           } else {
             result += escaped;
           }
-          addedText = true;
+          replacedTextFrame = replacedTextFrame || frame;
         }
       }
       if (skip) {
@@ -739,6 +741,8 @@ function sanitizeHtml(html, options, _fallback) {
 
       if (options.disallowedTagsMode === 'completelyDiscard' && !tagAllowed(tag)) {
         text = '';
+      } else if (replacedTextFrame) {
+        // Not output, but still part of `frame.text` below
       } else if (tag && tagAllowed(tag) && (options.disallowedTagsMode === 'discard' || options.disallowedTagsMode === 'completelyDiscard') && tag === 'script') {
         // htmlparser2 gives us this as-is. Escaping it ruins the content. Allowing
         // script tags is, by definition, game over for XSS protection, so if that's
@@ -808,7 +812,7 @@ function sanitizeHtml(html, options, _fallback) {
           iframeFallbackDepth: iframeFallbackDepth + 1,
           foreignContent: inForeignContent()
         });
-      } else if (!addedText) {
+      } else {
         const escaped = escapeHtml(text, false);
         if (options.textFilter) {
           result += options.textFilter(escaped, tag);
@@ -879,6 +883,9 @@ function sanitizeHtml(html, options, _fallback) {
       if (frame === rawTextFrame) {
         rawTextFrame = null;
       }
+      if (frame === replacedTextFrame) {
+        replacedTextFrame = null;
+      }
 
       skipText = options.enforceHtmlBoundary ? name === 'html' : false;
       depth--;
@@ -923,7 +930,6 @@ function sanitizeHtml(html, options, _fallback) {
       }
 
       result += skip ? escapeHtml('</' + name + '>') : '</' + name + '>';
-      addedText = false;
     }
   };
   const parser = new htmlparser.Parser(handlers, options.parser);
@@ -964,6 +970,7 @@ function sanitizeHtml(html, options, _fallback) {
     rawTextEnd = null;
     skipRawText = false;
     rawTextFrame = null;
+    replacedTextFrame = null;
   }
 
   // True inside svg or math, including those enclosing a discarded <iframe>

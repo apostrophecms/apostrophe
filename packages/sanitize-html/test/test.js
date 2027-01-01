@@ -384,6 +384,64 @@ describe('sanitizeHtml', function() {
     }), '<p>text before <span> </span> text after</p>');
   });
 
+  it('should preserve trailing text when transforming function adds text to a tag that is discarded', function () {
+    const transformTags = {
+      img: (tagName, attribs) => ({
+        tagName,
+        attribs,
+        text: attribs.alt
+      }),
+      a: () => ({ text: 'replaced' })
+    };
+    assert.equal(
+      sanitizeHtml('<p>before <img src="a.png" alt="an image"> after <b>bold</b></p>', { transformTags }),
+      '<p>before an image after <b>bold</b></p>'
+    );
+    assert.equal(
+      sanitizeHtml('<a></a> <a>old text content</a> after', {
+        allowedTags: [],
+        transformTags
+      }),
+      'replaced replaced after'
+    );
+  });
+
+  it('should preserve trailing text when exclusiveFilter removes a tag to which transforming function added text', function () {
+    assert.equal(sanitizeHtml('<p>before <a>old</a>after</p>', {
+      transformTags: {
+        a: () => ({
+          tagName: 'a',
+          text: 'new'
+        })
+      },
+      exclusiveFilter: frame => frame.tag === 'a'
+    }), '<p>before after</p>');
+  });
+
+  it('should replace text only once when the tag has child tags', function () {
+    assert.equal(sanitizeHtml('<p><a href="/more">Read <b>all</b> of <i>this</i> page</a> after</p>', {
+      transformTags: {
+        a: (tagName, attribs) => ({
+          tagName,
+          attribs,
+          text: 'Continue'
+        })
+      }
+    }), '<p><a href="/more">Continue<b></b><i></i></a> after</p>');
+  });
+
+  it('should replace text only once in tags whose text is not parsed as markup', function () {
+    assert.equal(sanitizeHtml('<textarea>old</textarea> after', {
+      allowedTags: [ 'textarea' ],
+      transformTags: {
+        textarea: () => ({
+          tagName: 'textarea',
+          text: 'new'
+        })
+      }
+    }), '<textarea>new</textarea> after');
+  });
+
   it('should add new text when not initially set and replace attributes when they are changed by transforming function', function () {
     assert.equal(sanitizeHtml('<a href="http://somelink"></a>', {
       transformTags: {
