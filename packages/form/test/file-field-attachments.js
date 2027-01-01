@@ -47,6 +47,14 @@ describe('Forms module: file field attachments', function () {
           required: false,
           allowMultiple: true,
           type: '@apostrophecms/form-file-field'
+        },
+        {
+          _id: 'fileFieldAttachmentsUnicodeUploadId',
+          fieldLabel: 'Résumé 履歴書',
+          fieldName: 'résumé-履歴書',
+          required: false,
+          allowMultiple: true,
+          type: '@apostrophecms/form-file-field'
         }
       ]
     }
@@ -96,19 +104,22 @@ describe('Forms module: file field attachments', function () {
     emailed = [];
   });
 
-  async function submit(name, upload, withFile = false) {
+  async function submit(
+    name, upload, withFile = false, { field = 'Upload', filename } = {}
+  ) {
     const jar = apos.http.jar();
     jar.setCookieSync(`${apos.csrfCookieName}=csrf`, apos.http.getBase());
     const formData = new FormData();
     formData.append('data', JSON.stringify({
       _id: form._id,
       Email: `${name}@example.com`,
-      Upload: upload
+      [field]: upload
     }));
     if (withFile) {
       formData.append(
-        'Upload-1',
-        fs.createReadStream(path.join(__dirname, '/lib/upload_tests/upload-test.txt'))
+        `${field}-1`,
+        fs.createReadStream(path.join(__dirname, '/lib/upload_tests/upload-test.txt')),
+        filename
       );
     }
     await apos.http.post('/api/v1/@apostrophecms/form/submit', {
@@ -143,5 +154,20 @@ describe('Forms module: file field attachments', function () {
     assert.equal(submission.data.Upload.length, 1);
     assert.match(submission.data.Upload[0], /^\/uploads\/attachments\/\w+-upload-test\.txt$/);
     assert(!mentionsExisting(submission.data));
+  });
+
+  it('preserves UTF-8 file names', async function () {
+    const submission = await submit('filename', 'files-pending', true, {
+      filename: '履歴書 Резюме.txt'
+    });
+    assert.equal(submission.data.Upload.length, 1);
+    assert.match(submission.data.Upload[0], /^\/uploads\/attachments\/\w+-履歴書-резюме\.txt$/);
+  });
+
+  it('accepts a file for a field with a UTF-8 name', async function () {
+    const field = 'résumé-履歴書';
+    const submission = await submit('fieldname', 'files-pending', true, { field });
+    assert.equal(submission.data[field].length, 1);
+    assert.match(submission.data[field][0], /-upload-test\.txt$/);
   });
 });
