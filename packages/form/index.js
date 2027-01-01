@@ -335,6 +335,8 @@ module.exports = {
   apiRoutes(self) {
     const upload = multer({
       dest: os.tmpdir(),
+      // Browsers send file and field names as UTF-8, multer assumes latin1
+      defParamCharset: 'utf8',
       limits: self.getUploadLimits(),
       fileFilter(req, file, cb) {
         self.checkUploadedFile(req, file).then(ok => {
