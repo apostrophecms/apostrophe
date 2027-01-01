@@ -351,13 +351,20 @@ module.exports = (self) => {
     extract(req, field, value) {
       return value ? [ { text: value } ] : [];
     },
-    convert(req, field, data, destination) {
-      destination[field.name] = self.apos.launder.string(data[field.name]);
+    convert(req, field, data, destination, { drops, dropPath } = {}) {
+      const given = self.apos.launder.string(data[field.name]);
       destination[field.name] = checkStringLength(
-        destination[field.name],
+        given,
         field.min,
         field.max
       );
+      if (drops && (given !== destination[field.name])) {
+        drops.push({
+          path: dropPathOf(dropPath, field.name),
+          reason: 'invalid',
+          message: `Longer than the maximum of ${field.max} characters.`
+        });
+      }
       // If field is required but empty (and client side didn't catch that)
       // This is new and until now if JS client side failed, then it would
       // allow the save with empty values -Lars
@@ -531,8 +538,14 @@ module.exports = (self) => {
   self.addFieldType({
     name: 'checkboxes',
     dynamicChoices: true,
-    async convert(req, field, data, destination, { ancestors = [] } = {}) {
+    async convert(req, field, data, destination, {
+      ancestors = [], drops, dropPath
+    } = {}) {
       const choices = await self.getChoices(req, field, [ ...ancestors, destination ]);
+      const choiceValues = _.map(choices, 'value');
+      const given = data[field.name];
+      const blank = (given == null) || (given === '');
+      let rawValues = [];
       if (typeof data[field.name] === 'string') {
         data[field.name] = self.apos.launder.string(data[field.name]).split(',');
 
@@ -541,17 +554,29 @@ module.exports = (self) => {
           return;
         }
 
+        rawValues = data[field.name];
         destination[field.name] = _.filter(data[field.name], function (choice) {
-          return _.includes(_.map(choices, 'value'), choice);
+          return _.includes(choiceValues, choice);
         });
       } else {
         if (!Array.isArray(data[field.name])) {
           destination[field.name] = [];
         } else {
+          rawValues = data[field.name];
           destination[field.name] = _.filter(data[field.name], function (choice) {
-            return _.includes(_.map(choices, 'value'), choice);
+            return _.includes(choiceValues, choice);
           });
         }
+      }
+
+      if (drops && !blank && (destination[field.name].length < rawValues.length)) {
+        drops.push({
+          path: dropPathOf(dropPath, field.name),
+          reason: 'invalid',
+          message: `Not one of the choices: ${
+            choices.map(choice => JSON.stringify(choice.value)).join(', ')
+          }.`
+        });
       }
 
       if ((field.min !== undefined) && (destination[field.name].length < field.min)) {
@@ -690,7 +715,7 @@ module.exports = (self) => {
   self.addFieldType({
     name: 'integer',
     vueComponent: 'AposInputString',
-    async convert(req, field, data, destination) {
+    async convert(req, field, data, destination, { drops, dropPath } = {}) {
       destination[field.name] = self.apos.launder.integer(
         data[field.name],
         undefined,
@@ -713,6 +738,7 @@ module.exports = (self) => {
       if (!data[field.name] && data[field.name] !== 0) {
         destination[field.name] = null;
       }
+      recordNumberDrop(drops, dropPath, field, data[field.name], { integer: true });
     },
     validate(field, options, warn, fail) {
       if (field.direction && !_.includes([ 'ltr', 'rtl' ], field.direction)) {
@@ -758,7 +784,7 @@ module.exports = (self) => {
   self.addFieldType({
     name: 'float',
     vueComponent: 'AposInputString',
-    async convert(req, field, data, destination) {
+    async convert(req, field, data, destination, { drops, dropPath } = {}) {
       destination[field.name] = self.apos.launder.float(
         data[field.name],
         undefined,
@@ -777,6 +803,7 @@ module.exports = (self) => {
       if (!data[field.name] && data[field.name] !== 0) {
         destination[field.name] = null;
       }
+      recordNumberDrop(drops, dropPath, field, data[field.name]);
     },
     validate(field, options, warn, fail) {
       if (field.direction && !_.includes([ 'ltr', 'rtl' ], field.direction)) {
@@ -1872,6 +1899,42 @@ module.exports = (self) => {
     }
 
     return string;
+  }
+
+  function recordNumberDrop (drops, dropPath, field, given, { integer = false } = {}) {
+    if (!drops || (given == null) || (given === '')) {
+      return;
+    }
+    if (typeof given !== 'number' && typeof given !== 'string') {
+      return;
+    }
+    const numeric = Number(given);
+    if (!Number.isFinite(numeric)) {
+      return;
+    }
+    const belowMin = (field.min != null) && (numeric < field.min);
+    const aboveMax = (field.max != null) && (numeric > field.max);
+    if (belowMin || aboveMax) {
+      let message;
+      if ((field.min != null) && (field.max != null)) {
+        message = `Outside the range ${field.min} to ${field.max}.`;
+      } else if (field.min != null) {
+        message = `Below the minimum of ${field.min}.`;
+      } else {
+        message = `Above the maximum of ${field.max}.`;
+      }
+      drops.push({
+        path: dropPathOf(dropPath, field.name),
+        reason: 'invalid',
+        message
+      });
+    } else if (integer && !Number.isInteger(numeric)) {
+      drops.push({
+        path: dropPathOf(dropPath, field.name),
+        reason: 'invalid',
+        message: 'Not a whole number.'
+      });
+    }
   }
 
   function relationshipQueryBuilderLaunder(v) {
