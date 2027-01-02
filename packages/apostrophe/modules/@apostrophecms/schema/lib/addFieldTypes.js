@@ -7,6 +7,8 @@ const { finalize, consultProbe } = require('./extract.js');
 const { dropPathOf, relationshipIds } = require('./drops.js');
 
 const dateRegex = /^\d{4}-(0[1-9]|1[012])-(0[1-9]|[12][0-9]|3[01])$/;
+// What `launder.boolean` can read, whole words only
+const booleanRegex = /^(true|t|yes|y|1|false|f|no|n|0)$/i;
 
 module.exports = (self) => {
   self.addFieldType({
@@ -351,7 +353,7 @@ module.exports = (self) => {
     extract(req, field, value) {
       return value ? [ { text: value } ] : [];
     },
-    convert(req, field, data, destination) {
+    convert(req, field, data, destination, { drops, dropPath } = {}) {
       destination[field.name] = self.apos.launder.string(data[field.name]);
       destination[field.name] = checkStringLength(
         destination[field.name],
@@ -374,6 +376,17 @@ module.exports = (self) => {
         if (!regex.test(destination[field.name])) {
           throw self.apos.error('invalid');
         }
+      }
+
+      // A lossless save hears of text that was cut, or wasn't text at all.
+      // Trimming it is fine
+      const given = data[field.name] ?? '';
+      if (drops && (String(given).trim() !== destination[field.name])) {
+        const cut = destination[field.name].length > 0;
+        addInvalidDrop(drops, dropPath, field, cut
+          ? `Longer than the maximum of ${field.max} characters.`
+          : 'Not a string.'
+        );
       }
     },
     index(value, field, texts) {
@@ -479,8 +492,14 @@ module.exports = (self) => {
 
   self.addFieldType({
     name: 'boolean',
-    convert: function (req, field, data, destination) {
+    convert: function (req, field, data, destination, { drops, dropPath } = {}) {
       destination[field.name] = self.apos.launder.boolean(data[field.name]);
+      // A lossless save hears of a value that only became `false` because it
+      // couldn't be read
+      const given = String(data[field.name] ?? '').trim();
+      if (drops && given && !booleanRegex.test(given)) {
+        addInvalidDrop(drops, dropPath, field, 'Not true or false.');
+      }
     },
     isEmpty: function (field, value) {
       return !value && value !== false;
@@ -531,7 +550,9 @@ module.exports = (self) => {
   self.addFieldType({
     name: 'checkboxes',
     dynamicChoices: true,
-    async convert(req, field, data, destination, { ancestors = [] } = {}) {
+    async convert(req, field, data, destination, {
+      ancestors = [], drops, dropPath
+    } = {}) {
       const choices = await self.getChoices(req, field, [ ...ancestors, destination ]);
       if (typeof data[field.name] === 'string') {
         data[field.name] = self.apos.launder.string(data[field.name]).split(',');
@@ -559,6 +580,20 @@ module.exports = (self) => {
       }
       if ((field.max !== undefined) && (destination[field.name].length > field.max)) {
         throw self.apos.error('max');
+      }
+
+      // A lossless save hears of the values it gave that are none of the choices
+      const given = data[field.name] ?? [];
+      const unknown = (Array.isArray(given) ? given : [ given ])
+        .filter(value => (value !== '') && !destination[field.name].includes(value));
+      if (drops && unknown.length) {
+        const list = values => values.map(value => JSON.stringify(value)).join(', ');
+        addInvalidDrop(
+          drops,
+          dropPath,
+          field,
+          `Not among the choices (${list(choices.map(choice => choice.value))}): ${list(unknown)}.`
+        );
       }
     },
     index: function (value, field, texts) {
@@ -690,7 +725,7 @@ module.exports = (self) => {
   self.addFieldType({
     name: 'integer',
     vueComponent: 'AposInputString',
-    async convert(req, field, data, destination) {
+    async convert(req, field, data, destination, { drops, dropPath } = {}) {
       destination[field.name] = self.apos.launder.integer(
         data[field.name],
         undefined,
@@ -712,6 +747,16 @@ module.exports = (self) => {
       // the user.
       if (!data[field.name] && data[field.name] !== 0) {
         destination[field.name] = null;
+        return;
+      }
+      // A lossless save hears of a number that was changed to fit the field.
+      // Reading "7" as 7 is fine
+      const given = data[field.name];
+      if (drops && (Number(given) !== destination[field.name])) {
+        addInvalidDrop(drops, dropPath, field, !Number.isInteger(Number(given))
+          ? 'Not a whole number.'
+          : limitsMessage(field)
+        );
       }
     },
     validate(field, options, warn, fail) {
@@ -758,7 +803,7 @@ module.exports = (self) => {
   self.addFieldType({
     name: 'float',
     vueComponent: 'AposInputString',
-    async convert(req, field, data, destination) {
+    async convert(req, field, data, destination, { drops, dropPath } = {}) {
       destination[field.name] = self.apos.launder.float(
         data[field.name],
         undefined,
@@ -776,6 +821,16 @@ module.exports = (self) => {
       }
       if (!data[field.name] && data[field.name] !== 0) {
         destination[field.name] = null;
+        return;
+      }
+      // A lossless save hears of a number that was changed to fit the field.
+      // Reading "7" as 7 is fine
+      const given = data[field.name];
+      if (drops && (Number(given) !== destination[field.name])) {
+        addInvalidDrop(drops, dropPath, field, isNaN(Number(given))
+          ? 'Not a number.'
+          : limitsMessage(field)
+        );
       }
     },
     validate(field, options, warn, fail) {
@@ -846,7 +901,7 @@ module.exports = (self) => {
   self.addFieldType({
     name: 'url',
     vueComponent: 'AposInputString',
-    async convert(req, field, data, destination) {
+    async convert(req, field, data, destination, { drops, dropPath } = {}) {
       destination[field.name] = self.apos.launder.url(data[field.name], undefined, true);
 
       if (
@@ -862,6 +917,12 @@ module.exports = (self) => {
         if (!regex.test(destination[field.name])) {
           throw self.apos.error('invalid');
         }
+      }
+
+      // A lossless save hears of a URL that was refused, as `javascript:` is
+      const given = String(data[field.name] ?? '').trim();
+      if (drops && given && (destination[field.name] === undefined)) {
+        addInvalidDrop(drops, dropPath, field, 'Not a URL this field accepts.');
       }
     },
     diffable: function (value) {
@@ -912,7 +973,7 @@ module.exports = (self) => {
   self.addFieldType({
     name: 'date',
     vueComponent: 'AposInputString',
-    async convert(req, field, data, destination) {
+    async convert(req, field, data, destination, { drops, dropPath } = {}) {
       const newDateVal = data[field.name];
       if (!newDateVal && destination[field.name]) {
         // Allow date fields to be unset.
@@ -926,14 +987,24 @@ module.exports = (self) => {
       }
       if (field.min && newDateVal && (newDateVal < field.min)) {
         // If the min requirement isn't met, leave as-is.
+        reportOutsideLimits();
         return;
       }
       if (field.max && newDateVal && (newDateVal > field.max)) {
         // If the max requirement isn't met, leave as-is.
+        reportOutsideLimits();
         return;
       }
 
       destination[field.name] = self.apos.launder.date(newDateVal);
+
+      // A lossless save hears of a date it gave outside the limits, unless it
+      // is the one already stored
+      function reportOutsideLimits() {
+        if (drops && (newDateVal !== destination[field.name])) {
+          addInvalidDrop(drops, dropPath, field, limitsMessage(field));
+        }
+      }
     },
     validate: function (field, options, warn, fail) {
       if (field.direction && !_.includes([ 'ltr', 'rtl' ], field.direction)) {
@@ -1859,6 +1930,27 @@ module.exports = (self) => {
       }
     }
   });
+
+  // Record in `drops` that the value given for `field` can't be kept as it is,
+  // see `convert` in `../index.js`
+  function addInvalidDrop(drops, dropPath, field, message) {
+    drops.push({
+      path: dropPathOf(dropPath, field.name),
+      reason: 'invalid',
+      message
+    });
+  }
+
+  // For a value outside the `min` and `max` of `field`, which may have only one
+  function limitsMessage({ min, max }) {
+    if (min == null) {
+      return `Above the maximum of ${max}.`;
+    }
+    if (max == null) {
+      return `Below the minimum of ${min}.`;
+    }
+    return `Outside the range ${min} to ${max}.`;
+  }
 
   function checkStringLength (string, min, max) {
     if (string && min && string.length < min) {

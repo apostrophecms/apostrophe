@@ -832,8 +832,8 @@ module.exports = {
       // `notAllowed`, `unknownType`, `notFound`, `invalid`, `limit`,
       // `readOnly` or `forbidden`. A field type may record a value it
       // replaces as `invalid` with a `message` saying what it takes: an
-      // unknown choice, a number outside a range, something that is no
-      // color.
+      // unknown choice, a number or date outside its limits, text that is
+      // too long, something that is no color.
 
       async convert(
         req,

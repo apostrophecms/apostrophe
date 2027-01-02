@@ -496,6 +496,7 @@ module.exports = (self) => {
           input.slug ??= self.apos.util.addSlashIfNeeded(parent.slug) +
             self.apos.util.slugify(title);
         }
+        const given = new Set(Object.keys(input));
         // Conversion empties every field its input lacks: the type's defaults
         // for the fields the model left out, as the editor's own create sends
         const defaults = manager.newInstance();
@@ -507,8 +508,10 @@ module.exports = (self) => {
         const saveReq = self.getSaveRequest(draftReq);
         const drops = [];
         await manager.convert(saveReq, input, doc, { drops });
-        if (drops.length) {
-          throw self.apos.error('invalid', { drops });
+        // A default that doesn't fit its own field is not the model's mistake
+        const own = drops.filter(drop => given.has(drop.path.split('.')[0]));
+        if (own.length) {
+          throw self.apos.error('invalid', { drops: own });
         }
         await manager.emit('afterConvert', saveReq, input, doc);
         if (parent) {
