@@ -46,6 +46,28 @@ describe('MCP: writes and the change log', function () {
               body: { type: 'string' }
             }
           }
+        },
+        'mcp-gadget': {
+          extend: '@apostrophecms/piece-type',
+          fields: {
+            add: {
+              qty: {
+                type: 'integer',
+                min: 0,
+                max: 10
+              },
+              code: {
+                type: 'string',
+                max: 5
+              },
+              // A default that doesn't fit its own field
+              pack: {
+                type: 'integer',
+                min: 1,
+                def: 0
+              }
+            }
+          }
         }
       }
     });
@@ -193,6 +215,58 @@ describe('MCP: writes and the change log', function () {
         assert.equal(refused[0].reason, 'locked');
         assert.match(refused[0].message, /same user/);
         assert.equal((await findDraft(article._id)).body, 'Original');
+      });
+
+      it('refuses to create a piece with values it would have to change', async function () {
+        const title = `Changed gadget ${mode}`;
+        const { written, refused } = (await call(mode, 'create_piece', {
+          type: 'mcp-gadget',
+          title,
+          values: {
+            qty: 25,
+            code: 'ABCDEFGH'
+          }
+        })).structuredContent;
+
+        assert.deepEqual(written, []);
+        assert.deepEqual(refused[0].fields, [
+          {
+            path: 'qty',
+            reason: 'invalid',
+            message: 'Outside the range 0 to 10.'
+          },
+          {
+            path: 'code',
+            reason: 'invalid',
+            message: 'Longer than the maximum of 5 characters.'
+          }
+        ]);
+        assert.equal(await apos.doc.db.countDocuments({ title }), 0);
+      });
+
+      it('refuses an update with a value it would have to change', async function () {
+        const gadget = await insertPublished('mcp-gadget', { qty: 3 });
+        const { written, refused } = (await update(mode, gadget._id, { qty: -4 }))
+          .structuredContent;
+
+        assert.deepEqual(written, []);
+        assert.deepEqual(refused[0].fields.map(field => field.path), [ 'qty' ]);
+        assert.equal((await findDraft(gadget._id)).qty, 3);
+      });
+
+      it('creates a piece despite a default that does not fit its field', async function () {
+        const title = `Default gadget ${mode}`;
+        const { written, refused } = (await call(mode, 'create_piece', {
+          type: 'mcp-gadget',
+          title,
+          values: { qty: 5 }
+        })).structuredContent;
+
+        assert.equal(refused, undefined);
+        assert.equal(written.length, 1);
+        const saved = await apos.doc.db.findOne({ title });
+        assert.equal(saved.qty, 5);
+        assert.equal(saved.pack, 1);
       });
     });
   }
