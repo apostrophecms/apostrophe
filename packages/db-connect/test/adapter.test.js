@@ -3614,6 +3614,47 @@ describe(`Database Adapter (${ADAPTER})`, function() {
       const count = await db.collection('test').countDocuments({ _id: 'atomic1' });
       expect(count).to.equal(1);
     });
+
+    for (const method of [ 'updateOne', 'updateMany', 'findOneAndUpdate' ]) {
+      it(`should keep every change when ${method} is called concurrently`, async function() {
+        const docs = db.collection('test');
+        await docs.insertOne({
+          _id: 'atomic2',
+          items: []
+        });
+        const numbers = Array.from({ length: 30 }, (_, i) => i);
+
+        await Promise.all(numbers.map(n =>
+          docs[method]({ _id: 'atomic2' }, { $push: { items: { n } } })
+        ));
+
+        const doc = await docs.findOne({ _id: 'atomic2' });
+        expect(doc.items.map(({ n }) => n)).to.have.members(numbers);
+      });
+    }
+
+    it('should complete concurrent updateMany calls that match some of the same documents', async function() {
+      const docs = db.collection('test');
+      await docs.insertMany(Array.from({ length: 30 }, (_, i) => ({
+        // Not stored in the order of _id
+        _id: `atomic${(i * 7) % 30}`,
+        even: i % 2 === 0,
+        count: 0
+      })));
+
+      await Promise.all(Array.from({ length: 20 }, (_, i) =>
+        docs.updateMany(i % 2 ? {} : { even: true }, { $inc: { count: 1 } })
+      ));
+
+      expect(await docs.countDocuments({
+        even: true,
+        count: 20
+      })).to.equal(15);
+      expect(await docs.countDocuments({
+        even: false,
+        count: 10
+      })).to.equal(15);
+    });
   });
 
   // ============================================
