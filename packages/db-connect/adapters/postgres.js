@@ -1425,16 +1425,9 @@ class PostgresCollection {
       }
     }
 
-    const params = [];
-    const qualifiedName = this._qualifiedName();
-    const whereClause = buildWhereClause(query, params, 'data', this._queryOptions());
+    const { count } = await this._readModifyWrite(query, update, { one: true });
 
-    const selectSql = `SELECT _id, data FROM ${qualifiedName} WHERE ${whereClause} LIMIT 1`;
-    const _qStart = profileStart();
-    const selectResult = await this._pool.query(selectSql, params);
-    profileQuery(selectSql, _qStart);
-
-    if (selectResult.rows.length === 0) {
+    if (count === 0) {
       if (options.upsert) {
         let newDoc = {};
         if (query._id) {
@@ -1463,23 +1456,6 @@ class PostgresCollection {
           n: 0
         }
       };
-    }
-
-    const row = selectResult.rows[0];
-    const existing = deserializeDocument(row.data, row._id);
-    const updated = applyUpdate(existing, update);
-    const { _id, ...dataWithoutId } = updated;
-
-    try {
-      await this._pool.query(
-        `UPDATE ${qualifiedName} SET data = $1 WHERE _id = $2`,
-        [ serializeDocument(dataWithoutId), selectResult.rows[0]._id ]
-      );
-    } catch (e) {
-      if (e.code === '23505') {
-        throw makeDuplicateKeyError(e);
-      }
-      throw e;
     }
 
     return {
@@ -1658,48 +1634,68 @@ class PostgresCollection {
       : result.rowCount;
   }
 
-  async updateMany(query, update, options = {}) {
-    await this._ensureTable();
-
+  // Applies the update to the matching rows in JavaScript, for what can't be
+  // written as a single statement. The rows are locked when they are read and
+  // stay locked until the commit, so no other update can change them in
+  // between. Returns the number of documents and, for findOneAndUpdate, the
+  // last one as it was and as it is now
+  async _readModifyWrite(query, update, { one = false } = {}) {
     const params = [];
     const qualifiedName = this._qualifiedName();
     const whereClause = buildWhereClause(query, params, 'data', this._queryOptions());
+    // Locking in the order of _id keeps two updates that match some of the
+    // same rows from waiting for each other
+    const selectSql = `SELECT _id, data FROM ${qualifiedName} WHERE ${whereClause} ` +
+      `${one ? 'LIMIT 1' : 'ORDER BY _id'} FOR UPDATE`;
+    let count = 0;
+    let existing;
+    let updated;
 
-    const selectSql = `SELECT _id, data FROM ${qualifiedName} WHERE ${whereClause}`;
-    const selectResult = await this._pool.query(selectSql, params);
-
-    if (selectResult.rows.length === 0) {
-      return {
-        acknowledged: true,
-        matchedCount: 0,
-        modifiedCount: 0,
-        result: {
-          nModified: 0,
-          n: 0
-        }
-      };
+    const client = await this._pool.connect();
+    try {
+      await client.query('BEGIN');
+      const _qStart = profileStart();
+      const { rows } = await client.query(selectSql, params);
+      profileQuery(selectSql, _qStart);
+      for (const row of rows) {
+        existing = deserializeDocument(row.data, row._id);
+        updated = applyUpdate(existing, update);
+        const { _id, ...dataWithoutId } = updated;
+        await client.query(
+          `UPDATE ${qualifiedName} SET data = $1 WHERE _id = $2`,
+          [ serializeDocument(dataWithoutId), row._id ]
+        );
+        count++;
+      }
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK');
+      if (e.code === '23505') {
+        throw makeDuplicateKeyError(e);
+      }
+      throw e;
+    } finally {
+      client.release();
     }
+    return {
+      count,
+      existing,
+      updated
+    };
+  }
 
-    let modifiedCount = 0;
-    for (const row of selectResult.rows) {
-      const existing = deserializeDocument(row.data, row._id);
-      const updated = applyUpdate(existing, update);
-      const { _id, ...dataWithoutId } = updated;
+  async updateMany(query, update, options = {}) {
+    await this._ensureTable();
 
-      await this._pool.query(
-        `UPDATE ${qualifiedName} SET data = $1 WHERE _id = $2`,
-        [ serializeDocument(dataWithoutId), row._id ]
-      );
-      modifiedCount++;
-    }
+    const { count } = await this._readModifyWrite(query, update);
 
     return {
       acknowledged: true,
-      matchedCount: selectResult.rows.length,
-      modifiedCount,
+      matchedCount: count,
+      modifiedCount: count,
       result: {
-        nModified: modifiedCount,
-        n: selectResult.rows.length
+        nModified: count,
+        n: count
       }
     };
   }
@@ -1940,14 +1936,13 @@ class PostgresCollection {
   async findOneAndUpdate(query, update, options = {}) {
     await this._ensureTable();
 
-    const params = [];
-    const qualifiedName = this._qualifiedName();
-    const whereClause = buildWhereClause(query, params, 'data', this._queryOptions());
+    const {
+      count,
+      existing,
+      updated
+    } = await this._readModifyWrite(query, update, { one: true });
 
-    const selectSql = `SELECT _id, data FROM ${qualifiedName} WHERE ${whereClause} LIMIT 1`;
-    const selectResult = await this._pool.query(selectSql, params);
-
-    if (selectResult.rows.length === 0) {
+    if (count === 0) {
       if (options.upsert) {
         let newDoc = {};
         if (query._id) {
@@ -1959,16 +1954,6 @@ class PostgresCollection {
       }
       return null;
     }
-
-    const row = selectResult.rows[0];
-    const existing = deserializeDocument(row.data, row._id);
-    const updated = applyUpdate(existing, update);
-    const { _id, ...dataWithoutId } = updated;
-
-    await this._pool.query(
-      `UPDATE ${qualifiedName} SET data = $1 WHERE _id = $2`,
-      [ serializeDocument(dataWithoutId), selectResult.rows[0]._id ]
-    );
 
     return options.returnDocument === 'after' ? updated : existing;
   }

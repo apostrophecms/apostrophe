@@ -114,11 +114,18 @@ await client.close();
 
 These operators can be freely combined in a single `updateOne` call and the entire update will be atomic. This covers the most common patterns: counters, status flags, timestamps, field cleanup, and adding/removing items to/from arrays.
 
-**The following operations are NOT guaranteed to be atomic** and use a read-modify-write pattern (the document is read, the update is applied in JavaScript, and the result is written back):
+Other updates read the document, apply the update in JavaScript, and write the result back:
 
-- `updateOne` with **`$rename`** or **`upsert: true`**
+- `updateOne` with **`$rename`**
 - `updateOne` with `$push`, `$pull`, or `$addToSet` using **non-scalar** values
-- **`updateMany`**, **`findOneAndUpdate`**, and **`replaceOne`**
+- **`updateMany`** and **`findOneAndUpdate`**
+
+PostgreSQL locks the matching rows from the read until all of them are written, so concurrent updates wait for each other and none is lost. SQLite does this without interruption within one process, but not if several processes write to the same file.
+
+**The following operations are NOT guaranteed to be atomic**:
+
+- `updateOne` and `findOneAndUpdate` with **`upsert: true`**, when no document matches
+- **`replaceOne`**
 
 For operations that must be atomic and aren't covered above, use advisory locking (`apos.lock`) to serialize access. Apostrophe core already uses advisory locking where atomicity matters (e.g., `apos.lock.lock` around critical sections).
 
