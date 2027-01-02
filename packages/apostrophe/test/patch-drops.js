@@ -128,6 +128,51 @@ describe('Patch drops', function() {
             }
           }
         },
+        gadget: {
+          extend: '@apostrophecms/piece-type',
+          options: {
+            alias: 'gadget'
+          },
+          fields: {
+            add: {
+              colors: {
+                type: 'checkboxes',
+                choices: [
+                  {
+                    label: 'Red',
+                    value: 'red'
+                  },
+                  {
+                    label: 'Blue',
+                    value: 'blue'
+                  }
+                ]
+              },
+              qty: {
+                type: 'integer',
+                min: 0,
+                max: 10
+              },
+              seats: {
+                type: 'integer',
+                min: 0
+              },
+              cap: {
+                type: 'integer',
+                max: 5
+              },
+              weight: {
+                type: 'float',
+                min: 0,
+                max: 5.5
+              },
+              tag: {
+                type: 'string',
+                max: 5
+              }
+            }
+          }
+        },
         '@apostrophecms/home-page': {
           fields: {
             add: {
@@ -979,6 +1024,129 @@ describe('Patch drops', function() {
       assert.equal(product.main.items[0].secret, 'SECRET');
     });
 
+  });
+
+  describe('checkboxes, integer, float, and string', function() {
+    it('refuses invalid choices, clamped numbers, decimals, and truncated strings under _lossless', async function() {
+      const cases = [
+        {
+          input: { colors: [ 'red', 'purple' ] },
+          drop: {
+            path: 'colors',
+            reason: 'invalid',
+            message: 'Not one of the choices: "red", "blue".'
+          }
+        },
+        {
+          input: { colors: 'green' },
+          drop: {
+            path: 'colors',
+            reason: 'invalid',
+            message: 'Not one of the choices: "red", "blue".'
+          }
+        },
+        {
+          input: { qty: 25 },
+          drop: {
+            path: 'qty',
+            reason: 'invalid',
+            message: 'Outside the range 0 to 10.'
+          }
+        },
+        {
+          input: { qty: -3 },
+          drop: {
+            path: 'qty',
+            reason: 'invalid',
+            message: 'Outside the range 0 to 10.'
+          }
+        },
+        {
+          input: { qty: 7.9 },
+          drop: {
+            path: 'qty',
+            reason: 'invalid',
+            message: 'Not a whole number.'
+          }
+        },
+        {
+          input: { seats: -4 },
+          drop: {
+            path: 'seats',
+            reason: 'invalid',
+            message: 'Below the minimum of 0.'
+          }
+        },
+        {
+          input: { cap: 9 },
+          drop: {
+            path: 'cap',
+            reason: 'invalid',
+            message: 'Above the maximum of 5.'
+          }
+        },
+        {
+          input: { weight: 9.75 },
+          drop: {
+            path: 'weight',
+            reason: 'invalid',
+            message: 'Outside the range 0 to 5.5.'
+          }
+        },
+        {
+          input: { tag: 'ABCDEFGH' },
+          drop: {
+            path: 'tag',
+            reason: 'invalid',
+            message: 'Longer than the maximum of 5 characters.'
+          }
+        }
+      ];
+
+      const gadget = await apos.gadget.insert(apos.task.getReq(), {
+        title: 'Gadget'
+      });
+
+      for (const { input, drop } of cases) {
+        const e = await refusal(apos.gadget.convertPatchAndRefresh(apos.task.getReq(), {
+          ...input,
+          _lossless: true
+        }, gadget._id));
+        assert.equal(e.name, 'invalid');
+        assert.deepEqual(e.data.drops, [ drop ]);
+      }
+    });
+
+    it('accepts valid boundary values under _lossless and preserves leniency without it', async function() {
+      const gadget = await apos.gadget.insert(apos.task.getReq(), {
+        title: 'Boundary Gadget'
+      });
+
+      const valid = await apos.gadget.convertPatchAndRefresh(apos.task.getReq(), {
+        colors: [ 'red' ],
+        qty: 0,
+        seats: 0,
+        cap: 5,
+        weight: 5.5,
+        tag: 'ABCDE',
+        _lossless: true
+      }, gadget._id);
+      assert.deepEqual(valid.colors, [ 'red' ]);
+      assert.equal(valid.qty, 0);
+      assert.equal(valid.weight, 5.5);
+      assert.equal(valid.tag, 'ABCDE');
+
+      const lenient = await apos.gadget.convertPatchAndRefresh(apos.task.getReq(), {
+        colors: [ 'red', 'purple' ],
+        qty: 25,
+        weight: 9.75,
+        tag: 'ABCDEFGH'
+      }, gadget._id);
+      assert.deepEqual(lenient.colors, [ 'red' ]);
+      assert.equal(lenient.qty, 10);
+      assert.equal(lenient.weight, 5.5);
+      assert.equal(lenient.tag, 'ABCDE');
+    });
   });
 
 });
