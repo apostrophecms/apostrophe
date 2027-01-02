@@ -35,6 +35,18 @@ describe('MCP: writes and the change log', function () {
             autopublish: true
           }
         },
+        'mcp-booking': {
+          extend: '@apostrophecms/piece-type',
+          fields: {
+            add: {
+              day: {
+                type: 'date',
+                required: true
+              },
+              at: { type: 'time' }
+            }
+          }
+        },
         'mcp-restricted': {
           extend: '@apostrophecms/piece-type',
           options: {
@@ -152,6 +164,46 @@ describe('MCP: writes and the change log', function () {
         const [ entry ] = await apos.aposHarness.changes.find({ requestId }).toArray();
         assert.equal(entry.effect, 'create');
         assert.equal(entry.door, 'mcp');
+      });
+
+      it('refuses a date or time it can\'t read, naming the field and saving nothing', async function () {
+        const cases = [
+          [ { day: 'next Friday' }, 'day', 'invalid' ],
+          [ { day: '2027-02-31' }, 'day', 'invalid' ],
+          [ {}, 'day', 'required' ],
+          [ {
+            day: '2027-01-16',
+            at: 'lunchtime'
+          }, 'at', 'invalid' ]
+        ];
+        for (const [ values, path, reason ] of cases) {
+          const title = `Booking ${mode} ${JSON.stringify(values)}`;
+          const result = await call(mode, 'create_piece', {
+            type: 'mcp-booking',
+            title,
+            values
+          });
+          const { written, refused } = result.structuredContent;
+          assert.deepEqual(written, []);
+          assert.deepEqual(
+            refused[0].fields.map(field => [ field.path, field.reason ]),
+            [ [ path, reason ] ]
+          );
+          assert.equal(await apos.doc.db.countDocuments({ title }), 0);
+        }
+      });
+
+      it('leaves an optional time empty when it is not given', async function () {
+        const title = `Booking ${mode} without a time`;
+        const result = await call(mode, 'create_piece', {
+          type: 'mcp-booking',
+          title,
+          values: { day: '2027-01-16' }
+        });
+        assert.equal(result.structuredContent.written.length, 1);
+        const saved = await apos.doc.db.findOne({ title });
+        assert.equal(saved.day, '2027-01-16');
+        assert.equal(saved.at, null);
       });
 
       it('refuses a write the user may not make, saving nothing', async function () {
